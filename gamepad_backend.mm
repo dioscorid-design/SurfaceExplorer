@@ -102,6 +102,16 @@ GCController *activeController(Inputs *in)
     return nil;
 }
 
+#ifdef SE_VIRTUAL_PAD
+// I comandi del pad virtuale: gli stessi che usa l'app, due stick e due
+// grilletti.
+NSSet<NSString *> *virtualElements()
+{
+    return [NSSet setWithObjects:GCInputLeftThumbstick, GCInputRightThumbstick, GCInputLeftTrigger,
+                                 GCInputRightTrigger, nil];
+}
+#endif
+
 } // namespace
 
 GamepadBackend::GamepadBackend(std::function<void()> changed)
@@ -185,8 +195,7 @@ void GamepadBackend::setVirtual(bool on)
             // Gli stessi comandi che usa l'app: due stick e due grilletti. Il
             // collegamento arriva come per un pad vero (notifica -> changed).
             GCVirtualControllerConfiguration *config = [[[GCVirtualControllerConfiguration alloc] init] autorelease];
-            config.elements = [NSSet setWithObjects:GCInputLeftThumbstick, GCInputRightThumbstick, GCInputLeftTrigger,
-                                                    GCInputRightTrigger, nil];
+            config.elements = virtualElements();
             d->virtualPad = [[GCVirtualController alloc] initWithConfiguration:config];
             [d->virtualPad connectWithReplyHandler:nil];
         } else {
@@ -197,6 +206,27 @@ void GamepadBackend::setVirtual(bool on)
     }
 #else
     Q_UNUSED(on);
+#endif
+}
+
+void GamepadBackend::setVirtualHidden(bool hidden)
+{
+#ifdef SE_VIRTUAL_PAD
+    if (!d->virtualPad) return;
+    @autoreleasepool {
+        // Un comando nascosto non si vede e non prende piu' i tocchi: arrivano
+        // al menu o alla finestra sotto. Il pad resta collegato.
+        for (NSString *element in virtualElements()) {
+            [d->virtualPad updateConfigurationForElement:element
+                                           configuration:^GCVirtualControllerElementConfiguration *(
+                                               GCVirtualControllerElementConfiguration *c) {
+                                               c.hidden = hidden;
+                                               return c;
+                                           }];
+        }
+    }
+#else
+    Q_UNUSED(hidden);
 #endif
 }
 
@@ -228,6 +258,10 @@ bool GamepadBackend::virtualOn() const
 }
 
 void GamepadBackend::setVirtual(bool)
+{
+}
+
+void GamepadBackend::setVirtualHidden(bool)
 {
 }
 
