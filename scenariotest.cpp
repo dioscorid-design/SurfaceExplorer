@@ -18975,52 +18975,6 @@ void ScenarioTest::runGamepadScenarios()
                   .arg(half.leftStick.x()).arg(std::hypot(half.rightStick.x(), half.rightStick.y())));
     }
 
-    // ------------------------------------ IL PAD VIRTUALE NON COPRE I MENU
-    // Su iPhone i suoi comandi prendevano i tocchi sopra le ultime voci del
-    // menu (Virtual Controller, Quit). Qui il backend non ha pad virtuale, ma
-    // l'interruttore fa ascoltare le finestre lo stesso: si prova la regola.
-    {
-        const bool wasOn = pad->m_virtualWatching;
-        auto restoreVirtual = qScopeGuard([pad, wasOn] { pad->setVirtualControllerOn(wasOn); });
-        pad->setVirtualControllerOn(true);
-        wait(100);
-        const bool idle = pad->m_virtualHidden;
-        QMenu menu(m_mw);
-        menu.addAction(QStringLiteral("Virtual Controller"));
-        menu.addAction(QStringLiteral("Quit"));
-        menu.popup(m_mw->mapToGlobal(QPoint(40, 40)));
-        wait(200);
-        const bool underMenu = pad->m_virtualHidden;
-        menu.close();
-        wait(200);
-        const bool afterMenu = pad->m_virtualHidden;
-        auto *dialog = new QDialog(m_mw);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle(QStringLiteral("Test"));
-        dialog->show();
-        wait(200);
-        const bool underDialog = pad->m_virtualHidden;
-        dialog->close();
-        wait(200);
-        const bool afterDialog = pad->m_virtualHidden;
-        ControlsWindow *help = ControlsWindow::open(m_mw, ControlsWindow::GameController);
-        wait(300);
-        const bool underHelp = pad->m_virtualHidden;
-        if (help) help->close();
-        wait(300);
-        const bool afterHelp = pad->m_virtualHidden;
-        pad->setVirtualControllerOn(false);
-        check(!idle && underMenu && !afterMenu && underDialog && !afterDialog && underHelp && !afterHelp
-                  && !pad->m_virtualHidden && !pad->m_virtualWatching,
-              QStringLiteral("il pad virtuale si nasconde mentre un menu (%1 -> %2), una finestra di dialogo (%3 -> "
-                             "%4) o la finestra Game Controller (%5 -> %6) stanno davanti alla vista, e torna quando "
-                             "si chiudono; da solo e' visibile (%7), spento non ascolta piu'")
-                  .arg(underMenu ? "nascosto" : "VISIBILE", afterMenu ? "NASCOSTO" : "visibile",
-                       underDialog ? "nascosto" : "VISIBILE", afterDialog ? "NASCOSTO" : "visibile",
-                       underHelp ? "nascosto" : "VISIBILE", afterHelp ? "NASCOSTO" : "visibile",
-                       idle ? "NASCOSTO" : "visibile"));
-    }
-
     // ---------------------------------------------------- SUPERFICIE SOLA
     if (!loadSurface(kSphere)) return;
     gl->setProjectionMode(1);   // prospettiva

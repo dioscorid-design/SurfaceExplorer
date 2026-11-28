@@ -10,16 +10,7 @@
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
 
-// Il pad virtuale: solo nella build Debug per iPad e iPhone (QT_NO_DEBUG lo
-// definisce Qt in ogni configurazione che non e' Debug).
-#if defined(Q_OS_IOS) && !defined(QT_NO_DEBUG)
-#define SE_VIRTUAL_PAD 1
-#endif
-
 struct GamepadBackend::Impl {
-#ifdef SE_VIRTUAL_PAD
-    GCVirtualController *virtualPad = nil;   // trattenuto
-#endif
     // Gli osservatori delle notifiche (trattenuti: il file e' senza ARC).
     id connectObserver = nil;
     id disconnectObserver = nil;
@@ -32,10 +23,10 @@ struct GamepadBackend::Impl {
 namespace {
 
 // Gli stick e i grilletti di un controller: dal profilo esteso (DualSense,
-// Xbox e simili) o, se non l'ha, per nome dal profilo fisico (il pad
-// virtuale). Falso se gli manca qualcosa.
-// I pulsanti possono mancare (il pad virtuale ha solo stick e grilletti, L3 e
-// R3 non tutti i pad): nil, mai premuti.
+// Xbox e simili) o, se non l'ha, per nome dal profilo fisico. Falso se gli
+// manca qualcosa.
+// I pulsanti possono mancare (L3 e R3 non li hanno tutti i pad): nil, mai
+// premuti.
 struct Inputs {
     GCControllerDirectionPad *left = nil, *right = nil;
     GCControllerButtonInput *leftTrigger = nil, *rightTrigger = nil;
@@ -102,16 +93,6 @@ GCController *activeController(Inputs *in)
     return nil;
 }
 
-#ifdef SE_VIRTUAL_PAD
-// I comandi del pad virtuale: gli stessi che usa l'app, due stick e due
-// grilletti.
-NSSet<NSString *> *virtualElements()
-{
-    return [NSSet setWithObjects:GCInputLeftThumbstick, GCInputRightThumbstick, GCInputLeftTrigger,
-                                 GCInputRightTrigger, nil];
-}
-#endif
-
 } // namespace
 
 GamepadBackend::GamepadBackend(std::function<void()> changed)
@@ -137,7 +118,6 @@ GamepadBackend::GamepadBackend(std::function<void()> changed)
 GamepadBackend::~GamepadBackend()
 {
     *d->alive = false;
-    setVirtual(false);
     @autoreleasepool {
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         for (id observer : { d->connectObserver, d->disconnectObserver, d->currentObserver }) {
@@ -168,68 +148,6 @@ GamepadState GamepadBackend::read() const
     return s;
 }
 
-bool GamepadBackend::virtualAvailable()
-{
-#ifdef SE_VIRTUAL_PAD
-    return true;
-#else
-    return false;
-#endif
-}
-
-bool GamepadBackend::virtualOn() const
-{
-#ifdef SE_VIRTUAL_PAD
-    return d->virtualPad != nil;
-#else
-    return false;
-#endif
-}
-
-void GamepadBackend::setVirtual(bool on)
-{
-#ifdef SE_VIRTUAL_PAD
-    if (on == (d->virtualPad != nil)) return;
-    @autoreleasepool {
-        if (on) {
-            // Gli stessi comandi che usa l'app: due stick e due grilletti. Il
-            // collegamento arriva come per un pad vero (notifica -> changed).
-            GCVirtualControllerConfiguration *config = [[[GCVirtualControllerConfiguration alloc] init] autorelease];
-            config.elements = virtualElements();
-            d->virtualPad = [[GCVirtualController alloc] initWithConfiguration:config];
-            [d->virtualPad connectWithReplyHandler:nil];
-        } else {
-            [d->virtualPad disconnect];
-            [d->virtualPad release];
-            d->virtualPad = nil;
-        }
-    }
-#else
-    Q_UNUSED(on);
-#endif
-}
-
-void GamepadBackend::setVirtualHidden(bool hidden)
-{
-#ifdef SE_VIRTUAL_PAD
-    if (!d->virtualPad) return;
-    @autoreleasepool {
-        // Un comando nascosto non si vede e non prende piu' i tocchi: arrivano
-        // al menu o alla finestra sotto. Il pad resta collegato.
-        for (NSString *element in virtualElements()) {
-            [d->virtualPad updateConfigurationForElement:element
-                                           configuration:^GCVirtualControllerElementConfiguration *(
-                                               GCVirtualControllerElementConfiguration *c) {
-                                               c.hidden = hidden;
-                                               return c;
-                                           }];
-        }
-    }
-#else
-    Q_UNUSED(hidden);
-#endif
-}
-
 #else
 
 // Nessun pad su questa piattaforma (per ora).
@@ -245,24 +163,6 @@ GamepadBackend::~GamepadBackend() = default;
 GamepadState GamepadBackend::read() const
 {
     return GamepadState();
-}
-
-bool GamepadBackend::virtualAvailable()
-{
-    return false;
-}
-
-bool GamepadBackend::virtualOn() const
-{
-    return false;
-}
-
-void GamepadBackend::setVirtual(bool)
-{
-}
-
-void GamepadBackend::setVirtualHidden(bool)
-{
 }
 
 #endif
