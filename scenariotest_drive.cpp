@@ -476,6 +476,42 @@ void ScenarioTest::runDriveCollisionScenarios()
               QStringLiteral("parete in moto: il foglio sale contro la camera ferma e la spinge (sempre a %1 o piu', in "
                              "cima a z %2); scendendo non la tira (z %3)")
                   .arg(double(worstGap)).arg(double(topZ)).arg(double(still.z())));
+        // LA PARETE VELOCE (2026-11-28): il foglio sale di 0.1 a passo (6 unita'
+        // al secondo: piu' del raggio a passo) verso la camera ferma sopra di
+        // lui. Con la posa di prima (driveCarry) la porta con se'; senza, la
+        // scavalcava. Un salto di 2 (oltre un'unita' del modello) non la
+        // trascina, e allontanandosi il foglio non la tira.
+        {
+            QVector3D cam(0.1f, 0.1f, 0.05f), old(0.1f, 0.1f, 0.05f);
+            float worstFast = 1e30f;
+            bool carriedAll = true;
+            QMatrix4x4 before, now;
+            for (int i = 1; i <= 10; ++i) {
+                before.setToIdentity();
+                before.translate(0.0f, 0.0f, 0.1f * float(i - 1));
+                now.setToIdentity();
+                now.translate(0.0f, 0.0f, 0.1f * float(i));
+                bool touched = false;
+                cam = driveSlide({ { &plane, now, 0.0f, true, before } }, cam, QVector3D(), r, &touched);
+                carriedAll = carriedAll && touched;
+                worstFast = std::min(worstFast, cam.z() - 0.1f * float(i));
+                old = driveSlide({ { &plane, now } }, old, QVector3D(), r);   // senza la posa di prima
+            }
+            QMatrix4x4 jump, away;
+            jump.translate(0.0f, 0.0f, 2.0f);
+            away.translate(0.0f, 0.0f, -0.1f);
+            const QVector3D afterJump = driveSlide({ { &plane, jump, 0.0f, true, QMatrix4x4() } },
+                                                   QVector3D(0.1f, 0.1f, 0.05f), QVector3D(), r);
+            const QVector3D afterAway = driveSlide({ { &plane, away, 0.0f, true, QMatrix4x4() } },
+                                                   QVector3D(0.1f, 0.1f, 0.05f), QVector3D(), r);
+            check(carriedAll && worstFast > r - tol && std::abs(cam.z() - 1.0f - r) < tol && old.z() < 0.1f
+                      && std::abs(afterJump.z() - 0.05f) < 1e-6f && std::abs(afterAway.z() - 0.05f) < 1e-6f,
+                  QStringLiteral("parete veloce: il foglio sale di 0.1 a passo contro la camera ferma e la porta con se' "
+                                 "(sempre a %1 o piu', in cima a z %2; senza la posa di prima la scavalcava, z %3); un "
+                                 "salto di 2 non la trascina (z %4), allontanandosi non la tira (z %5)")
+                      .arg(double(worstFast)).arg(double(cam.z())).arg(double(old.z())).arg(double(afterJump.z()))
+                      .arg(double(afterAway.z())));
+        }
         check(cHead && std::abs(head.z() - r) < tol && cOblique && std::abs(oblique.x() - 0.6f) < tol
                   && std::abs(oblique.z() - r) < tol && std::abs(below.z() + r) < tol && cAway
                   && std::abs(away.z() - 0.5f - r) < tol && !cBeside && std::abs(beside.z() + 0.5f) < 1e-5f
@@ -698,6 +734,51 @@ void ScenarioTest::runDriveCollisionScenarios()
                              "accesi (fino a %1 dal centro); l'indicatore dice \"collisions unavailable on this "
                              "device\" e la legenda non offre C")
                   .arg(double(throughR)));
+        m_mw->stopDrive();
+    }
+
+    // --- UN OGGETTO VELOCE (2026-11-28): la sfera corre contro la camera ferma
+    // a 0.15 per passo (9 unita' al secondo, piu' di due raggi della camera a
+    // passo), un disegno per passo come dal vivo. La camera e' portata via
+    // (driveCarry), mai dentro; prima la sfera la scavalcava. Si misura la
+    // camera della fisica, l'ultimo passo della traccia: quella mostrata e'
+    // interpolata fra gli ultimi due passi e resta indietro di una frazione.
+    if (loadSurface(kSphere)) {
+        c.collisions = true;
+        const SurfaceObject &fast = *gl->m_objects.front();
+        m_mw->m_btnDrive->click();
+        // La lettura della sfera di prima puo' valere ancora (stesso vertex): basta che sia usabile.
+        for (int k = 0; k < 60 && !gl->driveColliderUsable(fast); ++k) {
+            gl->update();
+            wait(50);
+        }
+        const bool arrivedFast = gl->driveColliderUsable(fast);
+        const QSignalBlocker noDriveTick(drive->m_timer);
+        const QVector3D cam0 = camPos();
+        const QVector3D start = fast.position;
+        const QVector3D toward = (cam0 - start).normalized();
+        const int steps = int(std::ceil(((cam0 - start).length() + 1.0f) / 0.15f));   // oltre la camera
+        float worst = 1e30f;
+        bool followed = true;
+        for (int i = 1; i <= steps; ++i) {
+            const QVector3D at = start + toward * (0.15f * float(i));
+            gl->setObjectPosition(at);
+            for (int k = 0; k < 30 && (fast.model.column(3).toVector3D() - at).length() > 1e-4f; ++k) {
+                gl->update();
+                wait(10);
+            }
+            followed = followed && (fast.model.column(3).toVector3D() - at).length() <= 1e-4f;
+            drive->advance(dt, true);
+            worst = std::min(worst, (drive->m_track.back().pos - fast.model.column(3).toVector3D()).length());
+        }
+        const float pushedBy = (drive->m_track.back().pos - cam0).length();
+        gl->setObjectPosition(start);
+        check(arrivedFast && followed && worst > 1.0f + r - tol && pushedBy > 1.0f,
+              QStringLiteral("oggetto veloce: la sfera corre contro la camera ferma a 0.15 per passo (%1 passi) e la "
+                             "porta via di %2, mai dentro (distanza minima dal centro %3, raggio 1 + %4; sonda %5, "
+                             "sfera al suo posto a ogni passo %6)")
+                  .arg(steps).arg(double(pushedBy)).arg(double(worst)).arg(double(r)).arg(arrivedFast ? 1 : 0)
+                  .arg(followed ? 1 : 0));
         m_mw->stopDrive();
     }
 

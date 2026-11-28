@@ -23,8 +23,9 @@
 // di lei, per qualche rimbalzo (spigoli, pieghe). Una superficie che si muove
 // (un oggetto sul suo path) spinge la camera: prima e dopo il moto la camera
 // torna a un raggio da cio' in cui e' entrata, dalla parte in cui sta
-// (drivePushOut), anche ferma. Regge finche' in un passo la superficie avanza
-// meno del raggio; oltre, la camera resta dalla parte in cui l'ha lasciata.
+// (drivePushOut), anche ferma. Una superficie veloce, che in un passo avanza
+// piu' del raggio e la scavalcherebbe, la porta con se' dal punto del
+// contatto (driveCarry, con la posa dell'oggetto al passo prima).
 #pragma once
 
 #include <rhi/qrhi.h>
@@ -32,6 +33,7 @@
 #include <QMatrix4x4>
 #include <QString>
 #include <QVector3D>
+#include "hyperbolicspace.h"
 #include <functional>
 #include <utility>
 #include <vector>
@@ -116,12 +118,18 @@ struct DriveCollider {
 // Un collider al suo posto nel mondo: la posa dell'oggetto, e il raggio minimo
 // della camera davanti a lui (unita' del mondo; 0 = quello della guida). Le
 // implicite lo vogliono piu' grande: il ray marcher comincia a cercare la
-// superficie a 0.3 dalla camera, e una parete piu' vicina non si vede (si vedeva
-// fuori, come se la si fosse attraversata).
+// superficie a CameraDrive::kMarcherNear dalla camera, e una parete piu' vicina
+// non si vede (si vedeva fuori, come se la si fosse attraversata).
+// LE SUPERFICI VELOCI (driveCarry): `previous` e' la posa del collider al passo
+// prima, se si e' mosso (`moved`); `maxCarry` il moto relativo piu' lungo di un
+// passo, nello spazio del collider, oltre cui e' un salto e non un moto.
 struct DrivePlacedCollider {
     const DriveCollider *collider = nullptr;
     QMatrix4x4 model;
     float minRadius = 0.0f;
+    bool moved = false;
+    QMatrix4x4 previous;
+    float maxCarry = 1.0f;
 };
 
 // LO SCIVOLAMENTO: dove arriva la camera (centro di una sfera di raggio
@@ -172,4 +180,9 @@ struct DriveProbe {
     std::vector<unsigned int> indices;
     DriveCollider collider;           // l'ultimo arrivato
     int arrived = 0;                  // quante letture sono arrivate (scenari)
+    // La posa dell'oggetto all'ultimo passo della guida (le superfici veloci,
+    // driveCarry): in R3 il modello, in H3 il piazzamento. La azzera l'accensione.
+    bool hasLastPose = false;
+    QMatrix4x4 lastModel;
+    H3::Matrix lastPlacement;
 };

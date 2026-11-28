@@ -182,6 +182,7 @@ void CameraDrive::start()
     m_controls.releaseAll();
     m_droveSinceStart = false;
     m_view->setDriveCamera(true);
+    m_view->resetDriveCarry();   // nessuna posa di prima: le superfici veloci (driveCarry)
     apply(stateAt(t));
     m_clock.restart();
     m_timer->start();

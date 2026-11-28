@@ -1392,6 +1392,7 @@ public:
     // distanza dal centro della scena (render), che volando vicino al centro
     // stringeva il far fino a tagliare gli oggetti a qualche unita'.
     void setDriveCamera(bool on) { if (m_driveCamera != on) { m_driveCamera = on; update(); } }
+    void resetDriveCarry();   // la guida riparte: nessuna posa di prima (driveCarry)
     // La camera di H3 scritta dalla guida (non e' quella d'apertura, che resta).
     void setDriveHyperbolicCamera(const H3::Matrix &camera);
     // Oltre questa distanza dal centro (in raggi) la camera di H3 non va.
@@ -2594,8 +2595,9 @@ private:
     // scena vale un'unita' del modello (R3 e H3).
     bool driveCameraInModel(SurfaceObject &o, QVector3D *cam, float *unit);
     float driveH3Radius() const;
+    // `step`: il passo della guida, che legge e aggiorna la posa di prima (driveCarry).
     std::vector<DrivePlacedCollider> driveKleinColliders(const H3::Matrix &camera, float reach,
-                                                         std::vector<DriveCollider> &store);
+                                                         std::vector<DriveCollider> &store, bool step = false);
     // Un riferimento della camera (cameraPlacement) come camera di H3, col
     // raggio di adesso, entro la distanza massima dal centro.
     H3::Matrix hyperbolicCameraFromPlacement(const QMatrix4x4 &placement) const;

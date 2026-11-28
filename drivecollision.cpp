@@ -453,6 +453,43 @@ QVector3D drivePushOut(const std::vector<DrivePlacedCollider> &colliders, const 
     return pos;
 }
 
+namespace {
+// LE SUPERFICI VELOCI (2026-11-28): una parete che in un passo avanza piu' del
+// raggio della camera la scavalca, e la spinta (drivePushOut) la trova gia'
+// dall'altra parte. Nello spazio di ogni oggetto che si e' mosso la camera
+// ferma fa la strada inversa, dalla posa di prima a quella di adesso: se la
+// sfera incontra la superficie, la superficie l'ha raggiunta li', e da li' la
+// porta con se' (la camera resta nel punto del contatto, che si muove con
+// l'oggetto). Un moto relativo oltre maxCarry e' un salto (un path che
+// ricomincia, l'oggetto spostato a mano): niente trascinamento.
+QVector3D driveCarry(const std::vector<DrivePlacedCollider> &colliders, const QVector3D &from, float radius,
+                     bool *carried)
+{
+    QVector3D pos = from;
+    for (const DrivePlacedCollider &pc : colliders) {
+        if (!pc.moved || !pc.collider || pc.collider->empty()) continue;
+        bool now = false, before = false;
+        const QMatrix4x4 inv = pc.model.inverted(&now);
+        const QMatrix4x4 invBefore = pc.previous.inverted(&before);
+        const float scale = minScale(pc.model);
+        if (!now || !before || scale < 1e-12f) continue;
+        const QVector3D p0 = invBefore.map(pos);
+        const QVector3D d = inv.map(pos) - p0;
+        const float len = d.length();
+        if (len < 1e-7f || len > pc.maxCarry) continue;
+        float t = 1.0f;
+        QVector3D n;
+        const float r = std::max(radius, pc.minRadius) / scale;
+        if (!pc.collider->sweep(p0, d, r, &t, &n)) continue;
+        // Fino al contatto, un soffio prima, e li' con l'oggetto di adesso.
+        const float skin = 0.01f * r;
+        pos = pc.model.map(p0 + d * (std::max(0.0f, len * t - skin) / len));
+        if (carried) *carried = true;
+    }
+    return pos;
+}
+} // namespace
+
 QVector3D driveSlide(const std::vector<DrivePlacedCollider> &colliders, const QVector3D &from, const QVector3D &move,
                      float radius, bool *contact)
 {
@@ -460,8 +497,12 @@ QVector3D driveSlide(const std::vector<DrivePlacedCollider> &colliders, const QV
     // il 2026-11-26): una parete che avanza entra nella sfera della camera fra
     // un passo e l'altro. Prima del moto la camera torna a un raggio, dalla
     // parte in cui sta: la parete la spinge, anche ferma.
+    // Una superficie veloce la porta con se' (driveCarry), poi la spinta.
+    bool carried = false;
+    QVector3D pos = driveCarry(colliders, from, radius, &carried);
     bool touched = false;
-    QVector3D pos = drivePushOut(colliders, from, radius, &touched);
+    pos = drivePushOut(colliders, pos, radius, &touched);
+    touched = touched || carried;
     QVector3D rem = move;
     // Qualche rimbalzo: in una piega o contro uno spigolo il moto che resta
     // dopo il primo contatto ne incontra un altro.

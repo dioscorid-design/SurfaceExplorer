@@ -691,7 +691,35 @@ std::vector<DrivePlacedCollider> GLWidget::driveColliders() const
 
 QVector3D GLWidget::slideDriveCamera(const QVector3D &from, const QVector3D &move, float radius, bool *contact) const
 {
-    return driveSlide(driveColliders(), from, move, radius, contact);
+    std::vector<DrivePlacedCollider> colliders = driveColliders();
+    // LE SUPERFICI VELOCI (driveCarry): la posa di ogni oggetto al passo prima.
+    // Questo e' il passo: la sua posa diventa quella di prima del prossimo.
+    size_t k = 0;
+    for (const auto &obj : m_objects) {
+        const SurfaceObject &o = *obj;
+        if (!o.driveProbe) continue;
+        DriveProbe &probe = *o.driveProbe;
+        if (!driveColliderUsable(o)) {
+            probe.hasLastPose = false;
+            continue;
+        }
+        if (k < colliders.size() && colliders[k].collider == &probe.collider) {
+            DrivePlacedCollider &pc = colliders[k++];
+            if (probe.hasLastPose && probe.lastModel != o.model) {
+                pc.previous = probe.lastModel;
+                pc.moved = true;
+            }
+        }
+        probe.lastModel = o.model;
+        probe.hasLastPose = true;
+    }
+    return driveSlide(colliders, from, move, radius, contact);
+}
+
+void GLWidget::resetDriveCarry()
+{
+    for (const auto &obj : m_objects)
+        if (obj->driveProbe) obj->driveProbe->hasLastPose = false;
 }
 
 float GLWidget::driveSurfaceDistance(const QVector3D &p) const
@@ -720,7 +748,7 @@ float GLWidget::driveH3Radius() const
 }
 
 std::vector<DrivePlacedCollider> GLWidget::driveKleinColliders(const H3::Matrix &camera, float reach,
-                                                               std::vector<DriveCollider> &store)
+                                                               std::vector<DriveCollider> &store, bool step)
 {
     std::vector<DrivePlacedCollider> placed;
     store.clear();
@@ -730,7 +758,10 @@ std::vector<DrivePlacedCollider> GLWidget::driveKleinColliders(const H3::Matrix 
     const H3::Vec4 cameraPoint = camera * H3::origin();
     for (size_t index = 0; index < m_objects.size(); ++index) {
         SurfaceObject &o = *m_objects[index];
-        if (!driveColliderUsable(o)) continue;
+        if (!driveColliderUsable(o)) {
+            if (step && o.driveProbe) o.driveProbe->hasLastPose = false;
+            continue;
+        }
         const double sigma = double(o.scale) * m_h3RadiiPerSceneUnit;
         if (sigma < 1e-12) continue;
         const H3::Matrix place = hyperbolicObjectPlacement(int(index));
@@ -739,18 +770,47 @@ std::vector<DrivePlacedCollider> GLWidget::driveKleinColliders(const H3::Matrix 
         // (il logaritmo non allunga le distanze, quindi la scatola li prende tutti).
         const H3::Vec3 vc = H3::logAtOrigin(H3::inverse(place) * cameraPoint);
         const QVector3D pc(float(vc.x / sigma), float(vc.y / sigma), float(vc.z / sigma));
+        // LE SUPERFICI VELOCI (driveCarry): la posa di prima nella carta della
+        // camera di adesso (ferma la camera, si e' mosso l'oggetto), e la camera
+        // nello spazio del modello di allora, che la scatola deve coprire.
+        bool moved = false;
+        QMatrix4x4 previous;
+        QVector3D pBefore = pc;
+        if (step) {
+            DriveProbe &probe = *o.driveProbe;
+            if (probe.hasLastPose) {
+                const H3::Matrix before = cameraInv * probe.lastPlacement * H3::inverse(place) * camera;
+                double offIdentity = 0.0;
+                for (int i = 0; i < 4; ++i)
+                    for (int j = 0; j < 4; ++j)
+                        offIdentity = std::max(offIdentity, std::abs(before.m[i][j] - (i == j ? 1.0 : 0.0)));
+                if (offIdentity > 1e-9) {
+                    moved = true;
+                    previous = QMatrix4x4(float(before.m[0][0]), float(before.m[0][1]), float(before.m[0][2]), float(before.m[0][3]),
+                                          float(before.m[1][0]), float(before.m[1][1]), float(before.m[1][2]), float(before.m[1][3]),
+                                          float(before.m[2][0]), float(before.m[2][1]), float(before.m[2][2]), float(before.m[2][3]),
+                                          float(before.m[3][0]), float(before.m[3][1]), float(before.m[3][2]), float(before.m[3][3]));
+                    const H3::Vec3 vb = H3::logAtOrigin(H3::inverse(probe.lastPlacement) * cameraPoint);
+                    pBefore = QVector3D(float(vb.x / sigma), float(vb.y / sigma), float(vb.z / sigma));
+                }
+            }
+            probe.lastPlacement = place;
+            probe.hasLastPose = true;
+        }
         // Le implicite: la camera resta dove il ray marcher le disegna ancora
         // (kMarcherNear unita' del modello lungo il raggio, piu' il suo raggio).
         const float minR = o.engineMode == ModeImplicit ? CameraDrive::kMarcherNear * float(sigma) + rho : rho;
         const float half = (std::max(reach, minR + reach - rho)) / float(sigma);
         const QVector3D box(half, half, half);
+        const QVector3D boxLo(std::min(pc.x(), pBefore.x()), std::min(pc.y(), pBefore.y()), std::min(pc.z(), pBefore.z()));
+        const QVector3D boxHi(std::max(pc.x(), pBefore.x()), std::max(pc.y(), pBefore.y()), std::max(pc.z(), pBefore.z()));
         DriveCollider klein;
         DriveColliderPart part;
         const auto toKlein = [&](const QVector3D &p) {
             const H3::Vec4 x = toCamera * H3::expAtOrigin({ p.x() * sigma, p.y() * sigma, p.z() * sigma });
             return QVector3D(float(x.x / x.w), float(x.y / x.w), float(x.z / x.w));
         };
-        o.driveProbe->collider.forEachTriangle(pc - box, pc + box,
+        o.driveProbe->collider.forEachTriangle(boxLo - box, boxHi + box,
                                                [&](const QVector3D &a, const QVector3D &b, const QVector3D &c) {
             const unsigned int first = unsigned(part.points.size());
             part.points.push_back(toKlein(a));
@@ -763,7 +823,8 @@ std::vector<DrivePlacedCollider> GLWidget::driveKleinColliders(const H3::Matrix 
         klein.parts.push_back(std::move(part));
         klein.finalize();
         store.push_back(std::move(klein));
-        placed.push_back({ &store.back(), QMatrix4x4(), std::tanh(minR) });
+        // Un salto oltre un'unita' del modello non e' un moto (driveCarry).
+        placed.push_back({ &store.back(), QMatrix4x4(), std::tanh(minR), moved, previous, float(std::tanh(sigma)) });
     }
     return placed;
 }
@@ -775,7 +836,7 @@ QVector3D GLWidget::slideDriveCameraH3(const H3::Matrix &camera, const QVector3D
     const float rho = driveH3Radius();
     std::vector<DriveCollider> store;
     // Anche fermi: una superficie in moto spinge la camera (drivePushOut, in driveSlide).
-    const std::vector<DrivePlacedCollider> placed = driveKleinColliders(camera, rho + len, store);
+    const std::vector<DrivePlacedCollider> placed = driveKleinColliders(camera, rho + len, store, /*step=*/true);
     if (placed.empty()) return step;
     // Il passo nella carta: dalla camera (l'origine) al punto a distanza len.
     const QVector3D end = len > 1e-9f ? step * (std::tanh(len) / len) : QVector3D();
