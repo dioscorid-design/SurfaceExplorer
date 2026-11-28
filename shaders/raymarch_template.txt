@@ -1395,16 +1395,17 @@ void main() {
     // (orizzonte) per compositare cio' che si vede ATTRAVERSO la trasparenza.
     vec3  outerRGB   = vec3(0.0);
     float outerAlpha = 0.0;
-    float tInnerStart = tNear;     // da dove parte la passata interna
-
-    if (hit) {
-        outerRGB   = shadeSurface(pModel, rayDir, false);
-        outerAlpha = clamp(ubuf.alpha, 0.0, 1.0);
-        // riprendi l'interna appena oltre il guscio esterno colpito
-        tInnerStart = RAY_T(pModel, tModel) + 0.02;
-    }
 
     // === PASSATA 2: campo interno (mapInner) — opaco, sullo sfondo ===
+    // Da fuori riparte, come sempre, appena oltre il guscio esterno colpito:
+    // l'orizzonte sta dentro di lui. Con la camera DENTRO l'esterna (fra le due
+    // superfici, l'ergoregione: la guida libera ci arriva) parte invece dalla
+    // camera (2026-11-28): l'orizzonte e' davanti, e la marcia dell'esterna, che
+    // non lo vede, prosegue oltre di lui -- ripartire da li' lo perdeva.
+    // Dentro o fuori col segno del campo grezzo: map() nel guscio e' la distanza
+    // dal guscio, positiva da tutte e due le parti.
+    float tInnerStart = tNear;
+    if (hit && rawField(RAY_AT(tNear)) > 0.0) tInnerStart = RAY_T(pModel, tModel) + 0.02;
     vec3 pInner;
     // Le uscite diagnostiche non servono al campo interno (nessun marcher ibrido
     // qui: mapInner e' un campo distinto, e la direttiva //INNER: non ha mostrato
@@ -1414,6 +1415,14 @@ void main() {
     bool hitInner = marchField(rayPos, rayDir, true, tInnerStart, pInner,
                                tInnerReached, innerLeftScene,
                                innerCrossed, tInnerCross);
+
+    // L'esterna si vede solo DAVANTI all'orizzonte opaco: una superficie esterna
+    // trovata dietro di lui (il lato lontano dell'ergoregione) e' nascosta.
+    if (hit && hitInner && RAY_T(pModel, tModel) > RAY_T(pInner, tInnerReached)) hit = false;
+    if (hit) {
+        outerRGB   = shadeSurface(pModel, rayDir, false);
+        outerAlpha = clamp(ubuf.alpha, 0.0, 1.0);
+    }
 
     if (hitInner) {
         vec3 innerRGB = shadeSurface(pInner, rayDir, true);
