@@ -210,7 +210,16 @@ struct UboData {
     // blocco resta di 512 byte. Dichiarato in ENTRAMBI gli shader parametrici
     // (regola Adreno, vedi CLAUDE.md), che non lo usano.
     float u_captureVerticalScale;
-    float _pad4[2];
+    // DOVE COMINCIA LA MARCIA DEL RAY MARCHING, in unita' del modello lungo il
+    // raggio: piu' vicino alla camera la superficie non si cerca e non si
+    // disegna. Fuori dalla guida libera e' il valore storico 0.3
+    // (GLWidget::kRayMarchNear); la guida della 2.1, che porta la camera
+    // vicino alle superfici, lo accorcia. Uniform, cosi' il cambio non
+    // ricompila. Secondo posto di _pad4: il blocco resta di 512 byte.
+    // Dichiarato in ENTRAMBI gli shader parametrici (regola Adreno, vedi
+    // CLAUDE.md), che non lo usano.
+    float u_rayNear;
+    float _pad4[1];
 };
 
 class GLWidget : public QRhiWidget
@@ -222,6 +231,10 @@ class GLWidget : public QRhiWidget
 public:
     explicit GLWidget(QWidget *parent = nullptr);
     ~GLWidget();
+
+    // Dove comincia la marcia del ray marching fuori dalla guida libera, in
+    // unita' del modello (UboData::u_rayNear): il valore storico.
+    static constexpr float kRayMarchNear = 0.3f;
 
     QRhi* getRhi() { return rhi(); }
     // La mesh e' gia' fatta di posizioni (flusso geodetico), non da parti.

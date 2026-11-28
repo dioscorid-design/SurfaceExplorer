@@ -223,6 +223,8 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // Scelta del marcher (radio Ray Marching): come lo spessore, e' un uniform,
     // quindi il cambio e' immediato senza ricompilare lo shader.
     m_uboData.u_marcherMode = o.hybridMarcher ? 1.0f : 0.0f;
+    // Dove comincia la marcia (UboData::u_rayNear).
+    m_uboData.u_rayNear = kRayMarchNear;
 
     // Raggio del tubo (sotto-tab Tubes): uniform anche lui, lo slider dello
     // spessore e' immediato.
