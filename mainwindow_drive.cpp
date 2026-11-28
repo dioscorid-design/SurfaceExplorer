@@ -183,6 +183,15 @@ void MainWindow::startDrive()
     stopRotationMotion();
     m_userStoppedCameraMotion = false;
     m_scene.lastCameraMotion = QStringLiteral("drive");
+    // DALLA VISTA ESTERNA DI H3 (la palla di Poincare' vista da fuori) si vola
+    // in prima persona: si passa alla prospettiva, e spegnendo si torna fuori
+    // (scelta dell'utente, 2026-11-28). Da fuori, volando, la palla scivolava
+    // nello schermo e non si vedeva dove si stava andando.
+    m_driveLeftOutsideView = gl->hyperbolicOutsideView();
+    if (m_driveLeftOutsideView) {
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        updateProjectionButtonText();
+    }
     m_drive->start();
     // Un pad che si scollega a guida accesa rilascia i suoi comandi (vedi
     // CameraDrive::onGamepadConnection). Qui e non in setupDrive: il pad lo
@@ -224,6 +233,14 @@ void MainWindow::stopDrive()
     if (!driveRunning()) return;
     m_drive->stop();
     QSettings().setValue(QStringLiteral("drive/collisions"), m_drive->controls().collisions);
+    // Di nuovo fuori, se si era partiti da li' e la proiezione e' ancora
+    // quella messa all'accensione (una scelta fatta in volo resta).
+    GLWidget *gl = ui->glWidget;
+    if (m_driveLeftOutsideView && gl && gl->hyperbolicSpace() && gl->projectionMode == GLWidget::Perspective4D) {
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        updateProjectionButtonText();
+    }
+    m_driveLeftOutsideView = false;
     // Fermata dall'utente, come lo Stop di un path: un Invio su un campo non la riaccende.
     m_userStoppedCameraMotion = true;
     updateViewButtonsEnabled();

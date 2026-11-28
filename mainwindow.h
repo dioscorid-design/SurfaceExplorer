@@ -1189,6 +1189,8 @@ private:
     // disegna un pannello trasparente, il tocco lo gestisce InputHandler.
     QWidget *m_driveTouchOverlay = nullptr;
     bool m_driveTouchUiForced = false;  // i test li accendono anche sul desktop
+    // Accesa dalla vista esterna di H3: si vola in prospettiva, e spegnendo si torna fuori.
+    bool m_driveLeftOutsideView = false;
     bool driveTouchUi() const;
     bool driveRunning() const;
     bool driveOwnsCamera() const;

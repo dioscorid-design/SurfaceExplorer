@@ -367,6 +367,41 @@ void ScenarioTest::runDriveScenarios()
                          "un'isometria; il cursore rifa' il volo (scarto %5)")
               .arg(d0).arg(dMid).arg(dEnd).arg(maxD).arg(midErr));
     m_mw->stopDrive();
+
+    // --- LA VISTA ESTERNA DI H3: si vola in prospettiva, poi si torna fuori ---
+    // Da fuori la palla di Poincare' scivolava nello schermo e non si vedeva
+    // dove si volava (scelta dell'utente, 2026-11-28). Una proiezione scelta in
+    // volo resta.
+    {
+        pressNew();
+        m_discardOnPrompt = true;
+        m_mw->loadSceneFile(m_root + QStringLiteral("/scenes/Moving Torus Ride.json"));
+        wait(1500);
+        m_discardOnPrompt = false;
+        for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Ortho4D; ++k) m_mw->toggleProjection();
+        const bool outside = gl->hyperbolicOutsideView();
+        m_mw->m_btnDrive->click();
+        const bool inside = m_mw->driveRunning() && gl->projectionMode == GLWidget::Perspective4D
+                            && !gl->hyperbolicOutsideView();
+        const QString buttonInFlight = m_mw->m_btnProjection->text();
+        c.throttleUp = true;
+        fly(60);
+        c.throttleUp = false;
+        m_mw->stopDrive();
+        const bool backOutside = gl->hyperbolicOutsideView();
+        // Una proiezione cambiata in volo (la larga) resta allo spegnimento.
+        m_mw->m_btnDrive->click();
+        m_mw->toggleProjection();   // prospettiva -> larga
+        const int chosen = gl->projectionMode;
+        m_mw->stopDrive();
+        const bool kept = gl->projectionMode == chosen && chosen == GLWidget::PerspectiveWide4D;
+        check(outside && inside && backOutside && kept,
+              QStringLiteral("vista esterna di H3: DRIVE passa alla prospettiva (tasto \"%1\"), spento torna fuori "
+                             "(%2); una proiezione scelta in volo resta (%3)")
+                  .arg(buttonInFlight).arg(backOutside ? 1 : 0).arg(gl->projectionMode));
+        // Di nuovo la prospettiva, come le prove che seguono si aspettano.
+        for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Perspective4D; ++k) m_mw->toggleProjection();
+    }
     pressNew();
     check(!m_mw->driveOwnsCamera() && !gl->m_driveCamera, QStringLiteral("NEW: il volo non c'e' piu'"));
 
