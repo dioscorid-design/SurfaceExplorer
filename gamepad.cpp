@@ -1,9 +1,7 @@
 #include "gamepad.h"
 
-#include <QEvent>
 #include <QGuiApplication>
 #include <QTimer>
-#include <QWindow>
 #include <algorithm>
 #include <cmath>
 
@@ -45,60 +43,6 @@ GamepadState Gamepad::shaped(const GamepadState &raw)
         s.buttons = 0;
     }
     return s;
-}
-
-void Gamepad::setVirtualControllerOn(bool on)
-{
-    m_backend->setVirtual(on);
-    // L'ascolto segue l'interruttore, non il backend: sui sistemi senza pad
-    // virtuale (i test) la regola delle finestre si prova lo stesso.
-    if (on == m_virtualWatching) return;
-    m_virtualWatching = on;
-    if (on) {
-        QCoreApplication::instance()->installEventFilter(this);
-        m_virtualHidden = false;
-        refreshVirtualControllerHidden();
-    } else {
-        QCoreApplication::instance()->removeEventFilter(this);
-        m_virtualHidden = false;
-    }
-}
-
-bool Gamepad::windowInFront()
-{
-    // Menu (anche le tendine dei combo) e finestre di dialogo: QMessageBox,
-    // documentazione, finestre dei comandi. Non la finestra principale, ne' i
-    // tooltip o i dock staccati (Qt::Tool), che non coprono la vista intera.
-    for (QWindow *w : QGuiApplication::topLevelWindows()) {
-        if (!w->isVisible()) continue;
-        const Qt::WindowType type = w->type();
-        if (type == Qt::Popup || type == Qt::Dialog || type == Qt::Sheet || w->modality() != Qt::NonModal) return true;
-    }
-    return false;
-}
-
-bool Gamepad::eventFilter(QObject *watched, QEvent *event)
-{
-    // Il controllo si fa dopo, a evento finito: durante il suo Hide una
-    // finestra puo' risultare ancora aperta.
-    if ((event->type() == QEvent::Show || event->type() == QEvent::Hide) && watched->isWindowType()
-        && !m_virtualRefreshQueued) {
-        m_virtualRefreshQueued = true;
-        QTimer::singleShot(0, this, [this] {
-            m_virtualRefreshQueued = false;
-            refreshVirtualControllerHidden();
-        });
-    }
-    return QObject::eventFilter(watched, event);
-}
-
-void Gamepad::refreshVirtualControllerHidden()
-{
-    if (!m_virtualWatching) return;
-    const bool hidden = windowInFront();
-    if (hidden == m_virtualHidden) return;
-    m_virtualHidden = hidden;
-    m_backend->setVirtualHidden(hidden);
 }
 
 void Gamepad::refreshConnection()

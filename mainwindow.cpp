@@ -4,7 +4,6 @@
 #include "mainwindow_p.h"
 #include "docsearch.h"
 #include "controlswindow.h"
-#include "gamepad.h"
 #include <QScreen>
 
 
@@ -2190,15 +2189,6 @@ void MainWindow::finishStartup()
     if (m_actionMouseControls) overflowMenu->addAction(m_actionMouseControls);
     if (m_actionControllerControls) overflowMenu->addAction(m_actionControllerControls);
     overflowMenu->addAction(ui->actionAbout);
-    // Solo nella build Debug per iPad e iPhone: il pad disegnato sullo schermo,
-    // per provare il pad senza averlo (Gamepad::virtualControllerAvailable).
-    if (Gamepad::virtualControllerAvailable()) {
-        QAction *virtualPad = overflowMenu->addAction(tr("Virtual Controller"));
-        virtualPad->setCheckable(true);
-        connect(virtualPad, &QAction::toggled, this, [this](bool on) {
-            if (m_gamepad) m_gamepad->setVirtualControllerOn(on);
-        });
-    }
     overflowMenu->addSeparator();
     overflowMenu->addAction(ui->actionQuit);
 
