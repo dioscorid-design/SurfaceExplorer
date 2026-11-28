@@ -67,11 +67,18 @@ struct DriveColliderPart {
 // non vedrebbe niente, questa segue la camera (GLWidget::runDriveProbe). La
 // superficie e' lo zero del campo: i triangoli si ricavano, a tetraedri, solo
 // nelle celle che il moto della sfera tocca. Fuori dal cubo non si sa: niente urti.
+// LA SUPERFICIE INTERNA degli script con la direttiva Inner: (Ergosphere:
+// l'orizzonte dentro il limite statico) e' un secondo campo, che il marcher
+// disegna opaco in una seconda passata: negli stessi nodi, e urta come il
+// primo (scelta dell'utente, 2026-11-28; prima la si attraversava). Non si
+// fondono in un campo solo: il minimo dei due nasconderebbe proprio lei, che
+// sta dove il primo e' gia' negativo.
 struct DriveFieldGrid {
     QVector3D center;
     float half = 0.0f;                 // meta' lato del cubo
     int n = 0;                         // nodi per lato
     std::vector<float> values;         // indice (i * n + j) * n + k, i lungo x; >= 1e29 = fuori (nessuna superficie)
+    std::vector<float> inner;          // la superficie interna, stessi indici; vuoto se lo script non ce l'ha
     bool empty() const { return values.empty() || n < 2; }
     float cell() const { return 2.0f * half / float(n - 1); }
     QVector3D node(int i, int j, int k) const
@@ -141,6 +148,7 @@ struct DriveProbe {
     QString source;                   // il vertex (o il campo del ray marcher) da cui e' nata la pipeline
     int implicitGen = -1;             // implicita: la generazione della pipeline del marcher (implicitPipelineGen)
     DriveFieldGrid pendingGrid;       // implicita: centro, lato e nodi della lettura in corso (senza valori)
+    bool pendingInner = false;        // implicita: la lettura in corso porta anche la superficie interna
     QString cutout;                   // e il corpo del taglio (cutHere), compilato con lei
     bool cutCompiled = false;         // la pipeline valuta il taglio (se no, i suoi buchi urtano)
     int serial = 0;                   // cresce a ogni vertex nuovo: una lettura del vertex di prima si scarta

@@ -233,7 +233,8 @@ void polygonizeTet(const QVector3D *p, const float *v, const int *t, F &f)
 }
 
 // I triangoli dello zero del campo nelle celle della griglia che toccano
-// l'ingombro dato. Le celle con un nodo fuori (>= 1e29) non ne hanno.
+// l'ingombro dato, e quelli della superficie interna se c'e'. Le celle con un
+// nodo fuori (>= 1e29) non ne hanno.
 template <typename F>
 void forFieldTriangles(const DriveFieldGrid &g, const QVector3D &lo, const QVector3D &hi, F &&f)
 {
@@ -249,23 +250,26 @@ void forFieldTriangles(const DriveFieldGrid &g, const QVector3D &lo, const QVect
     range(lo.y(), hi.y(), base.y(), j0, j1);
     range(lo.z(), hi.z(), base.z(), k0, k1);
     const int n = g.n;
-    for (int i = i0; i <= i1; ++i) {
-        for (int j = j0; j <= j1; ++j) {
-            for (int k = k0; k <= k1; ++k) {
-                float v[8];
-                int neg = 0;
-                bool outside = false;
-                for (int c = 0; c < 8; ++c) {
-                    const int idx = ((i + (c & 1)) * n + (j + ((c >> 1) & 1))) * n + (k + ((c >> 2) & 1));
-                    v[c] = g.values[size_t(idx)];
-                    if (!(v[c] < 1e29f)) outside = true;   // anche NaN
-                    if (v[c] < 0.0f) ++neg;
+    for (const std::vector<float> *values : { &g.values, &g.inner }) {
+        if (values->size() != g.values.size()) continue;   // nessuna superficie interna
+        for (int i = i0; i <= i1; ++i) {
+            for (int j = j0; j <= j1; ++j) {
+                for (int k = k0; k <= k1; ++k) {
+                    float v[8];
+                    int neg = 0;
+                    bool outside = false;
+                    for (int c = 0; c < 8; ++c) {
+                        const int idx = ((i + (c & 1)) * n + (j + ((c >> 1) & 1))) * n + (k + ((c >> 2) & 1));
+                        v[c] = (*values)[size_t(idx)];
+                        if (!(v[c] < 1e29f)) outside = true;   // anche NaN
+                        if (v[c] < 0.0f) ++neg;
+                    }
+                    if (outside || neg == 0 || neg == 8) continue;
+                    QVector3D p[8];
+                    for (int c = 0; c < 8; ++c)
+                        p[c] = base + QVector3D(float(i + (c & 1)), float(j + ((c >> 1) & 1)), float(k + ((c >> 2) & 1))) * h;
+                    for (const auto &t : kTets) polygonizeTet(p, v, t, f);
                 }
-                if (outside || neg == 0 || neg == 8) continue;
-                QVector3D p[8];
-                for (int c = 0; c < 8; ++c)
-                    p[c] = base + QVector3D(float(i + (c & 1)), float(j + ((c >> 1) & 1)), float(k + ((c >> 2) & 1))) * h;
-                for (const auto &t : kTets) polygonizeTet(p, v, t, f);
             }
         }
     }

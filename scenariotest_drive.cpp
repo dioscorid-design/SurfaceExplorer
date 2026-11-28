@@ -1013,6 +1013,61 @@ void ScenarioTest::runDriveCollisionScenarios()
         wait(800);
     }
 
+    // --- LA SUPERFICIE INTERNA (direttiva Inner:): Ergosphere ------------------
+    // Fuori il limite statico (trasparente), dentro l'orizzonte (opaco), che il
+    // marcher disegna in una seconda passata: anche lui ferma la camera (scelta
+    // dell'utente, 2026-11-28; prima lo si attraversava). Con A = 1 e B = 0.9,
+    // all'equatore (z = 0) l'orizzonte sta a sqrt(r+^2 + a^2) = 1.6947 dal
+    // centro, r+ = 1 + sqrt(1 - 0.81), e il limite statico a sqrt(4 + 0.81).
+    if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Ergosphere.json"))) {
+        const SurfaceObject &kerr = *gl->m_objects.front();
+        const int before = kerr.driveProbe ? kerr.driveProbe->arrived : 0;
+        m_mw->m_btnDrive->click();
+        bool arrivedKerr = waitProbe(kerr, before);
+        // All'equatore fra le due superfici, a 1.95 dal centro, verso il centro.
+        const QMatrix4x4 toModel = kerr.model.inverted();
+        const QVector3D start = kerr.model.map(QVector3D(1.95f, 0.0f, 0.0f));
+        const QVector3D dir = (kerr.model.map(QVector3D()) - start).normalized();
+        QMatrix4x4 m;
+        m.translate(start);
+        m.rotate(QQuaternion::fromDirection(-dir, kerr.model.mapVector(QVector3D(0.0f, 0.0f, 1.0f)).normalized()));
+        gl->setEuclideanCameraPlacement(m);
+        const int placed = kerr.driveProbe ? kerr.driveProbe->arrived : 0;
+        arrivedKerr = arrivedKerr && waitProbe(kerr, placed);
+        const bool innerRead = arrivedKerr && kerr.driveProbe->collider.field.inner.size()
+                                                  == kerr.driveProbe->collider.field.values.size();
+        const float startR = toModel.map(camPos()).length();
+        float minR = startR;
+        c.throttleUp = true;
+        flyRendered(240, [&] { minR = std::min(minR, toModel.map(camPos()).length()); });
+        c.throttleUp = false;
+        const float endR = toModel.map(camPos()).length();
+        const bool touching = drive->contact();
+        const float scale = std::min({ kerr.model.column(0).toVector3D().length(),
+                                       kerr.model.column(1).toVector3D().length(),
+                                       kerr.model.column(2).toVector3D().length() });
+        const float horizon = 1.6947f;
+        const float stop = horizon + (CameraDrive::kMarcherNear * scale + r) / scale;   // dal centro, nel modello
+        // Cio' che si vede: davanti l'orizzonte, non lo sfondo.
+        gl->update();
+        wait(100);
+        const QImage frame = gl->grabFramebuffer();
+        frame.save(m_outDir + QStringLiteral("/drive_inner_horizon.png"));
+        const QColor centre = frame.pixelColor(frame.width() / 2, frame.height() / 2);
+        const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
+        const int seen = std::abs(centre.red() - bg.red()) + std::abs(centre.green() - bg.green())
+                         + std::abs(centre.blue() - bg.blue());
+        check(innerRead && std::abs(startR - 1.95f) < 0.01f && minR > stop - 0.01f && endR < stop + 0.01f && touching
+                  && seen > 30,
+              QStringLiteral("superficie interna (Ergosphere, Inner:): la sonda legge anche l'orizzonte; da %1 dal "
+                             "centro, fra il limite statico e l'orizzonte, avanti verso il centro: la camera si ferma "
+                             "a %2 (minimo %3; orizzonte a %4, attesa %5), a contatto, e al centro della vista c'e' "
+                             "l'orizzonte (scarto dallo sfondo %6)")
+                  .arg(double(startR)).arg(double(endR)).arg(double(minR)).arg(double(horizon)).arg(double(stop))
+                  .arg(seen));
+        m_mw->stopDrive();
+    }
+
     // --- UNA SEZIONE 4D (Cross Sections): verso W cambia la sezione, e la sonda la rilegge
     if (loadSurface(QStringLiteral("surfaces/Implicit/Cross Sections/Duocylinder.json"))) {
         const SurfaceObject &duo = *gl->m_objects.front();

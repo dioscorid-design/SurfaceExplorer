@@ -159,12 +159,13 @@ constexpr float kFieldHalf = 0.8f;
 // dell'oggetto, col campo che il marcher disegna. Pieno: map(), il solido
 // tagliato dal cubo. Guscio: lo zero del campo grezzo dentro il cubo (il
 // guscio, spesso un centesimo, la griglia non lo vedrebbe; la camera e' piu'
-// grossa di lui), fuori dal cubo 1e30, nessuna superficie.
+// grossa di lui), fuori dal cubo 1e30, nessuna superficie. Con la superficie
+// interna (Inner:, il flag in g[1].y) anche mapInner, dopo i nodi del primo.
 QString fieldProbeMain()
 {
     return QStringLiteral(R"(
 layout(local_size_x = 64) in;
-// (centro, meta' lato) e (nodi per lato, 0, 0, 0)
+// (centro, meta' lato) e (nodi per lato, superficie interna, 0, 0)
 layout(std430, binding = %1) readonly buffer DriveProbeGrid { vec4 g[]; } probeGrid;
 layout(std430, binding = %2) writeonly buffer DriveProbeField { float f[]; } probeField;
 
@@ -188,6 +189,7 @@ void main() {
         value = map(pos);
     }
     probeField.f[id] = value;
+    if (probeGrid.g[1].y > 0.5) probeField.f[n * n * n + id] = mapInner(pos);
 }
 )").arg(kBindParts).arg(kBindPoints);
 }
@@ -220,6 +222,10 @@ void finishProbe(DriveProbe &p, int serial)
         if (size_t(data.size()) / sizeof(float) < count) return;
         const auto *values = reinterpret_cast<const float *>(data.constData());
         collider.field.values.assign(values, values + count);
+        if (p.pendingInner) {
+            if (size_t(data.size()) / sizeof(float) < 2 * count) return;
+            collider.field.inner.assign(values + count, values + 2 * count);
+        }
         collider.finalize();
         p.collider = std::move(collider);
         ++p.arrived;
@@ -555,7 +561,10 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
     // GLI INGRESSI DEL CAMPO, oltre alla pipeline: il cubo, costanti, tempo,
     // rotazioni 4D e quota della sezione, gli orologi dei rilievi, pieno o
     // guscio, il cubo di taglio.
-    const std::vector<QVector4D> table{ QVector4D(center, half), QVector4D(float(kFieldNodes), 0.0f, 0.0f, 0.0f) };
+    // La superficie interna (Inner:) raddoppia i valori letti.
+    const bool inner = o.raymarchHasInner;
+    const std::vector<QVector4D> table{ QVector4D(center, half),
+                                        QVector4D(float(kFieldNodes), inner ? 1.0f : 0.0f, 0.0f, 0.0f) };
     QByteArray key(reinterpret_cast<const char *>(table.data()), int(table.size() * sizeof(QVector4D)));
     const auto add = [&key](const void *field, size_t bytes) {
         key.append(reinterpret_cast<const char *>(field), qsizetype(bytes));
@@ -574,8 +583,9 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
         return resourceUpdates;
     }
     const quint32 nodes = quint32(kFieldNodes) * quint32(kFieldNodes) * quint32(kFieldNodes);
+    const quint32 floats = inner ? 2u * nodes : nodes;
     if (!ensureStorage(rhi(), probe.parts, probe.partsCapacity, quint32(table.size()))
-        || !ensureStorage(rhi(), probe.points, probe.pointsCapacity, (nodes + 3) / 4)) {
+        || !ensureStorage(rhi(), probe.points, probe.pointsCapacity, (floats + 3) / 4)) {
         releaseProbePipeline(probe);
         probe.failed = true;
         return resourceUpdates;
@@ -601,7 +611,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
             finishProbe(*keep, serial);
         }, Qt::QueuedConnection);
     };
-    rb->readBackBuffer(probe.points, 0, nodes * 4u, &probe.result);
+    rb->readBackBuffer(probe.points, 0, floats * 4u, &probe.result);
     cb->resourceUpdate(rb);
     probe.reading = true;
     probe.key = key;
@@ -609,6 +619,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
     probe.pendingGrid.center = center;
     probe.pendingGrid.half = half;
     probe.pendingGrid.n = kFieldNodes;
+    probe.pendingInner = inner;
     update();
     return nullptr;
 }
