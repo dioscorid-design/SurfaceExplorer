@@ -69,6 +69,8 @@ public:
     static bool virtualAvailable();
     bool virtualOn() const;
     void setVirtual(bool on);
+    // Nasconde o rimostra i comandi del pad virtuale acceso (senza scollegarlo).
+    void setVirtualHidden(bool hidden);
 
 private:
     struct Impl;
@@ -105,9 +107,20 @@ public:
     // la voce "Virtual Controller" del menu in alto a sinistra; non si ricorda
     // fra un avvio e l'altro. Altrove non c'e' (available falso, set non fa
     // niente).
+    // NON COPRE MENU E FINESTRE (segnalazione dell'utente, 2026-11-27,
+    // iPhone): i comandi disegnati dal sistema stanno sopra tutta l'app e
+    // prendono i tocchi dove sono, anche sopra un menu aperto. Le ultime voci
+    // del menu in alto a sinistra (Virtual Controller, Quit) finivano sotto lo
+    // stick sinistro: il pad non si spegneva piu' e dall'app non si usciva.
+    // Mentre un menu o una finestra di dialogo stanno davanti alla vista
+    // (windowInFront) i comandi si nascondono, e tornano quando si chiudono.
+    // Le finestre si seguono ascoltando l'app (eventFilter), solo col pad
+    // virtuale acceso.
     static bool virtualControllerAvailable() { return GamepadBackend::virtualAvailable(); }
     bool virtualControllerOn() const { return m_backend->virtualOn(); }
-    void setVirtualControllerOn(bool on) { m_backend->setVirtual(on); }
+    void setVirtualControllerOn(bool on);
+    // C'e' un menu o una finestra di dialogo aperti davanti alla vista.
+    static bool windowInFront();
 
     // LA PULIZIA. Stick: zona morta RADIALE (in diagonale come in asse), il
     // resto riscalato a 0..1 perche' appena fuori si parta da zero, poi al
@@ -126,7 +139,13 @@ signals:
     void buttonPressed(GamepadButton button);
     void buttonReleased(GamepadButton button);
 
+protected:
+    // Le finestre che si aprono e si chiudono, col pad virtuale acceso.
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
+    // Nasconde il pad virtuale se c'e' qualcosa davanti (windowInFront).
+    void refreshVirtualControllerHidden();
     // Il backend ha visto collegarsi o scollegarsi un pad.
     void refreshConnection();
     void poll();
@@ -147,4 +166,9 @@ private:
     // I pulsanti del passo precedente: i fronti si contano fra due passi
     // (non da setTestState, che scrive lo stato senza essere un passo).
     quint32 m_lastButtons = 0;
+    // Il pad virtuale: l'app e' ascoltata (eventFilter), i comandi sono
+    // nascosti, un controllo e' gia' in coda.
+    bool m_virtualWatching = false;
+    bool m_virtualHidden = false;
+    bool m_virtualRefreshQueued = false;
 };
