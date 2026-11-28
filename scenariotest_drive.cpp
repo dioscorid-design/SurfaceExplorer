@@ -896,8 +896,17 @@ void ScenarioTest::runDriveCollisionScenarios()
     if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) {
         const SurfaceObject &ball = *gl->m_objects.front();
         const int before = ball.driveProbe ? ball.driveProbe->arrived : 0;
+        gl->update();
+        wait(100);
+        const float nearOff = gl->m_uboData.u_rayNear;
         m_mw->m_btnDrive->click();
         const bool arrivedBall = waitProbe(ball, before);
+        // Il marcher comincia dal near della guida: la parete si disegna fino a
+        // dove la camera si ferma (scelta dell'utente, 2026-11-28; era 0.3).
+        const float nearOn = gl->m_uboData.u_rayNear;
+        check(nearOff == GLWidget::kRayMarchNear && nearOn == CameraDrive::kMarcherNear,
+              QStringLiteral("il ray marcher comincia a %1 dalla camera fuori dalla guida, a %2 con la guida")
+                  .arg(double(nearOff)).arg(double(nearOn)));
         // Il campo letto e' quello dell'equazione: |p|^2 - 1 nei nodi.
         float fieldErr = 1e30f;
         if (arrivedBall && ball.driveProbe->kind == DriveProbe::Implicit && !ball.driveProbe->collider.field.empty()) {
@@ -966,6 +975,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         gl->update();
         wait(100);
         const QImage frame = gl->grabFramebuffer();
+        frame.save(m_outDir + QStringLiteral("/drive_implicit_wall.png"));   // la parete vista da vicino
         const QColor centre = frame.pixelColor(frame.width() / 2, frame.height() / 2);
         const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
         const int seen = std::abs(centre.red() - bg.red()) + std::abs(centre.green() - bg.green())

@@ -160,15 +160,18 @@ public:
     // dentro anche col campo visivo largo, e toccando la superficie non la si
     // vede tagliata.
     static constexpr float kCollisionRadius = 0.03f;
-    // LE IMPLICITE (ray marching) fermano la camera piu' lontano: il marcher
-    // comincia a cercare la superficie a questa distanza dalla camera lungo il
-    // raggio, nello spazio dell'oggetto (`float tNear = 0.3` in
-    // raymarch_template.txt, da tenere uguale). Una parete piu' vicina non si
-    // disegna: la camera vi si fermava a kCollisionRadius e si vedeva fuori,
-    // come se l'avesse attraversata (segnalato dall'utente il 2026-11-26, dentro
-    // la sfera di default). Il raggio davanti a un'implicita e' questo per la
-    // scala dell'oggetto, piu' kCollisionRadius (GLWidget::driveColliders).
-    static constexpr float kMarcherNear = 0.3f;
+    // LE IMPLICITE (ray marching): il marcher comincia a cercare la superficie
+    // a questa distanza dalla camera lungo il raggio, nello spazio
+    // dell'oggetto, e una parete piu' vicina non si disegna. Fuori dalla guida
+    // e' 0.3 (GLWidget::kRayMarchNear); con la camera della guida e' questo
+    // (UboData::u_rayNear, glwidget_object.cpp): il near della rasterizzazione
+    // nella guida, al massimo 0.01 (GLWidget::render). Con 0.3 la camera si
+    // fermava a 0.33 dalle implicite (scelta dell'utente di accorciarlo,
+    // 2026-11-28); fermandola a kCollisionRadius si vedeva fuori, come se
+    // avesse attraversato la parete (segnalato dall'utente il 2026-11-26,
+    // dentro la sfera di default). Il raggio davanti a un'implicita e' questo
+    // per la scala dell'oggetto, piu' kCollisionRadius (GLWidget::driveColliders).
+    static constexpr float kMarcherNear = 0.01f;
     // GLI STICK E I TASTINI A TOCCO: il raggio di uno stick (punti, piu' corto
     // della cloche: e' il pollice) e i tastini in colonna sul bordo destro,
     // centrati in altezza: in cima gli urti (un interruttore, non si tiene),
