@@ -669,6 +669,38 @@ void ScenarioTest::runDriveCollisionScenarios()
                                             "fermata (scarto %1)").arg(double(replayErr)));
     m_mw->stopDrive();
 
+    // --- SENZA COMPUTE SHADER (GLES 3.0 su qualche Android) -------------------
+    // La sonda non legge e la camera attraversa la sfera, con gli urti accesi:
+    // l'indicatore lo dice, e la legenda non offre il tasto C.
+    if (loadSurface(kSphere)) {
+        gl->m_driveNoCompute = true;
+        auto restoreCompute = qScopeGuard([gl] { gl->m_driveNoCompute = false; });
+        c.collisions = true;
+        const SurfaceObject &bare = *gl->m_objects.front();
+        const int before = bare.driveProbe ? bare.driveProbe->arrived : 0;
+        m_mw->m_btnDrive->click();
+        const bool probed = waitProbe(bare, before);
+        const bool aimedBare = QVector3D::dotProduct(camFront(), -camPos().normalized()) > 0.999f;
+        c.throttleUp = true;
+        c.boost = true;
+        float throughR = camPos().length();
+        for (int i = 0; i < 360; ++i) {
+            drive->advance(dt, true);
+            throughR = std::min(throughR, camPos().length());
+        }
+        c.throttleUp = false;
+        c.boost = false;
+        const QString hud = m_mw->m_driveHud ? m_mw->m_driveHud->text() : QString();
+        check(!probed && aimedBare && throughR < 0.9f && c.collisions && !drive->contact()
+                  && hud.contains(QLatin1String("collisions unavailable on this device"))
+                  && !hud.contains(QLatin1String("collisions off")) && !hud.contains(QLatin1String("C collisions")),
+              QStringLiteral("senza compute shader: la sonda non legge, la camera attraversa la sfera con gli urti "
+                             "accesi (fino a %1 dal centro); l'indicatore dice \"collisions unavailable on this "
+                             "device\" e la legenda non offre C")
+                  .arg(double(throughR)));
+        m_mw->stopDrive();
+    }
+
     // --- 4D: verso W la proiezione cambia, e la sonda la rilegge -------------
     // Clifford's Torus e' uno script: la sonda nasce anche dal suo vertex.
     if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"))) {
@@ -1491,6 +1523,28 @@ void ScenarioTest::runDriveTouchScenarios()
                   .arg(redOff).arg(redOn));
         shot.save(m_outDir + QStringLiteral("/drive_touch_collisions_off.png"));
         shotOn.save(m_outDir + QStringLiteral("/drive_touch_collisions_on.png"));
+
+        // Senza compute shader il tastino resta sbarrato anche a urti accesi, e
+        // la legenda non lo offre; tornati gli shader, di nuovo pulito.
+        gl->m_driveNoCompute = true;
+        fly(1);
+        overlay->update();
+        const QImage shotNone = columnShot();
+        const QString hudNone = m_mw->m_driveHud->text();
+        gl->m_driveNoCompute = false;
+        fly(1);
+        overlay->update();
+        const QImage shotBack = columnShot();
+        const int redNone = reddish(shotNone), redBack = reddish(shotBack);
+        check(c.collisions && redNone > 20 && redBack == 0
+                  && hudNone.contains(QLatin1String("collisions unavailable on this device"))
+                  && !hudNone.contains(QLatin1String("Top button: collisions"))
+                  && !m_mw->m_driveHud->text().contains(QLatin1String("unavailable")),
+              QStringLiteral("senza compute shader il tastino degli urti e' sbarrato anche a urti accesi (%1 pixel "
+                             "rossi, poi %2), l'indicatore dice \"collisions unavailable on this device\" e la "
+                             "legenda non offre il tastino")
+                  .arg(redNone).arg(redBack));
+        shotNone.save(m_outDir + QStringLiteral("/drive_touch_collisions_unavailable.png"));
     }
 
     // La colonna sta anche in una vista bassa (un iPhone in orizzontale): i

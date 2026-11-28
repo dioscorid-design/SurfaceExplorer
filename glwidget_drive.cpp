@@ -261,9 +261,18 @@ void finishProbe(DriveProbe &p, int serial)
 }
 } // namespace
 
+bool GLWidget::driveCollisionsAvailable() const
+{
+    // SENZA COMPUTE SHADER (GLES 3.0 su qualche Android, OpenGL vecchi) la
+    // sonda non c'e', e la camera attraversa tutto qualunque cosa dica
+    // l'interruttore: l'indicatore lo dice (MainWindow::refreshDriveHud).
+    return rhi() && rhi()->isFeatureSupported(QRhi::Compute) && !m_driveNoCompute;
+}
+
 bool GLWidget::driveCollisionsOn() const
 {
-    return m_driveCamera && m_driveControls && m_driveControls->collisions && !m_isFlatView;
+    return m_driveCamera && m_driveControls && m_driveControls->collisions && !m_isFlatView
+           && driveCollisionsAvailable();
 }
 
 bool GLWidget::buildDriveProbePipeline(SurfaceObject &o, DriveProbe &probe)
@@ -348,7 +357,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveProbe(SurfaceObject &o, QRhiCommandBu
     if (o.engineMode == ModeImplicit) return runDriveFieldProbe(o, cb, resourceUpdates);
     // Le superfici del vertex parametrico: equazioni, script, tubi, mesh custom.
     const bool probeable = o.engineMode == ModeParametric && o.engine && o.ubo && !o.driveVertexSource.isEmpty()
-                           && !o.engine->getMeshParts().empty() && rhi()->isFeatureSupported(QRhi::Compute);
+                           && !o.engine->getMeshParts().empty();
     if (!probeable) {
         if (o.driveProbe && !o.driveProbe->collider.empty()) o.driveProbe->collider = DriveCollider();
         return resourceUpdates;
@@ -510,7 +519,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveProbe(SurfaceObject &o, QRhiCommandBu
 QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiCommandBuffer *cb,
                                                       QRhiResourceUpdateBatch *resourceUpdates)
 {
-    if (!o.ubo || !rhi()->isFeatureSupported(QRhi::Compute)) return resourceUpdates;
+    if (!o.ubo) return resourceUpdates;
     if (!o.driveProbe) o.driveProbe = std::make_shared<DriveProbe>();
     DriveProbe &probe = *o.driveProbe;
     // UNA PIPELINE NUOVA DEL MARCHER (equazione, script, rilievi, sezione):
@@ -614,7 +623,7 @@ void GLWidget::releaseDriveProbe(SurfaceObject &o)
 
 bool GLWidget::driveColliderUsable(const SurfaceObject &o) const
 {
-    if (!o.driveProbe || o.driveProbe->collider.empty() || !isOnStage(o)) return false;
+    if (!o.driveProbe || o.driveProbe->collider.empty() || !isOnStage(o) || !driveCollisionsAvailable()) return false;
     // Il collider di un vertex di prima (un'altra superficie caricata a guida
     // spenta) non vale: finche' la sonda non rilegge, niente urti.
     return o.engineMode == ModeImplicit

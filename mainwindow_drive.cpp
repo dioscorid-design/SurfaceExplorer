@@ -46,7 +46,8 @@ protected:
             p.setBrush(QColor(0, 0, 0, held[b] ? 210 : 110));
             p.drawEllipse(r);
             if (b == CameraDrive::TouchCollisions) {
-                paintCollisionsGlyph(p, r, c.collisions);
+                // Sbarrato anche dove gli urti non ci sono (driveCollisionsAvailable).
+                paintCollisionsGlyph(p, r, c.collisions && m_view->driveCollisionsAvailable());
                 continue;
             }
             p.setPen(Qt::white);
@@ -295,22 +296,31 @@ void MainWindow::refreshDriveHud()
                                : QStringLiteral("   scale 1/%1").arg(double(1.0f / scale));
     if (driveMovesW())
         status += QStringLiteral("   W %1").arg(double(gl->cutsSection() ? s.sectionP : s.observerW), 0, 'f', 2);
-    if (!m_drive->controls().collisions) status += QStringLiteral("   collisions off");
+    // Senza compute shader gli urti non ci sono: lo si dice, e le legende non
+    // offrono un interruttore che non farebbe niente.
+    const bool canCollide = gl->driveCollisionsAvailable();
+    if (!canCollide) status += QStringLiteral("   collisions unavailable on this device");
+    else if (!m_drive->controls().collisions) status += QStringLiteral("   collisions off");
     if (m_drive->replaying()) status += QStringLiteral("   REPLAY: touch a control to take over");
     QString keys;
     if (m_gamepad && m_gamepad->isConnected()) {
         // Il pad: assi e pulsanti (handleDrivePadButton, DriveControls::setPad).
         keys = QStringLiteral("R2 / L2: speed   Left stick: rise / sink and turn   Right stick: pitch and roll   "
-                              "\u2715 brake   L3 faster   \u2191 \u2193 scale   \u25A1 collisions   \u25CB stop");
+                              "\u2715 brake   L3 faster   \u2191 \u2193 scale");
+        if (canCollide) keys += QStringLiteral("   \u25A1 collisions");
+        keys += QStringLiteral("   \u25CB stop");
         if (driveMovesW()) keys += QStringLiteral("   L1 / R1 toward W");
     } else if (touch) {
-        keys = QStringLiteral("Left thumb: speed and turn   Right thumb: pitch and roll   Double tap: brake   "
-                              "Top button: collisions   \u25B2 \u25BC up / down");
+        keys = QStringLiteral("Left thumb: speed and turn   Right thumb: pitch and roll   Double tap: brake");
+        if (canCollide) keys += QStringLiteral("   Top button: collisions");
+        keys += QStringLiteral("   \u25B2 \u25BC up / down");
         if (driveMovesW()) keys += QStringLiteral("   W+ W\u2212 toward W");
     } else {
         keys = QStringLiteral("W/S speed  A/D turn  Up/Down pitch  Q/E roll  R/F up/down");
         if (driveMovesW()) keys += QStringLiteral("  Z/X toward W");
-        keys += QStringLiteral("  Space brake  Shift faster  +/- scale  C collisions  Esc stop");
+        keys += QStringLiteral("  Space brake  Shift faster  +/- scale");
+        if (canCollide) keys += QStringLiteral("  C collisions");
+        keys += QStringLiteral("  Esc stop");
     }
     const QString text = status + QLatin1Char('\n') + keys;
     // Su una riga se ci sta; altrimenti a capo entro la vista (un telefono),

@@ -1373,6 +1373,8 @@ public:
     // figlio della vista il tocco non lo riceve.
     void setDriveTouchButtons(int count) { m_driveTouchButtons = count; }
     int driveTouchButtons() const { return m_driveTouchButtons; }
+    // Gli urti ci sono su questo dispositivo: la sonda e' un compute shader.
+    bool driveCollisionsAvailable() const;
     // La camera e' della guida: i piani near/far non seguono piu' la sola
     // distanza dal centro della scena (render), che volando vicino al centro
     // stringeva il far fino a tagliare gli oggetti a qualche unita'.
@@ -2562,6 +2564,7 @@ private:
     std::function<bool()> m_driveGate;
     bool m_driveCamera = false;
     int m_driveTouchButtons = 0;
+    bool m_driveNoCompute = false;   // i test: come un dispositivo senza compute shader
     // La sonda degli urti (glwidget_drive.cpp): accesa con la camera della guida
     // e gli urti; nel render, dopo runObjectCompute; liberata con l'oggetto.
     bool driveCollisionsOn() const;
