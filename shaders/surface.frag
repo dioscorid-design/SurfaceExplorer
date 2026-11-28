@@ -131,8 +131,11 @@ layout(std140, binding = 0) uniform SceneUBO {
     float u_wireViewH;
     // La fascia di una cattura piu' larga della vista: NON USATO QUI (lo legge
     // il ray marching in stereografica), dichiarato per la regola Adreno.
-    // Ultimo campo di UboData.
     float u_captureVerticalScale;
+    // Dove comincia la marcia del ray marching: NON USATO QUI (lo legge
+    // raymarch_template.txt), dichiarato per la regola Adreno. Ultimo campo
+    // di UboData.
+    float u_rayNear;
 } ubuf;
 
 // --- PLACEHOLDER PER CODICE TEXTURE CUSTOM ---

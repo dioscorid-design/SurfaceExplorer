@@ -43,6 +43,9 @@ layout(std140, binding=0) uniform SceneUBO {
     float u_tubeRings; float u_tubeFramesOn; float u_tubeFrameBlend; float u_sharedEdgesOn;
     float u_globalTexture; float u_wireHalfWidth; float u_wireViewW; float u_wireViewH;
     float u_captureVerticalScale;
+    // Dove comincia la marcia, in unita' del modello (0.3 fuori dalla guida
+    // libera della 2.1, che lo accorcia): vedi UboData::u_rayNear.
+    float u_rayNear;
 } ubuf;
 
 layout(binding=1) uniform sampler2D tex;
@@ -996,7 +999,7 @@ void main() {
     // raggio che non la incontra non marcia affatto.
     rayPos = vec3(0.0);
     rayDir = vec3(0.0, 0.0, -1.0);
-    float tNear = 0.3;
+    float tNear = ubuf.u_rayNear;
     if (!h3SetupRay(ndc, tNear)) { discard; return; }
 #else
     // Direzioni luce in spazio modello: calcolate una volta sola per pixel.
@@ -1100,8 +1103,9 @@ void main() {
         rayDir = normalize(midPoint.xyz - rayPos);
     }
 
-    // NEAR CLIPPING PLANE: Ignora i primissimi istanti del raggio
-    float tNear = 0.3;
+    // NEAR CLIPPING PLANE: ignora i primissimi istanti del raggio (0.3 fuori
+    // dalla guida libera, UboData::u_rayNear).
+    float tNear = ubuf.u_rayNear;
 #endif
 
     // === PASSATA 1: superficie principale (map) — MARCHER IBRIDO ===
