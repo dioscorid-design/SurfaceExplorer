@@ -34,6 +34,17 @@ float solveQuadraticPos(float a, float b, float c) {
     disc = max(disc, 0.0);
     float s = sqrt(disc);
     // Radice "+": per a>0 e c<=0 (caso tipico r^2) dà il valore >= 0.
+    // FORMA STABILE con b > 0 (2026-11-28): (-b + s) sottrae due numeri quasi
+    // uguali e in float resta rumore. Per il raggio di Kerr (solveKerrR) succede
+    // dentro |p| < a: il gradiente a differenze finite del rumore esplodeva, la
+    // marcia della superficie esterna dichiarava contatti che non c'erano, e da
+    // dentro l'ergoregione (Ergosphere, con la guida libera) l'orizzonte si
+    // copriva di righe sottili. -2c/(b + s) e' la stessa radice, senza la
+    // sottrazione (il prodotto delle due radici e' c/a).
+    if (b > 0.0) {
+        float den = b + s;
+        return (den > 0.0) ? (-2.0 * c) / den : 0.0;
+    }
     return (-b + s) / (2.0 * a);
 }
 

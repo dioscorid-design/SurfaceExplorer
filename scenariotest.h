@@ -316,6 +316,7 @@ private:
     // Il polo di una sfera: la normale di ripiego sul polo ha il verso dei
     // vicini (surface.vert, calculateFinalNormal). Da sola: --scenario-only pole-normal.
     void runPoleNormalScenario();
+    void runErgosphereInsideScenario();
     // 2.0: il riferimento del path della camera su un oggetto fisso
     // (GLWidget::cameraPathFrame). Da sola: --scenario-only path-frame.
     void runPathFrameScenarios();

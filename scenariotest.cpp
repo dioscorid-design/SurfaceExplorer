@@ -2209,6 +2209,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("ergosphere-inside")) {
+        runErgosphereInsideScenario();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("path-frame")) {
         runPathFrameScenarios();
         finish();
@@ -4171,6 +4176,7 @@ void ScenarioTest::run()
     runSceneTimelineScenarios();
     runSceneFixedScenarios();
     runPoleNormalScenario();
+    runErgosphereInsideScenario();
     runPathFrameScenarios();
     runObjectFrameScenarios();
     runMovingFrameScenarios();
@@ -10336,6 +10342,53 @@ void ScenarioTest::runSceneFixedScenarios()
 // dall'utente in H3, 2026-11-15; la luce a due facce lo nasconde solo sul
 // vertice). La sfera della Library, dritta, col polo nord verso la camera: al
 // centro del disco la luce e' uniforme.
+// ERGOSPHERE VISTA DA DENTRO L'ERGOREGIONE (2026-11-28): la camera fra il
+// limite statico (esterna, trasparente) e l'orizzonte (interna, opaca), che
+// guarda il centro. Prima la marcia dell'esterna proseguiva oltre l'orizzonte,
+// dentro |p| < a il raggio di Kerr era rumore (solveQuadraticPos) e il suo
+// gradiente dava contatti falsi; la passata dell'orizzonte ripartiva da li',
+// dietro di lui, e non lo trovava: a schermo l'ombreggiatura dei punti falsi,
+// con righe sottili fra l'uno e l'altro. Ora l'orizzonte si vede, liscio.
+void ScenarioTest::runErgosphereInsideScenario()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Ergosphere da dentro l'ergoregione: si vede l'orizzonte, senza righe =="));
+    if (!loadSurface(QStringLiteral("surfaces/Implicit/3D/Ergosphere.json"))) return;
+    gl->stopAllTimers();
+    wait(600);
+    const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
+    // All'equatore a 2.1 dal centro (orizzonte a 1.69, limite statico a 2.19),
+    // esattamente nel piano e appena sopra.
+    for (float zc : { 0.0f, 0.02f }) {
+        QMatrix4x4 m;
+        m.translate(2.1f, 0.0f, zc);
+        m.rotate(QQuaternion::fromDirection(QVector3D(1.0f, 0.0f, 0.0f), QVector3D(0.0f, 0.0f, 1.0f)));
+        gl->setEuclideanCameraPlacement(m);
+        gl->update();
+        wait(500);
+        const QImage img = gl->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+        img.save(m_outDir + QStringLiteral("/ergosphere-inside-%1.png").arg(int(zc * 100)));
+        // Le righe: pixel che si staccano dai vicini a due passi, quando i due
+        // vicini sono simili fra loro. Lo sfondo: quanti pixel lo mostrano.
+        int odd = 0, background = 0, total = 0;
+        for (int y = 2; y < img.height() - 2; y += 2) {
+            for (int x = 2; x < img.width() - 2; ++x) {
+                const QColor c = img.pixelColor(x, y);
+                const int g = c.green(), l = img.pixelColor(x - 2, y).green(), r = img.pixelColor(x + 2, y).green();
+                if (std::abs(g - (l + r) / 2) > 15 && std::abs(l - r) < 6) ++odd;
+                if (std::abs(c.red() - bg.red()) + std::abs(c.green() - bg.green()) + std::abs(c.blue() - bg.blue()) < 12)
+                    ++background;
+                ++total;
+            }
+        }
+        check(odd == 0 && background < total / 50,
+              QStringLiteral("Ergosphere dalla camera a 2.1 dal centro, z %1, verso il centro: l'orizzonte copre la vista "
+                             "(sfondo in %2 pixel su %3), senza righe (%4 pixel anomali)")
+                  .arg(double(zc)).arg(background).arg(total).arg(odd));
+    }
+}
+
 void ScenarioTest::runPoleNormalScenario()
 {
     GLWidget *gl = m_mw->ui->glWidget;
