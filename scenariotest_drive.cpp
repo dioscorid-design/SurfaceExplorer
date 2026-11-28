@@ -1056,6 +1056,26 @@ void ScenarioTest::runDriveCollisionScenarios()
                              "l'ha seguita (%6 letture)")
                   .arg(double(fieldErr)).arg(double(startR)).arg(double(stopR)).arg(double(minR))
                   .arg(double(CameraDrive::kMarcherNear)).arg(probes));
+        // IL CAMPO COSTANTE (il vuoto "1.0" dell'ambiente di NEW in Ray
+        // Marching): con la guida accesa la sonda non lo legge piu' (2026-11-28;
+        // prima si rileggeva a ogni passo degli orologi). La sfera non usa ne'
+        // il tempo ne' la texture.
+        const bool sphereStatic = !ball.driveProbe->fieldEmpty && !ball.driveProbe->fieldUsesTime
+                                  && !ball.driveProbe->fieldUsesTexture;
+        gl->setImplicitEquation(QStringLiteral("1.0"));
+        gl->validateAndApplyImplicitShader(QStringLiteral("1.0"), QString(), QString());
+        gl->rebuildShader();
+        const int readsBefore = ball.driveProbe->arrived;
+        for (int k = 0; k < 20; ++k) {
+            gl->update();
+            wait(30);
+        }
+        const bool emptySkipped = ball.driveProbe->implicitGen == ball.implicitPipelineGen && ball.driveProbe->fieldEmpty
+                                  && ball.driveProbe->arrived == readsBefore && !gl->driveColliderUsable(ball);
+        check(sphereStatic && emptySkipped,
+              QStringLiteral("cosa legge il campo: la sfera ne' tempo ne' texture (%1); il campo costante \"1.0\" non si "
+                             "legge piu' (%2, letture %3 -> %4)")
+                  .arg(sphereStatic ? 1 : 0).arg(emptySkipped ? 1 : 0).arg(readsBefore).arg(ball.driveProbe->arrived));
         m_mw->stopDrive();
     }
 
@@ -1181,7 +1201,31 @@ void ScenarioTest::runDriveCollisionScenarios()
                              "l'orizzonte (scarto dallo sfondo %6)")
                   .arg(double(startR)).arg(double(endR)).arg(double(minR)).arg(double(horizon)).arg(double(stop))
                   .arg(seen));
+        const bool kerrStatic = !kerr.driveProbe->fieldEmpty && !kerr.driveProbe->fieldUsesTime
+                                && !kerr.driveProbe->fieldUsesTexture;
         m_mw->stopDrive();
+        // COSA LEGGE IL CAMPO: la sfera e Ergosphere non usano ne' il tempo ne'
+        // la texture (non si rileggono col tempo), Pulsing Sphere and Six Tori
+        // usa t (si rilegge).
+        bool pulsingTime = false;
+        if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Pulsing Sphere and Six Tori.json"))) {
+            const SurfaceObject &pulse = *gl->m_objects.front();
+            m_mw->m_btnDrive->click();
+            // La sonda della sua pipeline (l'oggetto puo' averne una della superficie di prima).
+            const auto current = [&pulse] {
+                return pulse.driveProbe && pulse.driveProbe->kind == DriveProbe::Implicit
+                       && pulse.driveProbe->implicitGen == pulse.implicitPipelineGen;
+            };
+            for (int k = 0; k < 40 && !current(); ++k) {
+                gl->update();
+                wait(50);
+            }
+            pulsingTime = current() && pulse.driveProbe->fieldUsesTime && !pulse.driveProbe->fieldEmpty;
+            m_mw->stopDrive();
+        }
+        check(kerrStatic && pulsingTime,
+              QStringLiteral("cosa legge il campo: Ergosphere ne' tempo ne' texture (%1), Pulsing Sphere and Six Tori "
+                             "il tempo (%2)").arg(kerrStatic ? 1 : 0).arg(pulsingTime ? 1 : 0));
     }
 
     // --- UNA SEZIONE 4D (Cross Sections): verso W cambia la sezione, e la sonda la rilegge
@@ -1331,6 +1375,14 @@ void ScenarioTest::runDriveCollisionScenarios()
               QStringLiteral("Moving Torus Ride (H3): avanti 6 s fra gli oggetti in moto, mai dentro una superficie "
                              "piu' di meta' raggio (distanza minima %1, raggio %2, %3 passi a contatto) [%4]")
                   .arg(double(minDist)).arg(double(rhoForward)).arg(contacts).arg(objects.join(QStringLiteral("; "))));
+        // Le sonde degli oggetti, compilate una per fotogramma (2026-11-28), ci sono tutte.
+        {
+            int usable = 0;
+            for (size_t k = 1; k < gl->m_objects.size(); ++k) usable += gl->driveColliderUsable(*gl->m_objects[k]) ? 1 : 0;
+            check(usable == int(gl->m_objects.size()) - 1,
+                  QStringLiteral("Moving Torus Ride (H3): le sonde degli oggetti, compilate una per fotogramma, ci sono "
+                                 "tutte (%1 su %2)").arg(usable).arg(gl->m_objects.size() - 1));
+        }
         // CONTRO IL TUBO DEL TORO, da fuori: la camera a 0.6 (unita' del modello)
         // dall'equatore esterno, che lo guarda lungo la normale; tutta avanti.
         // Il toro intanto si muove sul suo path.

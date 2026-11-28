@@ -194,6 +194,29 @@ void main() {
 )").arg(kBindParts).arg(kBindPoints);
 }
 
+// COSA LEGGE IL CAMPO DI UN'IMPLICITA, dal codice dell'utente (l'equazione del
+// ramo attivo o lo script, superficie interna compresa): le librerie degli
+// impliciti non leggono ne' il tempo ne' la texture da sole. Nel dubbio si'.
+// Una costante (il vuoto "1.0", MainWindow::kEmptyImplicitField) non ha superfici.
+bool constantField(const QString &equation)
+{
+    const QString s = equation.trimmed();
+    static const QRegularExpression number(QStringLiteral(R"(^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$)"));
+    return s.isEmpty() || number.match(s).hasMatch();
+}
+// Il tempo: t (iTime diventa t, createImplicitFragmentShader).
+bool fieldReadsTime(const QString &code)
+{
+    static const QRegularExpression re(QStringLiteral(R"(\b(t|iTime|u_time)\b)"));
+    return re.match(code).hasMatch();
+}
+// La texture della superficie (i rilievi).
+bool fieldReadsTexture(const QString &code)
+{
+    static const QRegularExpression re(QStringLiteral(R"(\b(tex|iChannel0|texture|textureLod|texelFetch)\b)"));
+    return re.match(code).hasMatch();
+}
+
 // La parte del fragment del ray marcher che calcola il campo: tutto cio' che
 // precede le normali (dichiarazioni, rawField, map, mapInner), con ingressi e
 // uscite del fragment ridotti a variabili globali. Il resto (marcia, luci,
@@ -359,6 +382,10 @@ void GLWidget::setDriveProbeBindings(SurfaceObject &o, DriveProbe &probe)
 QRhiResourceUpdateBatch *GLWidget::runDriveProbe(SurfaceObject &o, QRhiCommandBuffer *cb,
                                                  QRhiResourceUpdateBatch *resourceUpdates)
 {
+    // UNA SONDA NUOVA PER FOTOGRAMMA: compilarne una costa ~10 ms (sul Mac),
+    // e accendendo la guida in una scena toccherebbe a tutte nello stesso
+    // fotogramma. Il disegno scorre gli oggetti dal primo: li' il conto riparte.
+    if (!m_objects.empty() && &o == m_objects.front().get()) m_driveProbeBuildBudget = 1;
     if (!driveCollisionsOn()) return resourceUpdates;
     if (o.engineMode == ModeImplicit) return runDriveFieldProbe(o, cb, resourceUpdates);
     // Le superfici del vertex parametrico: equazioni, script, tubi, mesh custom.
@@ -460,9 +487,17 @@ QRhiResourceUpdateBatch *GLWidget::runDriveProbe(SurfaceObject &o, QRhiCommandBu
     }
     if (key == probe.key) return resourceUpdates;
 
-    if (!probe.pipeline && !buildDriveProbePipeline(o, probe)) {
-        probe.failed = true;
-        return resourceUpdates;
+    if (!probe.pipeline) {
+        // Una sonda nuova per fotogramma (m_driveProbeBuildBudget): le altre al prossimo.
+        if (m_driveProbeBuildBudget <= 0) {
+            update();
+            return resourceUpdates;
+        }
+        --m_driveProbeBuildBudget;
+        if (!buildDriveProbePipeline(o, probe)) {
+            probe.failed = true;
+            return resourceUpdates;
+        }
     }
     for (DriveProbe::PartLayout &l : layout) l.cut = probe.cutCompiled;
     // I buffer crescono con la superficie; i binding seguono loro e o.ubo.
@@ -540,8 +575,18 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
         probe.key.clear();
         probe.collider = DriveCollider();
         ++probe.serial;
+        // COSA LEGGE IL CAMPO (2026-11-28): un campo costante non si legge
+        // affatto (l'ambiente vuoto delle scene H3 si rileggeva a ogni passo
+        // degli orologi), e tempo e orologio della texture fanno rileggere
+        // solo se il codice li usa.
+        const bool script = o.engine && o.engine->isScriptModeActive();
+        const QString code = script ? o.engine->getScriptCodeGLSL()
+                                    : (o.implicitUsesCrossSection ? o.eqCrossSectionF : o.eqImplicitF);
+        probe.fieldEmpty = !script && constantField(code);
+        probe.fieldUsesTime = fieldReadsTime(code);
+        probe.fieldUsesTexture = fieldReadsTexture(code);
     }
-    if (probe.failed) return resourceUpdates;
+    if (probe.failed || probe.fieldEmpty) return resourceUpdates;
     if (probe.reading) {
         update();
         return resourceUpdates;
@@ -571,16 +616,28 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
     };
     add(&m_uboData.mathParams, sizeof(QVector4D));
     add(&m_uboData.mathParams2, 3 * sizeof(float));
-    add(&m_uboData.time, sizeof(float));
+    if (probe.fieldUsesTime) add(&m_uboData.time, sizeof(float));
     add(&m_uboData.omega, 3 * sizeof(float));
-    add(&m_uboData.dummyZero, sizeof(QVector4D));
+    // dummyZero: x l'orologio della texture (solo se il campo la legge), y la
+    // superficie interna, z la quota della sezione, w.
+    const float *dummy = reinterpret_cast<const float *>(&m_uboData.dummyZero);
+    if (probe.fieldUsesTexture) add(dummy, 4 * sizeof(float));
+    else add(dummy + 1, 3 * sizeof(float));
     add(&m_uboData.renderMode, sizeof(int));
     add(&m_uboData.x_min, 6 * sizeof(float));   // x_min .. z_max
     if (key == probe.key) return resourceUpdates;
 
-    if (!probe.pipeline && !buildDriveProbePipeline(o, probe)) {
-        probe.failed = true;
-        return resourceUpdates;
+    if (!probe.pipeline) {
+        // Una sonda nuova per fotogramma (m_driveProbeBuildBudget): le altre al prossimo.
+        if (m_driveProbeBuildBudget <= 0) {
+            update();
+            return resourceUpdates;
+        }
+        --m_driveProbeBuildBudget;
+        if (!buildDriveProbePipeline(o, probe)) {
+            probe.failed = true;
+            return resourceUpdates;
+        }
     }
     const quint32 nodes = quint32(kFieldNodes) * quint32(kFieldNodes) * quint32(kFieldNodes);
     const quint32 floats = inner ? 2u * nodes : nodes;

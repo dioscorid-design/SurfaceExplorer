@@ -2579,6 +2579,7 @@ private:
     bool m_driveCamera = false;
     int m_driveTouchButtons = 0;
     bool m_driveNoCompute = false;   // i test: come un dispositivo senza compute shader
+    int m_driveProbeBuildBudget = 1; // sonde da compilare in questo fotogramma (runDriveProbe)
     // La sonda degli urti (glwidget_drive.cpp): accesa con la camera della guida
     // e gli urti; nel render, dopo runObjectCompute; liberata con l'oggetto.
     bool driveCollisionsOn() const;

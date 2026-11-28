@@ -161,6 +161,11 @@ struct DriveProbe {
     bool cutCompiled = false;         // la pipeline valuta il taglio (se no, i suoi buchi urtano)
     int serial = 0;                   // cresce a ogni vertex nuovo: una lettura del vertex di prima si scarta
     bool failed = false;              // non compilata: si riprova solo con un vertex nuovo
+    // IMPLICITE, cosa legge il campo (dal codice dell'utente, a ogni pipeline
+    // nuova): costante = nessuna superficie, non si legge (il vuoto "1.0"
+    // dell'ambiente delle scene H3); senza t il tempo, senza texture il suo
+    // orologio non fanno rileggere.
+    bool fieldEmpty = false, fieldUsesTime = true, fieldUsesTexture = true;
     QRhiComputePipeline *pipeline = nullptr;
     QRhiShaderResourceBindings *srb = nullptr;
     QRhiBuffer *parts = nullptr;      // la tabella delle parti
