@@ -70,14 +70,16 @@ struct DriveControls {
     // Rotella: scatti dell'acceleratore non ancora consumati (anche frazioni,
     // il trackpad ne manda di piccole).
     float wheelSteps = 0.0f;
-    // IL TOCCO (iPhone, iPad): due stick che nascono dove si appoggia il dito.
-    // Il SINISTRO (meta' sinistra della vista): su e giu' la crociera, come W
-    // e S tenuti a meta' o del tutto, destra e sinistra la virata. Il DESTRO:
-    // su e giu' il beccheggio (in su = muso in su), destra e sinistra il
-    // rollio. Assi -1..1 in frazioni di CameraDrive::kTouchStickRadius, come
-    // la cloche; l'origine serve a disegnarli. Un doppio tocco frena
-    // (brakeTap, consumato al passo). I tastini sulla vista
-    // (CameraDrive::touchButtonRect) tengono liftUp/liftDown e wPlus/wMinus;
+    // IL TOCCO (iPhone, iPad): due stick che nascono dove si appoggia il dito,
+    // come il pad (scelta dell'utente, 2026-11-28). Il SINISTRO (meta'
+    // sinistra della vista): su e giu' sale e scende, come R e F, destra e
+    // sinistra la virata. Il DESTRO: su e giu' il beccheggio (in su = muso in
+    // su), destra e sinistra il rollio. La crociera non sta su uno stick:
+    // resta lasciato il comando, e una virata storta la sporcava per sempre.
+    // Assi -1..1 in frazioni di CameraDrive::kTouchStickRadius, come la
+    // cloche; l'origine serve a disegnarli. Un doppio tocco frena (brakeTap,
+    // consumato al passo). I tastini sulla vista (CameraDrive::touchButtonRect)
+    // tengono throttleUp/throttleDown (+ e -, come W e S) e wPlus/wMinus;
     // quello in cima accende e spegne gli urti (toggleCollisions).
     bool touchLeft = false, touchRight = false;
     float touchLeftX = 0.0f, touchLeftY = 0.0f, touchRightX = 0.0f, touchRightY = 0.0f;
@@ -170,11 +172,11 @@ public:
     // GLI STICK E I TASTINI A TOCCO: il raggio di uno stick (punti, piu' corto
     // della cloche: e' il pollice) e i tastini in colonna sul bordo destro,
     // centrati in altezza: in cima gli urti (un interruttore, non si tiene),
-    // poi su, giu', e nel 4D W+ e W- (tenuti). Le stesse misure per chi li
+    // poi la velocita' + e -, e nel 4D W+ e W- (tenuti). Le stesse misure per chi li
     // disegna (MainWindow) e per chi li tocca (InputHandler). Se ne mostrano i
     // primi `count` (MainWindow::refreshDriveHud): senza W, fino a TouchWPlus.
     static constexpr float kTouchStickRadius = 70.0f;
-    enum TouchButton { TouchCollisions, TouchLiftUp, TouchLiftDown, TouchWPlus, TouchWMinus, TouchButtonCount };
+    enum TouchButton { TouchCollisions, TouchSpeedUp, TouchSpeedDown, TouchWPlus, TouchWMinus, TouchButtonCount };
     static QRectF touchButtonRect(int button, const QSizeF &view);
     // Il tastino sotto il punto, fra i primi `count`; -1 se nessuno.
     static int touchButtonAt(const QPointF &pos, const QSizeF &view, int count);

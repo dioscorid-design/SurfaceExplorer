@@ -1405,28 +1405,80 @@ void ScenarioTest::runDriveTouchScenarios()
     const QString legend = padConnected ? QStringLiteral("Left stick") : QStringLiteral("Left thumb");
     check(m_mw->driveRunning() && gl->driveTouchButtons() == CameraDrive::TouchButtonCount && overlay
               && overlay->isVisible() && m_mw->m_driveHud->text().contains(legend),
-          QStringLiteral("DRIVE coi comandi a tocco: stick e cinque tastini (urti, su, giu', W+, W-) disegnati sulla "
+          QStringLiteral("DRIVE coi comandi a tocco: stick e cinque tastini (urti, +, -, W+, W-) disegnati sulla "
                          "vista, l'indicatore dice i comandi %1 (guida %2, tastini %3, pannello %4)")
               .arg(padConnected ? QStringLiteral("del pad collegato") : QStringLiteral("a tocco"))
               .arg(m_mw->driveRunning() ? 1 : 0).arg(gl->driveTouchButtons())
               .arg(!overlay ? QStringLiteral("assente") : overlay->isVisible() ? QStringLiteral("visibile")
                                                                                   : QStringLiteral("nascosto")));
 
-    // Lo stick sinistro, dove si appoggia il pollice: in su, la crociera sale.
+    // Lo stick sinistro, dove si appoggia il pollice, come quello del pad
+    // (scelta dell'utente, 2026-11-28): in su la camera sale lungo il suo
+    // alto, e lasciato il dito si ferma; la crociera non cambia.
     const QPointF left(gl->width() * 0.25, gl->height() * 0.6);
-    touch(QEvent::TouchBegin, { { 1, QEventPoint::Pressed, left } });
-    touch(QEvent::TouchUpdate, { { 1, QEventPoint::Updated, left + QPointF(0.0, -50.0) } });
-    const float leftY = c.touchLeftY;
-    const bool leftStick = c.touchLeft && c.touchLeftOrigin == left && std::abs(leftY + kAxis) < 1e-3f
-                           && c.touchLeftX == 0.0f;
-    const float cruise0 = drive->current().cruise;
-    fly(60);
-    const float cruise1 = drive->current().cruise;
-    touch(QEvent::TouchEnd, { { 1, QEventPoint::Released, left + QPointF(0.0, -50.0) } });
-    fly(1);
-    check(leftStick && cruise1 > cruise0 + 0.2f && !c.touchLeft && std::abs(drive->current().cruise - cruise1) < 0.02f,
-          QStringLiteral("stick sinistro in su di 50 punti (asse %1): la crociera sale (%2 -> %3) e resta lasciato "
-                         "il dito").arg(double(leftY)).arg(double(cruise0)).arg(double(cruise1)));
+    {
+        fly(90);   // ferma
+        const float cruise0 = drive->current().cruise;
+        const QVector3D p0 = camPos();
+        const QVector3D upAxis = camUp();
+        touch(QEvent::TouchBegin, { { 1, QEventPoint::Pressed, left } });
+        touch(QEvent::TouchUpdate, { { 1, QEventPoint::Updated, left + QPointF(0.0, -50.0) } });
+        const float leftY = c.touchLeftY;
+        const bool leftStick = c.touchLeft && c.touchLeftOrigin == left && std::abs(leftY + kAxis) < 1e-3f
+                               && c.touchLeftX == 0.0f;
+        fly(60);
+        const float rose = QVector3D::dotProduct(camPos() - p0, upAxis);
+        touch(QEvent::TouchEnd, { { 1, QEventPoint::Released, left + QPointF(0.0, -50.0) } });
+        fly(60);
+        const QVector3D p1 = camPos();
+        fly(30);
+        const float drift = (camPos() - p1).length();
+        check(leftStick && rose > 0.05f && !c.touchLeft && drive->current().cruise == cruise0 && drift < 1e-3f,
+              QStringLiteral("stick sinistro in su di 50 punti (asse %1): la camera sale di %2 lungo il suo alto, "
+                             "la crociera resta %3; lasciato il dito si ferma (poi %4)")
+                  .arg(double(leftY)).arg(double(rose)).arg(double(drive->current().cruise)).arg(double(drift)));
+    }
+
+    // Virando col pollice storto (di lato e un po' in su) la crociera resta:
+    // era lo sporco dello schema di prima, dove su e giu' era la velocita'.
+    {
+        const float cruise0 = drive->current().cruise;
+        const QVector3D front0 = -gl->cameraPlacement().column(2).toVector3D().normalized();
+        touch(QEvent::TouchBegin, { { 1, QEventPoint::Pressed, left } });
+        touch(QEvent::TouchUpdate, { { 1, QEventPoint::Updated, left + QPointF(50.0, -15.0) } });
+        fly(60);
+        touch(QEvent::TouchEnd, { { 1, QEventPoint::Released, left + QPointF(50.0, -15.0) } });
+        const QVector3D front1 = -gl->cameraPlacement().column(2).toVector3D().normalized();
+        const float turned = qRadiansToDegrees(std::acos(std::clamp(QVector3D::dotProduct(front0, front1), -1.0f, 1.0f)));
+        check(turned > 3.0f && drive->current().cruise == cruise0,
+              QStringLiteral("virata col pollice storto (50 punti di lato, 15 in su): la camera gira di %1 gradi, la "
+                             "crociera resta %2").arg(double(turned)).arg(double(drive->current().cruise)));
+    }
+
+    // I tastini + e -: tenuti, la crociera sale e scende come con W e S, e
+    // resta quando si lasciano.
+    {
+        const QPointF plus = CameraDrive::touchButtonRect(CameraDrive::TouchSpeedUp, gl->size()).center();
+        const QPointF minus = CameraDrive::touchButtonRect(CameraDrive::TouchSpeedDown, gl->size()).center();
+        const float cruise0 = drive->current().cruise;
+        touch(QEvent::TouchBegin, { { 5, QEventPoint::Pressed, plus } });
+        const bool heldUp = c.throttleUp && !c.touchLeft && !c.touchRight;
+        fly(60);
+        touch(QEvent::TouchEnd, { { 5, QEventPoint::Released, plus } });
+        const float cruise1 = drive->current().cruise;
+        fly(30);
+        const float kept = drive->current().cruise;
+        touch(QEvent::TouchBegin, { { 6, QEventPoint::Pressed, minus } });
+        const bool heldDown = c.throttleDown;
+        fly(30);
+        touch(QEvent::TouchEnd, { { 6, QEventPoint::Released, minus } });
+        const float cruise2 = drive->current().cruise;
+        check(heldUp && heldDown && !c.throttleUp && !c.throttleDown && cruise1 > cruise0 + 0.2f && kept == cruise1
+                  && cruise2 < cruise1 - 0.1f && cruise2 > 0.0f,
+              QStringLiteral("tastini + e -: tenuto il + la crociera sale (%1 -> %2) e resta lasciato (%3); il - la "
+                             "abbassa (%4)")
+                  .arg(double(cruise0)).arg(double(cruise1)).arg(double(kept)).arg(double(cruise2)));
+    }
 
     // I due pollici insieme: il destro verso destra rolla, il sinistro resta suo.
     const QPointF right(gl->width() * 0.6, gl->height() * 0.5);
@@ -1447,32 +1499,18 @@ void ScenarioTest::runDriveTouchScenarios()
     // Il doppio tocco frena.
     {
         const QPointF at(gl->width() * 0.3, gl->height() * 0.4);
+        const float moving = drive->current().cruise;   // dai tastini +/-
         touch(QEvent::TouchBegin, { { 3, QEventPoint::Pressed, at } });
         touch(QEvent::TouchEnd, { { 3, QEventPoint::Released, at } });
         touch(QEvent::TouchBegin, { { 4, QEventPoint::Pressed, at + QPointF(5.0, 5.0) } });
         const bool tapped = c.brakeTap;
         fly(1);
         touch(QEvent::TouchEnd, { { 4, QEventPoint::Released, at + QPointF(5.0, 5.0) } });
-        check(tapped && !c.brakeTap && drive->current().cruise == 0.0f,
-              QStringLiteral("doppio tocco: la crociera a zero, e il comando si consuma (crociera %1)")
-                  .arg(double(drive->current().cruise)));
+        check(moving > 0.1f && tapped && !c.brakeTap && drive->current().cruise == 0.0f,
+              QStringLiteral("doppio tocco: la crociera a zero (era %1), e il comando si consuma (crociera %2)")
+                  .arg(double(moving)).arg(double(drive->current().cruise)));
     }
 
-    // Il tastino su: tenuto, la camera sale lungo il suo alto.
-    {
-        fly(90);   // si ferma
-        const QPointF button = CameraDrive::touchButtonRect(CameraDrive::TouchLiftUp, gl->size()).center();
-        const QVector3D p0 = camPos();
-        const QVector3D upAxis = camUp();
-        touch(QEvent::TouchBegin, { { 5, QEventPoint::Pressed, button } });
-        const bool held = c.liftUp && !c.touchRight;
-        fly(60);
-        touch(QEvent::TouchEnd, { { 5, QEventPoint::Released, button } });
-        const float rose = QVector3D::dotProduct(camPos() - p0, upAxis);
-        check(held && !c.liftUp && rose > 0.1f,
-              QStringLiteral("tastino su: tenuto (%1) la camera sale di %2 lungo il suo alto; lasciato, si rilascia")
-                  .arg(held).arg(double(rose)));
-    }
 
     // Il tastino in cima: un tocco spegne gli urti, uno li riaccende. E' un
     // interruttore: non tiene nulla, non e' uno stick, due tocchi non frenano.

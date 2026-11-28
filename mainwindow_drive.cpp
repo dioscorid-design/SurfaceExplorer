@@ -33,9 +33,10 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const DriveControls &c = *m_controls;
-        // I tastini: gli urti, su, giu', e nel 4D W+ e W-. Piu' scuri mentre si tengono.
-        static const char *const kLabels[CameraDrive::TouchButtonCount] = { "", "\u25B2", "\u25BC", "W+", "W\u2212" };
-        const bool held[CameraDrive::TouchButtonCount] = { false, c.liftUp, c.liftDown, c.wPlus, c.wMinus };
+        // I tastini: gli urti, la velocita' + e -, e nel 4D W+ e W-. Piu' scuri
+        // mentre si tengono.
+        static const char *const kLabels[CameraDrive::TouchButtonCount] = { "", "+", "\u2212", "W+", "W\u2212" };
+        const bool held[CameraDrive::TouchButtonCount] = { false, c.throttleUp, c.throttleDown, c.wPlus, c.wMinus };
         QFont font = p.font();
         font.setBold(true);
         font.setPixelSize(17);
@@ -51,6 +52,11 @@ protected:
                 continue;
             }
             p.setPen(Qt::white);
+            // + e - da soli: piu' grandi, che pesino quanto W+ e W-.
+            const bool sign = b == CameraDrive::TouchSpeedUp || b == CameraDrive::TouchSpeedDown;
+            QFont labelFont = font;
+            if (sign) labelFont.setPixelSize(24);
+            p.setFont(labelFont);
             p.drawText(r, Qt::AlignCenter, QString::fromUtf8(kLabels[b]));
         }
         // Gli stick, dove sono nati: il cerchio del raggio e il pomello.
@@ -145,9 +151,9 @@ void MainWindow::setupDrive()
             "+ / -: double or halve all the speeds (for large or small scenes).\n"
             "C: collisions on / off (on, the camera slides along the surfaces instead of passing through).\n"
             "Mouse: drag as a stick to steer, right-drag to roll, wheel for speed.\n"
-            "Touch: the left thumb sets speed and turns, the right thumb pitches and rolls; "
-            "double tap to brake; the buttons on the right go up and down (and toward W), "
-            "the top one turns the collisions on and off.\n"
+            "Touch: the left thumb rises, sinks and turns, the right thumb pitches and rolls; "
+            "double tap to brake; on the right, + and \u2212 change the speed (it stays when you let go), "
+            "W+ and W\u2212 go toward W, the top button turns the collisions on and off.\n"
             "Game controller: R2 / L2 change the speed (like the wheel; it stays when you let go); "
             "the left stick up / down rises and sinks, sideways it turns; the right stick pitches and rolls; "
             "\u2715 brakes, L1 / R1 go toward W, L3 (pressing the left stick) makes everything faster, "
@@ -311,9 +317,9 @@ void MainWindow::refreshDriveHud()
         keys += QStringLiteral("   \u25CB stop");
         if (driveMovesW()) keys += QStringLiteral("   L1 / R1 toward W");
     } else if (touch) {
-        keys = QStringLiteral("Left thumb: speed and turn   Right thumb: pitch and roll   Double tap: brake");
+        keys = QStringLiteral("Left thumb: rise / sink and turn   Right thumb: pitch and roll   Double tap: brake");
         if (canCollide) keys += QStringLiteral("   Top button: collisions");
-        keys += QStringLiteral("   \u25B2 \u25BC up / down");
+        keys += QStringLiteral("   + \u2212 speed");
         if (driveMovesW()) keys += QStringLiteral("   W+ W\u2212 toward W");
     } else {
         keys = QStringLiteral("W/S speed  A/D turn  Up/Down pitch  Q/E roll  R/F up/down");

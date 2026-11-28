@@ -342,10 +342,9 @@ void CameraDrive::appendStep(const DriveControls &c)
     }
 
     // I COMANDI -> gli obiettivi, poi l'inerzia.
-    // Lo stick sinistro a tocco come W e S, a meta' o del tutto (in su = piu' veloce);
-    // i grilletti del pad lo stesso (R2 piu' veloce, L2 piu' lento).
-    const float throttle = axis(c.throttleUp, c.throttleDown) + (c.touchLeft ? -c.touchLeftY : 0.0f)
-                           + (c.pad ? c.padThrottle : 0.0f);
+    // W e S (anche i tastini a tocco + e -); i grilletti del pad a meta' o
+    // del tutto (R2 piu' veloce, L2 piu' lento).
+    const float throttle = axis(c.throttleUp, c.throttleDown) + (c.pad ? c.padThrottle : 0.0f);
     s.cruise = std::clamp(s.cruise + (c.wheelSteps * kWheelStep + throttle * kThrottleRate * h) * scale,
                           -kMaxCruise * scale, kMaxCruise * scale);
     if (brake || c.brakeTap) s.cruise = 0.0f;
@@ -366,8 +365,11 @@ void CameraDrive::appendStep(const DriveControls &c)
             - (c.touchRight ? stickCurve(c.touchRightX) * kRollRate : 0.0f)
             - (c.pad ? c.padRightX * kRollRate : 0.0f));
     s.turn = approach(s.turn, turnTarget, kTurnTau, h);
-    // Su e giu': R e F, o lo stick sinistro del pad su e giu' (a meta' o del tutto).
-    const float liftInput = std::clamp(axis(c.liftUp, c.liftDown) + (c.pad ? c.padLift : 0.0f), -1.0f, 1.0f);
+    // Su e giu': R e F, o lo stick sinistro, del pad o a tocco, su e giu' (a
+    // meta' o del tutto; a tocco in su = y negativo a schermo).
+    const float liftInput = std::clamp(axis(c.liftUp, c.liftDown) + (c.pad ? c.padLift : 0.0f)
+                                           - (c.touchLeft ? stickCurve(c.touchLeftY) : 0.0f),
+                                       -1.0f, 1.0f);
     s.lift = approach(s.lift, liftInput * kLiftRate * boost * scale, kLiftTau, h);
     const bool w = m_movesW && m_movesW();
     s.wSpeed = approach(s.wSpeed, w ? axis(c.wPlus || c.padWPlus, c.wMinus || c.padWMinus) * kWRate * boost * scale : 0.0f, kWTau, h);

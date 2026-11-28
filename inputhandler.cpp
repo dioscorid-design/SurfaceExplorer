@@ -39,8 +39,8 @@ float stickAxis(qreal pixels, float radius = CameraDrive::kStickRadius)
 bool *touchButtonControl(DriveControls *c, int button)
 {
     switch (button) {
-    case CameraDrive::TouchLiftUp:   return &c->liftUp;
-    case CameraDrive::TouchLiftDown: return &c->liftDown;
+    case CameraDrive::TouchSpeedUp:   return &c->throttleUp;
+    case CameraDrive::TouchSpeedDown: return &c->throttleDown;
     case CameraDrive::TouchWPlus:    return &c->wPlus;
     case CameraDrive::TouchWMinus:   return &c->wMinus;
     default:                         return nullptr;

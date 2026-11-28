@@ -227,7 +227,7 @@ const std::map<QString, Painter> &drivePictograms()
         { QStringLiteral("thumb-left-h"), [](QPainter &p) { thumbZone(p, false, false); } },
         { QStringLiteral("thumb-right-v"), [](QPainter &p) { thumbZone(p, true, true); } },
         { QStringLiteral("thumb-right-h"), [](QPainter &p) { thumbZone(p, true, false); } },
-        { QStringLiteral("touch-lift"), [](QPainter &p) { touchButtons(p, QStringLiteral("▲"), QStringLiteral("▼")); } },
+        { QStringLiteral("touch-speed"), [](QPainter &p) { touchButtons(p, QStringLiteral("+"), QStringLiteral("−")); } },
         { QStringLiteral("touch-w"), [](QPainter &p) { touchButtons(p, QStringLiteral("W+"), QStringLiteral("W−")); } },
         { QStringLiteral("touch-collide"), [](QPainter &p) { touchCollideButton(p); } },
         { QStringLiteral("double-tap"), [](QPainter &p) {
