@@ -823,6 +823,47 @@ bool marchNextLayer(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit, out f
     return false;
 }
 
+// --- USCITA DAL CAMPO INTERNO (2026-11-29) ---
+// Il raggio parte DENTRO il solido interno (mapInner < 0: la camera o il suo
+// piano vicino dentro l'orizzonte dell'Ergosphere). Cerca dove il raggio ne
+// esce, cioe' la parete vista da dentro, col cambio di segno e la bisezione
+// come marchNextLayer. marchField qui falliva sulle corde sottili, quando il
+// piano vicino taglia l'orizzonte di striscio: la distanza dalla parete resta
+// minima per tutta la corda, i passi pure, e u_raySteps finiva prima
+// dell'uscita (una striscia senza orizzonte lungo il taglio).
+bool marchInnerExit(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit, out float tHit) {
+    const float CAP   = 0.05;
+    const float FLOOR = 0.0008;
+    vec2 e = vec2(0.002, 0.0);
+    float t = tStart;
+    float vPrev = mapInner(RAY_AT(t));
+    for (int i = 0; i < %MAX_LAYER_STEPS%; i++) {
+        vec3 pp = RAY_AT(t);
+        vec3 grad = vec3(mapInner(pp + e.xyy) - vPrev,
+                         mapInner(pp + e.yxy) - vPrev,
+                         mapInner(pp + e.yyx) - vPrev);
+        float gradLen = max(length(grad) / e.x, 0.05);
+        float tNext = t + clamp(abs(vPrev) / gradLen, FLOOR, CAP);
+        if (tNext > RAY_T_FAR) break;
+        float v = mapInner(RAY_AT(tNext));
+        if (v >= 0.0) {
+            float a = t, b = tNext;
+            for (int k = 0; k < %BISECT_ITERS%; k++) {
+                float m = 0.5 * (a + b);
+                if (mapInner(RAY_AT(m)) < 0.0) a = m; else b = m;
+            }
+            tHit = 0.5 * (a + b);
+            pHit = RAY_AT(tHit);
+            return true;
+        }
+        t = tNext;
+        vPrev = v;
+    }
+    tHit = tStart;
+    pHit = RAY_AT(tStart);
+    return false;
+}
+
 // --- LUCI IN SPAZIO MODELLO (costanti nel frame) ---
 // mainLight/backLight sono fisse in spazio camera; la matrice camera->modello e'
 // costante per frame. Le calcoliamo UNA volta nel main() (g_mainLight_model /
@@ -1404,6 +1445,19 @@ void main() {
     // non lo vede, prosegue oltre di lui -- ripartire da li' lo perdeva.
     // Dentro o fuori col segno del campo grezzo: map() nel guscio e' la distanza
     // dal guscio, positiva da tutte e due le parti.
+    //
+    // RAGGIO CHE PARTE DENTRO L'INTERNA (2026-11-29): la camera, o il suo piano
+    // vicino (u_rayNear, 0.3 fuori da DRIVE), dentro l'orizzonte opaco -- dopo
+    // uno zoom fin quasi all'orizzonte, o in volo libero con gli urti spenti. Si
+    // vede la parete dell'orizzonte da dentro, come per ogni solido tagliato dal
+    // piano vicino; l'esterna li' non puo' stare (la racchiude), ma la sua marcia,
+    // che parte nel campo confuso dentro l'orizzonte (|p| < a, il disco di Kerr),
+    // dichiarava contatti davanti alla parete: righe punteggiate e un disco
+    // scuro. Si scartano, e la parete la trova marchInnerExit (marchField perdeva
+    // le corde sottili del taglio di striscio). Da fuori e dall'ergoregione il
+    // raggio parte fuori dall'interna e nulla cambia.
+    bool startInInner = mapInner(RAY_AT(tNear)) < 0.0;
+    if (startInInner) hit = false;
     float tInnerStart = tNear;
     if (hit && rawField(RAY_AT(tNear)) > 0.0) tInnerStart = RAY_T(pModel, tModel) + 0.02;
     vec3 pInner;
@@ -1412,9 +1466,11 @@ void main() {
     // saldature). Si dichiarano solo per la firma.
     float tInnerReached, tInnerCross;
     bool innerLeftScene, innerCrossed;
-    bool hitInner = marchField(rayPos, rayDir, true, tInnerStart, pInner,
-                               tInnerReached, innerLeftScene,
-                               innerCrossed, tInnerCross);
+    bool hitInner = startInInner
+        ? marchInnerExit(rayPos, rayDir, tNear, pInner, tInnerReached)
+        : marchField(rayPos, rayDir, true, tInnerStart, pInner,
+                     tInnerReached, innerLeftScene,
+                     innerCrossed, tInnerCross);
 
     // L'esterna si vede solo DAVANTI all'orizzonte opaco: una superficie esterna
     // trovata dietro di lui (il lato lontano dell'ergoregione) e' nascosta.

@@ -10333,28 +10333,36 @@ void ScenarioTest::runSceneFixedScenarios()
 // gradiente dava contatti falsi; la passata dell'orizzonte ripartiva da li',
 // dietro di lui, e non lo trovava: a schermo l'ombreggiatura dei punti falsi,
 // con righe sottili fra l'uno e l'altro. Ora l'orizzonte si vede, liscio.
+// RAGGI CHE PARTONO DENTRO L'ORIZZONTE (2026-11-29, l'utente vedeva ancora
+// righe): la camera a meno di 0.3 (il piano vicino) dall'orizzonte, o dentro di
+// lui. La marcia dell'esterna, partita nel campo confuso dentro l'orizzonte,
+// dava contatti davanti alla parete (righe punteggiate e un disco scuro: 507
+// pixel anomali dall'equatore a 1.75); dove il piano vicino taglia l'orizzonte
+// di striscio, verso il polo, la marcia dell'orizzonte esauriva i passi nella
+// corda sottile e lungo il taglio restava una striscia senza orizzonte.
 void ScenarioTest::runErgosphereInsideScenario()
 {
     GLWidget *gl = m_mw->ui->glWidget;
     m_lines.append(QString());
-    m_lines.append(QStringLiteral("== Ergosphere da dentro l'ergoregione: si vede l'orizzonte, senza righe =="));
+    m_lines.append(QStringLiteral("== Ergosphere da dentro l'ergoregione e dall'orizzonte: si vede l'orizzonte, senza righe =="));
     if (!loadSurface(QStringLiteral("surfaces/Implicit/3D/Ergosphere.json"))) return;
     gl->stopAllTimers();
     wait(600);
     const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
-    // All'equatore a 2.1 dal centro (orizzonte a 1.69, limite statico a 2.19),
-    // esattamente nel piano e appena sopra.
-    for (float zc : { 0.0f, 0.02f }) {
+    const auto look = [&](const QVector3D &pos, const QVector3D &target, const QVector3D &up, const QString &file) {
         QMatrix4x4 m;
-        m.translate(2.1f, 0.0f, zc);
-        m.rotate(QQuaternion::fromDirection(QVector3D(1.0f, 0.0f, 0.0f), QVector3D(0.0f, 0.0f, 1.0f)));
+        m.translate(pos);
+        m.rotate(QQuaternion::fromDirection((pos - target).normalized(), up));
         gl->setEuclideanCameraPlacement(m);
         gl->update();
         wait(500);
         const QImage img = gl->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
-        img.save(m_outDir + QStringLiteral("/ergosphere-inside-%1.png").arg(int(zc * 100)));
-        // Le righe: pixel che si staccano dai vicini a due passi, quando i due
-        // vicini sono simili fra loro. Lo sfondo: quanti pixel lo mostrano.
+        img.save(m_outDir + QStringLiteral("/%1.png").arg(file));
+        return img;
+    };
+    // Le righe: pixel che si staccano dai vicini a due passi, quando i due
+    // vicini sono simili fra loro. Lo sfondo: quanti pixel lo mostrano.
+    const auto checkCovered = [&](const QImage &img, const QString &where) {
         int odd = 0, background = 0, total = 0;
         for (int y = 2; y < img.height() - 2; y += 2) {
             for (int x = 2; x < img.width() - 2; ++x) {
@@ -10367,9 +10375,50 @@ void ScenarioTest::runErgosphereInsideScenario()
             }
         }
         check(odd == 0 && background < total / 50,
-              QStringLiteral("Ergosphere dalla camera a 2.1 dal centro, z %1, verso il centro: l'orizzonte copre la vista "
-                             "(sfondo in %2 pixel su %3), senza righe (%4 pixel anomali)")
-                  .arg(double(zc)).arg(background).arg(total).arg(odd));
+              QStringLiteral("Ergosphere %1: l'orizzonte copre la vista (sfondo in %2 pixel su %3), senza righe "
+                             "(%4 pixel anomali)")
+                  .arg(where).arg(background).arg(total).arg(odd));
+    };
+    // All'equatore a 2.1 dal centro (orizzonte a 1.69, limite statico a 2.19),
+    // esattamente nel piano e appena sopra.
+    for (float zc : { 0.0f, 0.02f }) {
+        const QImage img = look(QVector3D(2.1f, 0.0f, zc), QVector3D(0.0f, 0.0f, zc), QVector3D(0.0f, 0.0f, 1.0f),
+                                QStringLiteral("ergosphere-inside-%1").arg(int(zc * 100)));
+        checkCovered(img, QStringLiteral("dalla camera a 2.1 dal centro, z %1, verso il centro").arg(double(zc)));
+    }
+    // A 1.75 sull'equatore, 0.055 sopra l'orizzonte: il piano vicino lo taglia.
+    checkCovered(look(QVector3D(1.75f, 0.0f, 0.0f), QVector3D(0.0f, 0.0f, 0.0f), QVector3D(0.0f, 0.0f, 1.0f),
+                      QStringLiteral("ergosphere-near-cut")),
+                 QStringLiteral("dall'equatore a 1.75 (il piano vicino taglia l'orizzonte)"));
+    // Dentro l'orizzonte, e dentro il disco |p| < a dove il raggio di Kerr si
+    // annulla: si vede la parete da dentro.
+    checkCovered(look(QVector3D(1.2f, 0.0f, 0.3f), QVector3D(0.0f, 0.0f, 0.0f), QVector3D(0.0f, 0.0f, 1.0f),
+                      QStringLiteral("ergosphere-in-horizon")),
+                 QStringLiteral("dalla camera dentro l'orizzonte (1.2, 0, 0.3)"));
+    checkCovered(look(QVector3D(0.5f, 0.0f, 0.05f), QVector3D(0.0f, 0.0f, 0.0f), QVector3D(0.0f, 0.0f, 1.0f),
+                      QStringLiteral("ergosphere-in-disc")),
+                 QStringLiteral("dalla camera nel disco di Kerr (0.5, 0, 0.05)"));
+    // A 45 gradi di latitudine, 0.15 sopra l'orizzonte, verso il polo: il piano
+    // vicino taglia l'orizzonte di striscio. In ogni colonna, scendendo, una
+    // volta comparso l'orizzonte (verde acceso) non torna lo scuro: ne' il
+    // limite statico sullo sfondo, ne' lo sfondo.
+    {
+        const QImage img = look(QVector3D(1.298f, 0.0f, 1.131f), QVector3D(0.0f, 0.0f, 1.5f), QVector3D(0.0f, 0.0f, 1.0f),
+                                QStringLiteral("ergosphere-graze-cut"));
+        int gaps = 0, columns = 0;
+        for (int i = 1; i <= 9; ++i) {
+            const int x = img.width() * i / 10;
+            bool horizon = false;
+            for (int y = 0; y < img.height() / 2; ++y) {
+                const int g = img.pixelColor(x, y).green();
+                if (g > 120) horizon = true;
+                else if (horizon && g < 100) { ++gaps; break; }
+            }
+            if (horizon) ++columns;
+        }
+        check(columns == 9 && gaps == 0,
+              QStringLiteral("Ergosphere a 45 gradi verso il polo (taglio di striscio): orizzonte senza strisce "
+                             "(colonne con l'orizzonte %1 su 9, interrotte %2)").arg(columns).arg(gaps));
     }
 }
 
