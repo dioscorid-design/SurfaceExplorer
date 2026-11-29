@@ -244,6 +244,7 @@ private:
     // Il polo di una sfera: la normale di ripiego sul polo ha il verso dei
     // vicini (surface.vert, calculateFinalNormal). Da sola: --scenario-only pole-normal.
     void runPoleNormalScenario();
+    void runErgosphereInsideScenario();
     // L'alto della camera del path 4D dopo un salto delle equazioni (Invio su
     // gamma a path in corsa, Klein Racing). Da sola: --scenario-only path-up.
     void runPathUpScenarios();

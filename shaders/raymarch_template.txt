@@ -530,6 +530,45 @@ bool marchNextLayer(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit) {
     return false;
 }
 
+// --- USCITA DAL CAMPO INTERNO (2026-11-29) ---
+// Il raggio parte DENTRO il solido interno (mapInner < 0: la camera o il suo
+// piano vicino dentro l'orizzonte dell'Ergosphere). Cerca dove il raggio ne
+// esce, cioe' la parete vista da dentro, col cambio di segno e la bisezione
+// come marchNextLayer. marchField qui falliva sulle corde sottili, quando il
+// piano vicino taglia l'orizzonte di striscio: la distanza dalla parete resta
+// minima per tutta la corda, i passi pure, e u_raySteps finiva prima
+// dell'uscita (una striscia senza orizzonte lungo il taglio).
+bool marchInnerExit(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit) {
+    const float CAP   = 0.05;
+    const float FLOOR = 0.0008;
+    vec2 e = vec2(0.002, 0.0);
+    float t = tStart;
+    float vPrev = mapInner(rayPos + rayDir * t);
+    for (int i = 0; i < %MAX_LAYER_STEPS%; i++) {
+        vec3 pp = rayPos + rayDir * t;
+        vec3 grad = vec3(mapInner(pp + e.xyy) - vPrev,
+                         mapInner(pp + e.yxy) - vPrev,
+                         mapInner(pp + e.yyx) - vPrev);
+        float gradLen = max(length(grad) / e.x, 0.05);
+        float tNext = t + clamp(abs(vPrev) / gradLen, FLOOR, CAP);
+        if (tNext > 50.0) break;
+        float v = mapInner(rayPos + rayDir * tNext);
+        if (v >= 0.0) {
+            float a = t, b = tNext;
+            for (int k = 0; k < %BISECT_ITERS%; k++) {
+                float m = 0.5 * (a + b);
+                if (mapInner(rayPos + rayDir * m) < 0.0) a = m; else b = m;
+            }
+            pHit = rayPos + rayDir * (0.5 * (a + b));
+            return true;
+        }
+        t = tNext;
+        vPrev = v;
+    }
+    pHit = rayPos + rayDir * tStart;
+    return false;
+}
+
 // --- LUCI IN SPAZIO MODELLO (costanti nel frame) ---
 // mainLight/backLight sono fisse in spazio camera; la matrice camera->modello e'
 // costante per frame. Le calcoliamo UNA volta nel main() (g_mainLight_model /
@@ -966,25 +1005,49 @@ void main() {
     // (orizzonte) per compositare cio' che si vede ATTRAVERSO la trasparenza.
     vec3  outerRGB   = vec3(0.0);
     float outerAlpha = 0.0;
-    float tInnerStart = tNear;     // da dove parte la passata interna
-
-    if (hit) {
-        outerRGB   = shadeSurface(pModel, rayDir, false);
-        outerAlpha = clamp(ubuf.alpha, 0.0, 1.0);
-        // riprendi l'interna appena oltre il guscio esterno colpito
-        tInnerStart = dot(pModel - rayPos, rayDir) + 0.02;
-    }
 
     // === PASSATA 2: campo interno (mapInner) — opaco, sullo sfondo ===
+    // Da fuori riparte, come sempre, appena oltre il guscio esterno colpito:
+    // l'orizzonte sta dentro di lui. Con la camera DENTRO l'esterna (fra le due
+    // superfici, l'ergoregione: ci si arriva con lo zoom) parte invece dalla
+    // camera (2026-11-28): l'orizzonte e' davanti, e la marcia dell'esterna, che
+    // non lo vede, prosegue oltre di lui -- ripartire da li' lo perdeva.
+    // Dentro o fuori col segno del campo grezzo: map() nel guscio e' la distanza
+    // dal guscio, positiva da tutte e due le parti.
+    //
+    // RAGGIO CHE PARTE DENTRO L'INTERNA (2026-11-29): la camera, o il suo piano
+    // vicino (tNear, 0.3), dentro l'orizzonte opaco, dopo uno zoom fin quasi
+    // all'orizzonte. Si vede la parete dell'orizzonte da dentro, come per ogni
+    // solido tagliato dal piano vicino; l'esterna li' non puo' stare (la
+    // racchiude), ma la sua marcia, che parte nel campo confuso dentro
+    // l'orizzonte (|p| < a, il disco di Kerr), dichiarava contatti davanti alla
+    // parete: righe punteggiate e un disco scuro. Si scartano, e la parete la
+    // trova marchInnerExit (marchField perdeva le corde sottili del taglio di
+    // striscio). Da fuori e dall'ergoregione il raggio parte fuori dall'interna
+    // e nulla cambia.
+    bool startInInner = mapInner(rayPos + rayDir * tNear) < 0.0;
+    if (startInInner) hit = false;
+    float tInnerStart = tNear;
+    if (hit && rawField(rayPos + rayDir * tNear) > 0.0) tInnerStart = dot(pModel - rayPos, rayDir) + 0.02;
     vec3 pInner;
     // Le uscite diagnostiche non servono al campo interno (nessun marcher ibrido
     // qui: mapInner e' un campo distinto, e la direttiva //INNER: non ha mostrato
     // saldature). Si dichiarano solo per la firma.
     float tInnerReached, tInnerCross;
     bool innerLeftScene, innerCrossed;
-    bool hitInner = marchField(rayPos, rayDir, true, tInnerStart, pInner,
-                               tInnerReached, innerLeftScene,
-                               innerCrossed, tInnerCross);
+    bool hitInner = startInInner
+        ? marchInnerExit(rayPos, rayDir, tNear, pInner)
+        : marchField(rayPos, rayDir, true, tInnerStart, pInner,
+                     tInnerReached, innerLeftScene,
+                     innerCrossed, tInnerCross);
+
+    // L'esterna si vede solo DAVANTI all'orizzonte opaco: una superficie esterna
+    // trovata dietro di lui (il lato lontano dell'ergoregione) e' nascosta.
+    if (hit && hitInner && dot(pModel - rayPos, rayDir) > dot(pInner - rayPos, rayDir)) hit = false;
+    if (hit) {
+        outerRGB   = shadeSurface(pModel, rayDir, false);
+        outerAlpha = clamp(ubuf.alpha, 0.0, 1.0);
+    }
 
     if (hitInner) {
         vec3 innerRGB = shadeSurface(pInner, rayDir, true);
