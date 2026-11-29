@@ -833,8 +833,12 @@ void ScenarioTest::runTubeScenarios()
 bool ScenarioTest::loadRecord(const QString &rel)
 {
     LibraryManager lm;
-    const LibraryItem item = lm.parseJson(m_root + QLatin1Char('/') + rel, LibraryType::Motion);
-    if (item.name.isEmpty()) {
+    const QString path = m_root + QLatin1Char('/') + rel;
+    const LibraryItem item = lm.parseJson(path, LibraryType::Motion);
+    // parseJson da' il nome del file anche a un file che non c'e': senza il
+    // controllo il test proseguiva su una scena vuota (records/DMI tolta
+    // dalla libreria, 29 novembre 2026: una foto tutta sfondo, non un errore).
+    if (!QFileInfo::exists(path) || item.name.isEmpty()) {
         check(false, QStringLiteral("record non trovato o non caricabile: ") + rel);
         return false;
     }
@@ -872,8 +876,9 @@ QStringList ScenarioTest::presetsWhere(const std::function<bool(const LibraryIte
 bool ScenarioTest::loadSurface(const QString &rel)
 {
     LibraryManager lm;
-    const LibraryItem item = lm.parseJson(m_root + QLatin1Char('/') + rel, LibraryType::Surface);
-    if (item.name.isEmpty()) {
+    const QString path = m_root + QLatin1Char('/') + rel;
+    const LibraryItem item = lm.parseJson(path, LibraryType::Surface);
+    if (!QFileInfo::exists(path) || item.name.isEmpty()) {   // vedi loadRecord
         check(false, QStringLiteral("superficie non trovata o non caricabile: ") + rel);
         return false;
     }
@@ -8072,9 +8077,11 @@ void ScenarioTest::runImageCaptureScenarios()
     // le linee larghe un pixel con fwidth: in un'immagine piu' grande della vista
     // restavano di un pixel dell'immagine, e riportata alla misura dello schermo
     // l'immagine usciva molto piu' scura del display (Gyroid del record DMI).
+    // Il record: Wireframe Tunnel, ray marching con la stessa texture Wireframe
+    // (records/DMI non e' piu' nella libreria dal 29 novembre 2026).
     m_lines.append(QString());
     m_lines.append(QStringLiteral("== Immagine piu' grande della vista: cio' che la texture misura in pixel resta in proporzione =="));
-    if (loadRecord(QStringLiteral("records/DMI/Gyroid.json"))) {
+    if (loadRecord(QStringLiteral("records/Rotations/Implicit/Cross Sections/S2xS1/Wireframe Tunnel.json"))) {
         gl->stopAllTimers();
         wait(500);
         auto luma = [](const QImage &im) {
@@ -8157,7 +8164,7 @@ void ScenarioTest::runImageCaptureScenarios()
             const auto off = msPerFrame(false), on = msPerFrame(true);
             const QSize drawn = gl->captureRenderSize(QSize(1920, 1080), 1.0f);
             check(on.second == QSize(1920, 1080) && off.second == QSize(1920, 1080),
-                  QStringLiteral("video 1920x1080 da una vista %1x%2 (Gyroid, ray marching): disegnato a %3x%4 e ridotto, "
+                  QStringLiteral("video 1920x1080 da una vista %1x%2 (Wireframe Tunnel, ray marching): disegnato a %3x%4 e ridotto, "
                                  "%5 ms per fotogramma contro %6 senza ricampionamento (x%7)")
                       .arg(live.width()).arg(live.height()).arg(drawn.width()).arg(drawn.height())
                       .arg(on.first, 0, 'f', 1).arg(off.first, 0, 'f', 1).arg(on.first / std::max(0.001, off.first), 0, 'f', 2));
@@ -8189,7 +8196,7 @@ void ScenarioTest::runImageCaptureScenarios()
         {
             const auto off = exportSeconds(false), on = exportSeconds(true);
             check(on.first > 0.0 && off.first > 0.0 && on.second > 0,
-                  QStringLiteral("esportazione video 1080p, 60 fotogrammi (Gyroid, ray marching): %1 s col ricampionamento, %2 s senza (x%3)")
+                  QStringLiteral("esportazione video 1080p, 60 fotogrammi (Wireframe Tunnel, ray marching): %1 s col ricampionamento, %2 s senza (x%3)")
                       .arg(on.first, 0, 'f', 2).arg(off.first, 0, 'f', 2).arg(on.first / std::max(0.001, off.first), 0, 'f', 2));
         }
 #endif
@@ -14257,9 +14264,12 @@ void ScenarioTest::runRollScenarios()
         check(enabled && qAbs((psi1 - psi0) - step) < 1e-5f && qAbs(psi2 - psi0) < 1e-5f,
               QStringLiteral("Psi+ poi Psi-, un clic ciascuno: uno scatto e ritorno esatto (passo %1, Psi %2 -> %3 -> %4, tasti %5)")
                   .arg(step, 0, 'f', 4).arg(psi0, 0, 'f', 6).arg(psi1, 0, 'f', 6).arg(psi2, 0, 'f', 6).arg(onOff(enabled)));
-        press(ui->btnPsiAhead, 1000);  // tenuto premuto: ripetizione dopo 400 ms
+        // Tenuto premuto: ripetizione dopo 400 ms, circa 6 scatti in 1 s; con la
+        // macchina carica ne arrivano 5. La soglia dice solo che il valore scorre
+        // (un clic ne da' uno): con "> 5" falliva sotto carico (29 novembre 2026).
+        press(ui->btnPsiAhead, 1000);
         const float steps = step > 0.0f ? (gl->getPsi() - psi2) / step : 0.0f;
-        check(enabled && steps > 5.0f,
+        check(enabled && steps > 2.0f,
               QStringLiteral("Psi+ tenuto premuto 1 s: il valore scorre (%1 scatti)").arg(steps, 0, 'f', 1));
     }
 }
