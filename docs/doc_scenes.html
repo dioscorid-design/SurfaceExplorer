@@ -26,9 +26,9 @@
 <p>Version 2.0 offers three kinds of scene:</p>
             <table cellpadding="6">
                 <tr><th>Scene</th><th>Space</th><th>What it can contain</th></tr>
-                <tr><td><strong>3D</strong></td><td>ordinary space</td><td>parametric Shapes without the P coordinate, Ray Marching Shapes, Cross Sections</td></tr>
-                <tr><td><strong>4D</strong></td><td>four-dimensional space</td><td>parametric Shapes, with or without the P coordinate</td></tr>
-                <tr><td><strong>H&sup3;</strong></td><td>hyperbolic space</td><td>parametric Shapes without the P coordinate, 3D Ray Marching Shapes</td></tr>
+                <tr><td><strong>3D</strong></td><td>ordinary space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, Ray Marching Shapes, Cross Sections</td></tr>
+                <tr><td><strong>4D</strong></td><td>four-dimensional space</td><td>parametric Shapes of any geometry, with or without the P coordinate</td></tr>
+                <tr><td><strong>H&sup3;</strong></td><td>hyperbolic space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, 3D Ray Marching Shapes</td></tr>
             </table>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Starting a Scene</b></p></td></tr></table>
@@ -43,9 +43,9 @@
             <p>Once a scene has started, a plain click on a Shape or a record replaces nothing: a notice reminds you to use Add to Scene. Records are not added: you add their Shape, then give it textures, motions or sound from the Library and the docks.</p>
             <p>Not every Shape fits every space. When it does not, Add to Scene says why:</p>
             <ul>
-                <li>a <strong>3D</strong> scene does not accept objects with the P coordinate (they need a 4D scene);</li>
-                <li>a <strong>4D</strong> scene does not accept Ray Marching Shapes, Cross Sections included;</li>
-                <li>an <strong>H&sup3;</strong> scene does not accept objects with the P coordinate, Cross Sections (a slice of a 4D shape has no meaning in hyperbolic space) or Shapes that are already pictures of hyperbolic space (saved as H&sup3; Shapes, for example in the Poincar&eacute; ball).</li>
+                <li><strong>3D</strong> and <strong>H&sup3;</strong> scenes only accept surfaces of R&sup3;: not objects with the P coordinate, also when it comes from a script that returns a <code>vec4</code> with the P field empty, and not Shapes of another geometry (the Library folders H&sup3;, Nil, Sol, S&sup3;, S&sup2;&times;R and the others besides R&sup3;). The black holes of the geodesic flows lie in R&sup3; and are accepted. These objects need a 4D scene;</li>
+                <li>an <strong>H&sup3;</strong> scene does not accept Cross Sections either: a slice of a 4D shape has no meaning in hyperbolic space;</li>
+                <li>a <strong>4D</strong> scene does not accept Ray Marching Shapes, Cross Sections included.</li>
             </ul>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Selecting: the Environment or an Object</b></p></td></tr></table>
@@ -124,7 +124,7 @@
                 <li>the camera keeps its point of view, and so does the opening view that RESET View brings back; a running camera path goes on;</li>
                 <li>the curvature radius is kept for when you return to H&sup3;.</li>
             </ul>
-            <p>The switch to H&sup3; is refused, with the reason, when the scene holds a Cross Section or a Shape defined in hyperbolic space. A 4D scene stays 4D.</p>
+            <p>The switch to H&sup3; is refused, with the reason, when the scene holds a Cross Section, or an object that a hyperbolic scene would not accept (for example from a scene file). A 4D scene stays 4D.</p>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Hyperbolic Scenes (H&sup3;)</b></p></td></tr></table>
             <p>An H&sup3; scene shows hyperbolic space as someone living inside it would see it.</p>

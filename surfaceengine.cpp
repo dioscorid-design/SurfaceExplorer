@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <QRegularExpression>
 #include "exprtk.hpp"
 
 SurfaceEngine::SurfaceEngine()
@@ -362,6 +363,30 @@ bool SurfaceEngine::isFourthCoordinate(QString p)
     bool isNumber = false;
     const float v = p.toFloat(&isNumber);
     return !isNumber || std::abs(v) > 0.001f;
+}
+
+bool SurfaceEngine::scriptHasFourthCoordinate(const QString &script)
+{
+    static const QRegularExpression comments(QStringLiteral(R"(/\*[\s\S]*?\*/|//[^\n]*)"));
+    static const QRegularExpression returnVec4(QStringLiteral(R"(\breturn\s+vec4\s*\()"));
+    QString code = script;
+    code.remove(comments);
+    for (QRegularExpressionMatchIterator it = returnVec4.globalMatch(code); it.hasNext();) {
+        // L'ultimo argomento al primo livello di parentesi, la quarta
+        // componente; parentesi che non si chiudono lo lasciano vuoto (P).
+        int depth = 1;
+        int start = it.next().capturedEnd();
+        QString last;
+        for (int i = start; i < code.size() && depth > 0; ++i) {
+            const QChar c = code.at(i);
+            if (c == QLatin1Char('(')) ++depth;
+            else if (c == QLatin1Char(')') && --depth == 0) last = code.mid(start, i - start);
+            else if (c == QLatin1Char(',') && depth == 1) start = i + 1;
+        }
+        // Lo stesso criterio del campo P: un numero entro 0.001 e' zero.
+        if (isFourthCoordinate(last) || last.trimmed().isEmpty()) return true;
+    }
+    return false;
 }
 
 bool SurfaceEngine::compileObjectPath(int kind, const QString &x, const QString &y, const QString &z, const QString &p)

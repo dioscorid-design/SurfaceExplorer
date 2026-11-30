@@ -275,8 +275,10 @@ struct LibraryItem {
     // LO SPAZIO IN CUI LA SHAPE E' DEFINITA (chiave "space", come nelle scene):
     // "H3" per le Shape delle cartelle H3, che sono gia' un'immagine di H3
     // (la palla di Poincare') e non un oggetto da portarci; vuoto per le
-    // altre, euclidee. Il marcatore e' la chiave, non la cartella: serve ad
-    // Add to Scene per rifiutarle in una scena H3 (MainWindow::addShapeToScene).
+    // altre. La chiave vince sulla cartella, e viaggia con la Shape risalvata
+    // altrove; senza chiave la geometria la dice la cartella della Library
+    // (MainWindow::itemGeometry). Serve ad Add to Scene per rifiutarle nelle
+    // scene 3D e H3 (MainWindow::addShapeToScene).
     QString space;
 
     // DOUBLE, non float: il Save li scrive come valori calcolati in doppia

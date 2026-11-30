@@ -579,10 +579,35 @@ void MainWindow::setSceneSpace(SceneSpace space)
     updateRotation4DControls();
 }
 
-// La P di una Shape o di un record: come environmentHasP, dal file.
-static bool itemHasP(const LibraryItem &d)
+// La P di una Shape o di un record: come environmentHasP, dal file. Prima si
+// leggeva il solo campo P, e uno script con la P (Clifford's Torus, i tori di
+// Hopf, Calabi-Yau, Hopf Fibers), che il campo l'ha vuoto, entrava nelle
+// scene 3D e H3 come la proiezione ferma di un oggetto 4D.
+bool MainWindow::itemHasP(const LibraryItem &d)
 {
-    return !d.isImplicitMode && SurfaceEngine::isFourthCoordinate(d.isTube ? d.tubeP : d.w);
+    if (d.isImplicitMode) return false;
+    if (SurfaceEngine::isFourthCoordinate(d.isTube ? d.tubeP : equationTextsFromItem(d).p)) return true;
+    return loadsFromScript(d) && SurfaceEngine::scriptHasFourthCoordinate(d.scriptCode);
+}
+
+// Le geometrie della Library che non sono R3, coi nomi delle loro cartelle.
+// S1xS1xR e S1xS1xS1 sono piatte, ma non sono R3: le loro superfici non sono
+// immerse in R3 (oggi hanno tutte la P).
+QString MainWindow::itemGeometry(const LibraryItem &d, const QString &path)
+{
+    if (!d.space.isEmpty()) return d.space.compare(QLatin1String("R3"), Qt::CaseInsensitive) == 0 ? QString() : d.space;
+    static const QStringList geometries = { QStringLiteral("H2xR"), QStringLiteral("H3"), QStringLiteral("NIL"),
+                                            QStringLiteral("S1xS1xR"), QStringLiteral("S1xS1xS1"), QStringLiteral("S2xR"),
+                                            QStringLiteral("S2xS1"), QStringLiteral("S3"), QStringLiteral("SL(2,R)"),
+                                            QStringLiteral("SOL") };
+    const LibraryFolders::Branch branch = LibraryFolders::branchOf(path);
+    if (path.isEmpty() || branch == LibraryFolders::Branch::None) return QString();
+    // Le cartelle dentro il ramo, non quelle sopra la libreria.
+    const QString folders = QDir(LibraryFolders::branchDir(branch)).relativeFilePath(QFileInfo(path).path());
+    for (const QString &folder : folders.split(QLatin1Char('/'), Qt::SkipEmptyParts))
+        for (const QString &geometry : geometries)
+            if (folder.compare(geometry, Qt::CaseInsensitive) == 0) return geometry;
+    return QString();
 }
 
 void MainWindow::showSceneSpaceMenu()
@@ -688,19 +713,31 @@ MainWindow::SceneSpace MainWindow::shownSceneSpace() const
 QString MainWindow::sceneRefusesH3() const
 {
     GLWidget *gl = ui->glWidget;
-    // Le regole di Add to Scene (addShapeToScene): niente Cross Section, niente
-    // Shape definita in H3. La seconda si riconosce dalla sua voce della
-    // Library (la Shape da cui l'oggetto e' entrato, o la "source" del file di
-    // scena): il record dell'oggetto non porta la chiave "space".
+    // Le regole di Add to Scene (addShapeToScene): niente Cross Section, solo
+    // superfici di R3, niente P. Add to Scene le applica gia' in 3D, ma una
+    // scena 3D aperta dal file non passa da li'. Geometria e P si leggono
+    // dalla voce della Library (la Shape da cui l'oggetto e' entrato, o la
+    // "source" del file di scena, anche un record): il record dell'oggetto non
+    // porta la chiave "space".
     for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
         const QString name = m_objectSessions[k].name;
         if (gl->objectUsesCrossSection(k))
             return QStringLiteral("%1 is a cross section: a slice of a 4D shape has no meaning in hyperbolic "
                                   "space.").arg(name);
-        const LibraryItem *shape = m_libraryManager.getSurfaceByPath(m_objectSessions[k].libraryPath);
-        if (shape && shape->space == QLatin1String("H3"))
+        const QString path = m_objectSessions[k].libraryPath;
+        const LibraryItem *item = m_libraryManager.getSurfaceByPath(path);
+        if (!item) item = m_libraryManager.getMotionByPath(path);
+        if (!item) continue;
+        const QString geometry = itemGeometry(*item, path);
+        if (geometry == QLatin1String("H3"))
             return QStringLiteral("%1 is defined in hyperbolic space: its picture is already a Poincare ball, "
                                   "and in H³ it would be carried into hyperbolic space a second time.").arg(name);
+        if (!geometry.isEmpty())
+            return QStringLiteral("%1 is defined in %2 geometry, not in R³: a hyperbolic scene only takes "
+                                  "surfaces of R³.").arg(name, geometry);
+        if (itemHasP(*item))
+            return QStringLiteral("%1 has a P coordinate: a hyperbolic scene is a 3D space, and objects with a P "
+                                  "coordinate can only be in 4D scenes.").arg(name);
     }
     return QString();
 }
@@ -951,35 +988,46 @@ void MainWindow::addShapeToScene(const QString &shapePath)
                            "meaning in hyperbolic space. Add a 3D ray marching shape."));
         return;
     }
-    // UNA SHAPE DEFINITA IN H3 (chiave "space": "H3", le cartelle H3 della
-    // Library) e' gia' un'immagine di H3, la palla di Poincare' di una
-    // superficie iperbolica: in una scena H3 verrebbe letta come un disegno
-    // euclideo e portata in H3 una seconda volta (decisione dell'utente,
-    // 2026-11-12: una superficie da vedere in H3 si prende definita in uno
-    // spazio piatto). In una scena 3D o 4D resta il disegno che e'.
-    if (m_sceneSpace == SceneSpace::SpaceH3 && d->space == QLatin1String("H3")) {
+    // IN 3D E IN H3 SOLO SUPERFICI DI R3 (decisione dell'utente, 2026-11-30):
+    // niente superfici di un'altra geometria (Nil, Sol, S3, H3, ...), che sono
+    // il disegno di uno spazio curvo e non una superficie immersa in R3; Kerr e
+    // Kruskal si' (itemGeometry). Una Shape definita in H3 e' gia' la palla di
+    // Poincare' di una superficie iperbolica: in una scena H3 sarebbe portata
+    // in H3 una seconda volta (2026-11-12), e dal 2026-11-30 non entra
+    // nemmeno in 3D. In 4D tutto resta il disegno che e'.
+    const bool scene4D = sceneIs4D();
+    const QString geometry = itemGeometry(*d, shapePath);
+    if (!scene4D && !geometry.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
-            QStringLiteral("This shape is defined in hyperbolic space (its picture is already a Poincare "
-                           "ball): it cannot be added to a hyperbolic scene. Add a shape defined in flat space."));
+            (geometry == QLatin1String("H3")
+                 ? QStringLiteral("This shape is defined in hyperbolic space: its picture is already a Poincare ball, "
+                                  "not a surface of R³.")
+                 : QStringLiteral("This shape is defined in %1 geometry, not in R³.").arg(geometry))
+                + QStringLiteral(" 3D and hyperbolic scenes only take surfaces of R³: it can be added to a 4D scene."));
         return;
     }
     // SCENA 3D O 4D (decisione dell'utente, 2026-11-08): in 3D oggetti 3D e
     // ray marching (le Cross Section tagliate tutte dalla stessa quota p,
     // girate dalle rotazioni 4D), con le parametriche rigide; in 4D solo
     // parametriche, 3D e 4D. Prima in 4D entravano anche i ray marching 3D.
-    const bool object4D = itemHasP(*d);
-    if (sceneIs4D() && d->isImplicitMode) {
+    if (scene4D && d->isImplicitMode) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
             QStringLiteral("This scene is 4D: ray marching shapes, cross sections included, can only be "
                            "added to 3D scenes."));
         return;
     }
-    if (!sceneIs4D() && object4D) {
+    // La P anche di uno script col campo P vuoto (itemHasP): l'avviso lo dice,
+    // perche' nei campi non si vede.
+    if (!scene4D && itemHasP(*d)) {
+        const QString fromScript = loadsFromScript(*d)
+            ? QStringLiteral(" This shape's script gives one: the fourth component of its vec4.")
+            : QString();
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
-            m_sceneSpace == SceneSpace::SpaceH3
-                ? QStringLiteral("This scene is hyperbolic, a 3D space: objects with a P coordinate can only "
-                                 "be added to 4D scenes.")
-                : QStringLiteral("This scene is 3D: objects with a P coordinate can only be added to 4D scenes."));
+            (m_sceneSpace == SceneSpace::SpaceH3
+                 ? QStringLiteral("This scene is hyperbolic, a 3D space: objects with a P coordinate can only "
+                                  "be added to 4D scenes.")
+                 : QStringLiteral("This scene is 3D: objects with a P coordinate can only be added to 4D scenes."))
+                + fromScript);
         return;
     }
     const int index = addShapeObject(*d, uniqueObjectName(d->name), sceneFitScale(*d));
