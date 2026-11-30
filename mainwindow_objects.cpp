@@ -281,6 +281,17 @@ int MainWindow::addPresetAsObject(const LibraryItem &d, const QString &name)
     // texture, fasce e moti: il suo load, ristretto all'oggetto.
     if (d.type == LibraryType::Motion) applyMotionExample(d, /*asObject=*/true);
     else applySurfaceExample(d, /*asObject=*/true);
+    // UN OGGETTO SENZA SUPERFICIE (Add del dock Objects, o salvato cosi' in una
+    // scena) resta vuoto, del suo tipo, come dopo NEW. Il motore lo svuota gia'
+    // il load del record (runRecordGeometry); in ray marching pero' il campo
+    // prende la sfera di default (safeImplicitEquation), e senza equazione 4D
+    // la linguetta Cross Section non si apre (choicesFromItem).
+    if (d.isImplicitMode && recordHasNoSurface(d)) {
+        setCrossSectionTab(d.usesCrossSection);
+        setRmText(d.usesCrossSection ? &ImplicitTexts::crossSection : &ImplicitTexts::equation, QString());
+        applyEmptySurfaceToEngine();
+        updateRenderState();
+    }
     m_loadingAsObject = wasLoading;
     // L'oggetto e' quello del preset: pulito rispetto a se stesso. Che la
     // SCENA sia cambiata lo dice chi lo aggiunge (m_sceneObjectsChanged).
@@ -1491,7 +1502,8 @@ void MainWindow::setupObjectsDock()
     auto *help = new QLabel(QStringLiteral("Press NEW, then Scene in the status bar, and choose 3D, 4D or H³: "
                                            "the scene starts empty, with the camera, the background and the "
                                            "sound (in H³ the environment is the hyperbolic space itself). "
-                                           "Add objects to it: right-click a Shape, then Add to Scene. A Fixed object "
+                                           "Add objects to it: right-click a Shape, then Add to Scene, or press Add for an "
+                                           "empty object to write with equations or a script. A Fixed object "
                                            "becomes part of the environment, like a torus the scene is built inside. "
                                            "Click 3D or H³ in the status bar to see the same scene in the other space."), w);
     help->setWordWrap(true);
@@ -1804,8 +1816,12 @@ void MainWindow::setupObjectsDock()
     });
 
     auto *btnRow = new QHBoxLayout();
+    m_btnObjectAdd = new QPushButton(QStringLiteral("Add"), w);
+    m_btnObjectAdd->setToolTip(QStringLiteral("A new empty object: Surface, Tube, Ray Marching or Cross Section, "
+                                              "to write with equations or a script."));
     m_btnObjectDuplicate = new QPushButton(QStringLiteral("Duplicate"), w);
     m_btnObjectRemove = new QPushButton(QStringLiteral("Remove"), w);
+    btnRow->addWidget(m_btnObjectAdd);
     btnRow->addWidget(m_btnObjectDuplicate);
     btnRow->addWidget(m_btnObjectRemove);
     lay->addLayout(btnRow);
@@ -1831,6 +1847,7 @@ void MainWindow::setupObjectsDock()
     connect(m_objectList, &QListWidget::currentRowChanged, this, [this](int row) {
         if (!m_refreshingObjects && row >= 0) selectSceneObjectFromUi(row);
     });
+    connect(m_btnObjectAdd, &QPushButton::clicked, this, &MainWindow::showAddObjectMenu);
     connect(m_btnObjectDuplicate, &QPushButton::clicked, this, [this]() {
         duplicateSceneObject(ui->glWidget->selectedObject());
     });
@@ -2146,6 +2163,8 @@ void MainWindow::refreshObjectsUi()
         m_objectFrameCombo->setToolTip(why.isEmpty() ? placedAroundTip()
                                                      : placedAroundTip() + QStringLiteral("\n\n") + why);
     }
+    // Add vale in ogni scena avviata, anche con l'ambiente selezionato.
+    m_btnObjectAdd->setEnabled(sceneStarted());
     m_btnObjectDuplicate->setEnabled(selected > 0);
     m_btnObjectRemove->setEnabled(selected > 0 && !fixed);
     refreshLatticeControls();
@@ -2582,6 +2601,86 @@ void MainWindow::duplicateSceneObject(int index)
     // sorgente: la copia parte da quello d'apertura (la posa del RESET).
     gl->resetOrientation(source.startOrientation);
     captureObjectStartPose();
+}
+
+QString MainWindow::emptyObjectRefusal(EmptyObjectKind kind) const
+{
+    const SceneSpace space = shownSceneSpace();
+    const bool rayMarching = kind == EmptyObjectKind::RayMarching || kind == EmptyObjectKind::CrossSection;
+    if (space == SceneSpace::Space4D && rayMarching)
+        return QStringLiteral("A 4D scene takes no ray marching, cross sections included.");
+    if (space == SceneSpace::SpaceH3 && kind == EmptyObjectKind::CrossSection)
+        return QStringLiteral("A slice of a 4D shape has no meaning in hyperbolic space.");
+    return QString();
+}
+
+void MainWindow::showAddObjectMenu()
+{
+    if (!m_btnObjectAdd || !sceneStarted()) return;
+    QMenu menu(this);
+    menu.setToolTipsVisible(true);
+    const auto add = [&](const QString &text, EmptyObjectKind kind) {
+        QAction *action = menu.addAction(text);
+        const QString why = emptyObjectRefusal(kind);
+        action->setEnabled(why.isEmpty());
+        if (!why.isEmpty()) action->setToolTip(why);
+        connect(action, &QAction::triggered, this, [this, kind]() { addEmptyObject(kind); });
+    };
+    add(QStringLiteral("Surface"), EmptyObjectKind::Surface);
+    add(QStringLiteral("Tube"), EmptyObjectKind::Tube);
+    add(QStringLiteral("Ray Marching"), EmptyObjectKind::RayMarching);
+    add(QStringLiteral("Cross Section"), EmptyObjectKind::CrossSection);
+    menu.exec(m_btnObjectAdd->mapToGlobal(QPoint(0, m_btnObjectAdd->height())));
+}
+
+int MainWindow::addEmptyObject(EmptyObjectKind kind)
+{
+    GLWidget *gl = ui->glWidget;
+    if (!gl || !sceneStarted() || !emptyObjectRefusal(kind).isEmpty()) return -1;
+    const bool rayMarching = kind == EmptyObjectKind::RayMarching || kind == EmptyObjectKind::CrossSection;
+    // I valori di partenza di NEW nel suo modo: dominio, nessun taglio, A..F a
+    // 1, la S e i passi del modo, Shell in ray marching. Da defaultScene, la
+    // sede unica: qui se ne leggono solo i campi che non dipendono dalla scena
+    // a schermo.
+    const SceneState def = defaultScene(rayMarching ? 1 : 0, /*loadDefaultSurface=*/false, false);
+    LibraryItem d;
+    d.type = LibraryType::Motion;   // il load dei record riconosce chi non ha superficie
+    d.name = kind == EmptyObjectKind::Surface     ? QStringLiteral("Surface")
+             : kind == EmptyObjectKind::Tube      ? QStringLiteral("Tube")
+             : kind == EmptyObjectKind::RayMarching ? QStringLiteral("Ray Marching")
+                                                    : QStringLiteral("Cross Section");
+    d.isImplicitMode = rayMarching;
+    d.usesCrossSection = kind == EmptyObjectKind::CrossSection;
+    d.hybridMarcher = d.usesCrossSection;   // il default del parser per i record senza la chiave
+    d.isTube = kind == EmptyObjectKind::Tube;
+    d.tubeThickness = def.tube.thickness;
+    if (!rayMarching) {
+        d.uMinExpr = def.lim.uMin;  d.uMaxExpr = def.lim.uMax;
+        d.vMinExpr = def.lim.vMin;  d.vMaxExpr = def.lim.vMax;
+        d.wMinExpr = def.lim.wMin;  d.wMaxExpr = def.lim.wMax;
+        d.uMin = def.lim.uMin.toFloat();  d.uMax = def.lim.uMax.toFloat();
+        d.vMin = def.lim.vMin.toFloat();  d.vMax = def.lim.vMax.toFloat();
+        d.wMin = def.lim.wMin.toFloat();  d.wMax = def.lim.wMax.toFloat();
+    }
+    // Nessun taglio x/y/z: +-1000 e' il "campo vuoto" di limitTextsFromItem.
+    d.xMin = d.yMin = d.zMin = -1000.0f;
+    d.xMax = d.yMax = d.zMax = 1000.0f;
+    d.a = def.constants.a.toFloat();  d.b = def.constants.b.toFloat();  d.c = def.constants.c.toFloat();
+    d.d = def.constants.d.toFloat();  d.e = def.constants.e.toFloat();  d.f = def.constants.f.toFloat();
+    d.s = def.constants.s.toFloat();
+    d.steps = def.steps;
+    d.renderMode = rayMarching && def.implicitShell ? 10 : 0;   // la decina = Shell (choicesFromItem)
+    // Il verde di NEW (resetAppearanceForNewScene). Senza colore il load del
+    // record (applyRecordColors) lasciava all'oggetto parametrico il bianco
+    // dell'oggetto appena creato, mentre il ramo del ray marching passava dal
+    // verde: Surface e Tube uscivano grigi, Ray Marching e Cross Section verdi.
+    d.hasCustomColors = true;
+    d.surfaceColor = QColor::fromRgbF(0.20f, 0.80f, 0.20f);
+    d.color1 = d.surfaceColor.name();
+    const int index = addShapeObject(d, uniqueObjectName(d.name), 1.0f);
+    // Non viene dalla Library: nessuna voce da evidenziare.
+    m_objectSessions[index].libraryPath.clear();
+    return index;
 }
 
 QJsonObject MainWindow::objectMotionJson() const

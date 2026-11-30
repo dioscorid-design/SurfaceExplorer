@@ -6542,6 +6542,145 @@ void ScenarioTest::runSceneObjectScenarios()
             pressNew();
         }
     }
+
+    // ADD DEL DOCK OBJECTS (2026-11-30): un oggetto vuoto del tipo scelto, coi
+    // campi vuoti e niente a schermo come dopo NEW, da scrivere con le
+    // equazioni o con uno script; i tipi che lo spazio non accetta sono spenti.
+    // Salvato vuoto, si riapre vuoto e dello stesso tipo.
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Scena: Add del dock Objects, un oggetto vuoto da scrivere =="));
+    {
+        Ui::MainWindow *ui = m_mw->ui;
+        using Kind = MainWindow::EmptyObjectKind;
+        using Space = MainWindow::SceneSpace;
+        const auto usable = [this](Kind k) { return m_mw->emptyObjectRefusal(k).isEmpty(); };
+        for (const Space space : { Space::Space3D, Space::Space4D, Space::SpaceH3 }) {
+            pressNew();
+            m_mw->startScene(space);
+            wait(300);
+            const bool rm = space != Space::Space4D, cs = space == Space::Space3D;
+            check(m_mw->m_btnObjectAdd->isEnabled() && usable(Kind::Surface) && usable(Kind::Tube)
+                      && usable(Kind::RayMarching) == rm && usable(Kind::CrossSection) == cs,
+                  QStringLiteral("scena %1: Add acceso; Surface e Tube si', Ray Marching %2, Cross Section %3")
+                      .arg(space == Space::Space4D ? QStringLiteral("4D")
+                           : space == Space::SpaceH3 ? QStringLiteral("H3") : QStringLiteral("3D"),
+                           onOff(usable(Kind::RayMarching)), onOff(usable(Kind::CrossSection))));
+        }
+        // Il tipo dell'oggetto selezionato, i suoi campi vuoti, niente a schermo.
+        const auto kindOf = [this]() {
+            return m_mw->implicitMode() ? (m_mw->crossSectionTab() ? QStringLiteral("Cross Section")
+                                                                    : QStringLiteral("Ray Marching"))
+                                        : m_mw->tubesShown() ? QStringLiteral("Tube") : QStringLiteral("Surface");
+        };
+        const auto fieldsEmpty = [this]() {
+            const auto &s = m_mw->m_scene;
+            return (s.eq.x + s.eq.y + s.eq.z + s.eq.p + s.tube.x + s.tube.y + s.tube.z + s.tube.p).trimmed().isEmpty()
+                   && (m_mw->implicitMode() ? (m_mw->crossSectionTab() ? s.rm.crossSection : s.rm.equation)
+                                            : QString()).trimmed().isEmpty();
+        };
+        const auto plain = [this](QPlainTextEdit *edit, const QString &text) {
+            edit->setPlainText(text);
+            wait(50);
+        };
+        // I limiti, come dopo NEW: spenti e vuoti finche' le equazioni non
+        // citano u e v, poi da scrivere (il Run li aspetta).
+        const auto domain = [this, ui](bool withV) {
+            typeInField(ui->uMinEdit, QStringLiteral("0"));
+            typeInField(ui->uMaxEdit, QStringLiteral("6.28318"));
+            if (!withV) return;
+            typeInField(ui->vMinEdit, QStringLiteral("0"));
+            typeInField(ui->vMaxEdit, QStringLiteral("6.28318"));
+        };
+        pressNew();
+        m_mw->startScene(Space::Space3D);
+        wait(300);
+        // Il tasto accanto a Duplicate e Remove (da guardare: scene-objects-add.png).
+        if (m_mw->m_dockObjects) m_mw->m_dockObjects->grab().save(m_outDir + QStringLiteral("/scene-objects-add.png"));
+        const int popups = m_popupsClosed;
+        struct Case { Kind kind; const char *name; std::function<void()> write; QPushButton *run; };
+        const QList<Case> cases = {
+            { Kind::Surface, "Surface", [&]() {
+                  plain(ui->lineX, QStringLiteral("cos(u)*sin(v/2)"));
+                  plain(ui->lineY, QStringLiteral("sin(u)*sin(v/2)"));
+                  plain(ui->lineZ, QStringLiteral("cos(v/2)"));
+                  domain(true); }, ui->btnRunParametric },
+            { Kind::Tube, "Tube", [&]() {
+                  plain(ui->lineTubeX, QStringLiteral("cos(u)"));
+                  plain(ui->lineTubeY, QStringLiteral("sin(u)"));
+                  plain(ui->lineTubeZ, QStringLiteral("0.3*sin(3*u)"));
+                  domain(false); }, ui->btnRunParametric },
+            { Kind::RayMarching, "Ray Marching", [&]() {
+                  plain(ui->lineEquation, QStringLiteral("x^2 + y^2 + z^2 = 0.5")); }, ui->btnImplicit },
+            { Kind::CrossSection, "Cross Section", [&]() {
+                  plain(ui->lineEquationCrossSection, QStringLiteral("x^2 + y^2 + z^2 + p^2 = 0.5")); }, ui->btnImplicit },
+        };
+        for (const Case &c : cases) {
+            const int before = gl->objectCount();
+            const int k = m_mw->addEmptyObject(c.kind);
+            wait(800);
+            const QString name = QString::fromLatin1(c.name);
+            const bool empty = m_mw->isSceneEmpty();
+            // Il verde di NEW per tutti e quattro (prima Surface e Tube erano bianchi).
+            const SurfaceObject *o = gl->m_objects[k].get();
+            check(std::abs(o->red - 0.2f) < 0.01f && std::abs(o->green - 0.8f) < 0.01f && std::abs(o->blue - 0.2f) < 0.01f,
+                  QStringLiteral("Add %1: il verde di NEW (%2, %3, %4)").arg(name).arg(o->red).arg(o->green).arg(o->blue));
+            check(k == before && gl->objectCount() == before + 1 && gl->selectedObject() == k
+                      && m_mw->m_objectSessions[k].name == name && kindOf() == name && fieldsEmpty() && empty
+                      && gl->objectPosition() == QVector3D(),
+                  QStringLiteral("Add %1: oggetto %2 selezionato, tipo %3, campi vuoti %4, niente a schermo %5")
+                      .arg(name).arg(k).arg(kindOf(), onOff(fieldsEmpty()), onOff(empty)));
+            c.write();
+            m_lastPopup.clear();
+            const QString runState = QStringLiteral("Run '%1' %2").arg(c.run->text(), onOff(c.run->isEnabled()));
+            c.run->click();
+            wait(1000);
+            check(!m_mw->isSceneEmpty() && kindOf() == name && m_lastPopup.isEmpty(),
+                  QStringLiteral("%1 scritto e Run: a schermo, stesso tipo (%2, popup: %3)")
+                      .arg(name, runState, m_lastPopup.simplified()));
+        }
+        // Uno script sopra un oggetto Surface vuoto.
+        {
+            m_mw->addEmptyObject(Kind::Surface);
+            wait(500);
+            const QString script = QStringLiteral("u_min := 0;\nu_max := 6.28318;\nv_min := -1.5;\nv_max := 1.5;\n"
+                                                  "return vec4(cos(u)*cos(v), sin(u)*cos(v), sin(v), 0.0);\n");
+            m_mw->setScriptText(MainWindow::SlotSurface, script);
+            m_lastPopup.clear();
+            m_mw->onRunScriptClicked();
+            wait(1000);
+            check(gl->getEngine()->isScriptModeActive() && !m_mw->isSceneEmpty() && m_lastPopup.isEmpty(),
+                  QStringLiteral("Surface vuota + script del dock Script: a schermo (popup: %1)").arg(m_lastPopup.simplified()));
+        }
+        check(m_popupsClosed == popups, QStringLiteral("Add e scrittura dei quattro tipi: nessun avviso (%1)")
+                                            .arg(m_popupsClosed - popups));
+        // Salvata coi quattro tipi ancora vuoti, si riapre uguale.
+        pressNew();
+        m_mw->startScene(Space::Space3D);
+        wait(300);
+        for (const Case &c : cases) { m_mw->addEmptyObject(c.kind); wait(500); }
+        PresetSerializer::MotionRunState run;
+        const QJsonObject sceneJson = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Empty Objects"), run, false);
+        const QString scenePath = m_outDir + QStringLiteral("/scene-empty-objects.json");
+        {
+            QFile f(scenePath);
+            if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(sceneJson).toJson());
+        }
+        pressNew();
+        check(m_mw->loadSceneFile(scenePath), QStringLiteral("scena con quattro oggetti vuoti: si riapre"));
+        wait(1500);
+        QStringList got;
+        bool allEmpty = gl->objectCount() == cases.size() + 1;
+        for (int k = 1; k < gl->objectCount(); ++k) {
+            m_mw->selectSceneObject(k);
+            wait(200);
+            got << QStringLiteral("%1 = %2%3").arg(m_mw->m_objectSessions[k].name, kindOf(),
+                                                     fieldsEmpty() && m_mw->isSceneEmpty() ? QString()
+                                                                                           : QStringLiteral(" NON vuoto"));
+            allEmpty = allEmpty && m_mw->m_objectSessions[k].name == kindOf() && fieldsEmpty() && m_mw->isSceneEmpty();
+        }
+        check(allEmpty, QStringLiteral("riaperta: ogni oggetto vuoto e del suo tipo (%1)").arg(got.join(QStringLiteral("; "))));
+        pressNew();
+    }
 }
 
 void ScenarioTest::runSceneTurnScenarios()

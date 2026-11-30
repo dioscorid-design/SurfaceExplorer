@@ -2178,6 +2178,7 @@ private:
     void refreshSceneTime();
     // Il nastro scorrevole della barra di stato (StatusBarScroller::install).
     QScrollArea *m_statusArea = nullptr;
+    QPushButton *m_btnObjectAdd = nullptr;
     QPushButton *m_btnObjectDuplicate = nullptr;
     QPushButton *m_btnObjectRemove = nullptr;
     // IL SELETTORE COMPATTO nella barra di stato ("2/3 Sphere"): visibile a
@@ -2279,6 +2280,22 @@ private:
     // Una copia dell'oggetto: la sua Shape com'e' ora, aperta come dal ramo
     // Shapes (addShapeObject), nell'orientamento d'apertura della sorgente.
     void duplicateSceneObject(int index);
+    // ADD DEL DOCK OBJECTS (richiesta dell'utente, 2026-11-30): un oggetto
+    // VUOTO del tipo scelto, da scrivere con le equazioni o con uno script.
+    // Prima un oggetto entrava solo da una Shape (Add to Scene, Duplicate).
+    // Il tipo non cambia dopo: le linguette dei modi escono dalla scena.
+    enum class EmptyObjectKind { Surface, Tube, RayMarching, CrossSection };
+    // Il menu del tasto: i quattro tipi, spenti quelli che la scena non
+    // accetta (emptyObjectRefusal, nel tooltip).
+    void showAddObjectMenu();
+    // Perche' la scena a schermo non accetta un oggetto di quel tipo (vuoto =
+    // lo accetta): in 4D niente ray marching, in H3 niente Cross Section.
+    QString emptyObjectRefusal(EmptyObjectKind kind) const;
+    // L'oggetto nell'origine, selezionato, coi campi vuoti e niente a schermo
+    // come dopo NEW nel suo modo: un record senza superficie (recordHasNoSurface)
+    // coi valori di partenza di NEW (defaultScene), caricato come un oggetto.
+    // Ritorna il suo indice, -1 se il tipo e' rifiutato.
+    int addEmptyObject(EmptyObjectKind kind);
     // IL MOTO DI UN OGGETTO (2.0, tappa 4): le sei velocita' e il GO
     // dell'oggetto selezionato. La Shape non li porta (sono del record), quindi
     // la scena li scrive accanto alla posizione ("motion").
