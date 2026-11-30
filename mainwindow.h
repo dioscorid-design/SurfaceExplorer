@@ -914,6 +914,9 @@ private:
     // lette per nome: ora lo snapshot e' una copia della struct.
     // Vuoto finche' non c'e' stato un Run, un load o un reset.
     std::optional<EquationTexts> m_eqApplied;
+    // Quanti snapshot (snapshotActiveEquations): RunOutcomeGuard ci vede se
+    // dopo quello del prologo di runScene un ramo ha applicato le equazioni.
+    quint64 m_eqSnapshotSerial = 0;
     // Aggancia i campi a m_scene.eq (e quelli Ray Marching a m_scene.rm, qui sotto). Subito
     // dopo setupUi: il suo gestore deve girare PRIMA di ogni altro textChanged,
     // che lo stato lo legge.
@@ -1486,6 +1489,17 @@ private:
         // servizio, che riusa quelle gia' applicate).
         bool surfaceApplied = true;
         bool equationsApplied = true;
+        // LO SNAPSHOT DEL PROLOGO di runScene (m_eqApplied, nei Run dati dal
+        // tasto) si prende prima di validare: chi legge l'applicato durante il
+        // Run lo trova gia' nuovo. Se il Run fallisce prima che un ramo applichi
+        // le equazioni (nessuno snapshot dopo il suo, m_eqSnapshotSerial), lo
+        // snapshot torna com'era: a schermo c'e' la superficie di prima, e il
+        // campo modificato resta segnato come non applicato. Prima restava lo
+        // scritto, e il segno spariva (P rifiutata in una scena 3D, errori di
+        // sintassi, collasso). Vuoto = il Run non l'ha preso.
+        std::optional<std::optional<EquationTexts>> eqAppliedBefore;
+        quint64 eqSnapshotSerial = 0;
+        int eqObject = -1;   // l'oggetto selezionato allo snapshot
         explicit RunOutcomeGuard(MainWindow *mw, bool arm = true);
         ~RunOutcomeGuard();
     };

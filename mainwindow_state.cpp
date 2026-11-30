@@ -1170,6 +1170,7 @@ void MainWindow::snapshotActiveEquations() {
     // applicava una composizione o un vincolo ancora in corso di scrittura
     // sulle equazioni di prima.
     m_eqApplied = m_scene.eq;
+    ++m_eqSnapshotSerial;
     refreshEquationFieldMarks();
 }
 

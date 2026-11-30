@@ -9440,10 +9440,17 @@ void ScenarioTest::runSceneDepthScenarios()
             continue;
         }
         const QString before = appliedP();
+        const QString snapshotBefore = m_mw->m_eqApplied ? m_mw->m_eqApplied->p : QStringLiteral("(nessuno)");
         runP(QStringLiteral("0.5*sin(u)"));
-        check(m_lastPopup.contains(QLatin1String("P coordinate")) && appliedP() == before,
-              QStringLiteral("scena %1: P scritta nel campo e Run -> rifiutato, resta l'applicato (P '%2', popup: %3)")
-                  .arg(name, appliedP(), m_lastPopup.simplified()));
+        // Anche lo snapshot dell'applicato torna com'era (RunOutcomeGuard::
+        // eqAppliedBefore): il campo P resta segnato come non applicato.
+        const QString snapshotAfter = m_mw->m_eqApplied ? m_mw->m_eqApplied->p : QStringLiteral("(nessuno)");
+        check(m_lastPopup.contains(QLatin1String("P coordinate")) && appliedP() == before
+                  && snapshotAfter == snapshotBefore && MainWindow::isMarkedNotApplied(ui->lineP),
+              QStringLiteral("scena %1: P scritta nel campo e Run -> rifiutato, resta l'applicato e il campo e' segnato "
+                             "(P '%2', snapshot '%3' -> '%4', segno %5, popup: %6)")
+                  .arg(name, appliedP(), snapshotBefore, snapshotAfter,
+                       onOff(MainWindow::isMarkedNotApplied(ui->lineP)), m_lastPopup.simplified()));
         runP(QStringLiteral("0"));
         check(m_lastPopup.isEmpty() && !SurfaceEngine::isFourthCoordinate(appliedP()),
               QStringLiteral("scena %1: P = 0 e Run -> passa (P '%2', popup: %3)")
@@ -9477,6 +9484,34 @@ void ScenarioTest::runSceneDepthScenarios()
         check(shape && m_lastPopup.isEmpty() && SurfaceEngine::isFourthCoordinate(appliedP()) && appliedP() != before,
               QStringLiteral("scena 3D, Tube_4D da un file di scena: tiene la P e la cambia col Run (P '%1', popup: %2)")
                   .arg(appliedP(), m_lastPopup.simplified()));
+    }
+    pressNew();
+
+    // UN RUN DEL DOCK CHE FALLISCE (errore di sintassi), fuori dalle scene:
+    // lo snapshot dell'applicato non diventa lo scritto, e il campo resta
+    // segnato come non applicato. Corretto il campo, il Run passa e il segno
+    // sparisce.
+    if (loadSurface(kParam)) {
+        const QString zApplied = m_mw->m_eqApplied ? m_mw->m_eqApplied->z : QStringLiteral("(nessuno)");
+        const QString zScreen = gl->m_obj->eqZ;
+        ui->lineZ->setPlainText(QStringLiteral("sin(u"));
+        wait(100);
+        m_lastPopup.clear();
+        ui->btnRunParametric->click();
+        wait(800);
+        const QString zAfter = m_mw->m_eqApplied ? m_mw->m_eqApplied->z : QStringLiteral("(nessuno)");
+        check(!m_lastPopup.isEmpty() && zAfter == zApplied && gl->m_obj->eqZ == zScreen
+                  && MainWindow::isMarkedNotApplied(ui->lineZ),
+              QStringLiteral("Run con un errore in Z: snapshot '%1' -> '%2', a schermo la Z di prima, campo segnato %3 "
+                             "(popup: %4)")
+                  .arg(zApplied, zAfter, onOff(MainWindow::isMarkedNotApplied(ui->lineZ)), m_lastPopup.simplified()));
+        ui->lineZ->setPlainText(zApplied);
+        wait(100);
+        m_lastPopup.clear();
+        ui->btnRunParametric->click();
+        wait(800);
+        check(m_lastPopup.isEmpty() && !MainWindow::isMarkedNotApplied(ui->lineZ),
+              QStringLiteral("corretta la Z, il Run passa e il segno sparisce (popup: %1)").arg(m_lastPopup.simplified()));
     }
     pressNew();
 }
