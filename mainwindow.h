@@ -2192,8 +2192,9 @@ private:
     void startScene(SceneSpace space);
     // IL CAMBIO DI SPAZIO DI UNA SCENA AVVIATA, fra 3D e H³, con gli oggetti
     // dentro: il menu del tasto dello spazio e il cambio. Il 4D resta com'e'.
-    // Un oggetto che in H3 non puo' stare (Cross Section, Shape definita in
-    // H3) o un ambiente con una superficie: un avviso, e la scena resta.
+    // Un oggetto che in H3 non puo' stare (Cross Section, Shape di una
+    // geometria che non e' R3, P) o un ambiente con una superficie: un
+    // avviso, e la scena resta.
     void showSceneSpaceSwitchMenu();
     void switchSceneSpace(SceneSpace space);
     // Lo spazio che la barra mostra: la scelta, o per una scena senza scelta
@@ -2202,6 +2203,19 @@ private:
     // Perche' la scena a schermo non puo' diventare H3 (vuoto = puo'): il
     // primo oggetto che lo impedisce, col suo nome.
     QString sceneRefusesH3() const;
+    // LE REGOLE DI ADD TO SCENE, dal file della Shape (o del record da cui
+    // viene un oggetto). In 3D e in H3 solo superfici di R3 (decisione
+    // dell'utente, 2026-11-30): niente P e niente geometrie che non sono R3.
+    // La P che la Shape mostra: il campo P (dei tubi, o la mappa di
+    // visualizzazione di uno script metrico, come al load), o quella che da'
+    // il suo script parametrico (SurfaceEngine::scriptHasFourthCoordinate).
+    static bool itemHasP(const LibraryItem &d);
+    // La geometria in cui la Shape e' definita, se non e' R3 (vuota = R3): la
+    // chiave "space" del file ("H3"), altrimenti la cartella della Library che
+    // la nomina (Equations/NIL, Geodesic Flows/SOL, ...; path = il file).
+    // Kerr e Kruskal (Black Holes) stanno in R3, come le cartelle R3,
+    // Non-orientables, Multi Meshes, Tubes e Solid Curves.
+    static QString itemGeometry(const LibraryItem &d, const QString &path);
     // Entrando in H3 i moti 4D dell'ambiente si fermano: path 4D, velocita' 4D
     // del GO (in H3 il 4D non c'e', selectedRotates4D).
     void stopEnvironment4DMotions();

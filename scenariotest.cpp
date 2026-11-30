@@ -6515,7 +6515,8 @@ void ScenarioTest::runSceneObjectScenarios()
         for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces)
             if (it.filePath.endsWith(kFibers)) fibersPath = it.filePath;
         // Due oggetti uguali, 1 e 2: l'ambiente di una scena non ha superficie.
-        const bool loaded = !fibersPath.isEmpty() && buildScene(false, { kFibers, kFibers });
+        // Scena 4D: lo script delle fibre ha la P (2026-11-30: in 3D non entra).
+        const bool loaded = !fibersPath.isEmpty() && buildScene(true, { kFibers, kFibers });
         if (loaded) {
             wait(800);
             auto setMeshes = [this, ui](const QString &n) {
@@ -9326,23 +9327,57 @@ void ScenarioTest::runSceneDepthScenarios()
     }
 
     // SCENA 3D O 4D (2026-11-08): in 3D niente P, in 4D niente ray marching
-    // (Cross Section comprese).
+    // (Cross Section comprese). In 3D (e in H3, runSceneH3Scenarios) solo
+    // superfici di R3 (2026-11-30): niente Shape di un'altra geometria, per la
+    // cartella (NIL, SOL) o per la chiave "space" (H3), e niente P data da uno
+    // script col campo P vuoto (Hopf Tori); entrano Kerr (Black Holes, in R3)
+    // e uno script con la quarta componente a zero (Calabi-Yau 3D). In 4D
+    // entra tutto il parametrico.
     m_lines.append(QString());
     m_lines.append(QStringLiteral("== Scena 3D o 4D: cosa si puo' aggiungere =="));
-    const QString k4D = QStringLiteral("surfaces/Parametric/Surfaces/Equations/H3/Ellipsoid.json");
+    const QString k4D = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Tube_4D.json");
+    const QString kH3 = QStringLiteral("surfaces/Parametric/Surfaces/Equations/H3/Ellipsoid.json");
+    const QString kNil = QStringLiteral("surfaces/Parametric/Surfaces/Equations/NIL/Heisenberg Sphere.json");
+    const QString kSolFlow = QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/SOL/Totally Geodesic Fan.json");
+    const QString kScript4D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json");
+    const QString kScript3D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau 3D.json");
+    const QString kKerr = QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/Black Holes/Kerr.json");
     const QString kCross = QStringLiteral("surfaces/Implicit/Cross Sections/Sol Sphere.json");
-    if (buildScene(false, {})) {
+    // Add to Scene rifiutato: nessun oggetto in piu', e l'avviso dice perche'.
+    const auto refused = [&](const QString &rel, const QString &reason, const QString &what) {
+        const int before = gl->objectCount();
         m_lastPopup.clear();
-        m_mw->addShapeToScene(libraryPath(k4D));
+        m_mw->addShapeToScene(libraryPath(rel));
         wait(400);
-        check(!m_mw->sceneIs4D() && gl->objectCount() == 1 && m_lastPopup.contains(QLatin1String("scene"), Qt::CaseInsensitive),
-              QStringLiteral("scena 3D: un oggetto con la P e' rifiutato (%1)").arg(m_lastPopup.simplified()));
+        check(!libraryPath(rel).isEmpty() && gl->objectCount() == before
+                  && m_lastPopup.contains(reason, Qt::CaseInsensitive),
+              QStringLiteral("scena %1: %2 e' rifiutato (%3)")
+                  .arg(m_mw->sceneIs4D() ? QStringLiteral("4D") : QStringLiteral("3D"), what, m_lastPopup.simplified()));
+    };
+    const auto enters = [&](const QString &rel, const QString &what) {
+        const int before = gl->objectCount();
+        m_lastPopup.clear();
+        m_mw->addShapeToScene(libraryPath(rel));
+        wait(1200);
+        check(!libraryPath(rel).isEmpty() && gl->objectCount() == before + 1 && m_lastPopup.isEmpty(),
+              QStringLiteral("scena %1: %2 entra (oggetti %3, popup: %4)")
+                  .arg(m_mw->sceneIs4D() ? QStringLiteral("4D") : QStringLiteral("3D"), what)
+                  .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+    };
+    if (buildScene(false, {})) {
+        refused(k4D, QStringLiteral("P coordinate"), QStringLiteral("un oggetto con la P (Tube_4D)"));
+        refused(kScript4D, QStringLiteral("script"), QStringLiteral("uno script con la P e il campo P vuoto (Hopf Tori)"));
+        refused(kH3, QStringLiteral("defined in hyperbolic space"), QStringLiteral("una Shape di H3 (Ellipsoid)"));
+        refused(kNil, QStringLiteral("NIL geometry"), QStringLiteral("una Shape di Nil (Heisenberg Sphere)"));
+        refused(kSolFlow, QStringLiteral("SOL geometry"), QStringLiteral("un flusso geodetico di Sol (Totally Geodesic Fan)"));
         m_mw->addShapeToScene(libraryPath(kCross));
         wait(800);
         check(gl->objectCount() == 2, QStringLiteral("scena 3D: la Cross Section entra"));
         m_mw->addShapeToScene(libraryPath(kRM));
         wait(800);
         check(gl->objectCount() == 3, QStringLiteral("scena 3D: un ray marching 3D entra"));
+        enters(kKerr, QStringLiteral("il flusso geodetico Kerr (Black Holes, in R3)"));
+        enters(kScript3D, QStringLiteral("uno script con la quarta componente a zero (Calabi-Yau 3D)"));
     }
     if (buildScene(true, {})) {
         for (const QString &rm : { kCross, kRM }) {
@@ -9359,6 +9394,9 @@ void ScenarioTest::runSceneDepthScenarios()
         m_mw->addShapeToScene(libraryPath(k4D));
         wait(800);
         check(gl->objectCount() == 3, QStringLiteral("scena 4D: un oggetto con la P entra"));
+        enters(kScript4D, QStringLiteral("uno script con la P (Hopf Tori)"));
+        enters(kH3, QStringLiteral("una Shape di H3 (Ellipsoid)"));
+        enters(kNil, QStringLiteral("una Shape di Nil (Heisenberg Sphere)"));
     }
     pressNew();
 }
@@ -11904,8 +11942,11 @@ void ScenarioTest::runSceneSwitchScenarios()
                   .arg(gl->hyperbolicCurvatureRadius()));
     }
 
-    // 6. I RIFIUTI: una Cross Section o una Shape definita in H3 non vanno in
-    // H3 (le regole di Add to Scene); tolte, la scena passa. Il 4D non cambia.
+    // 6. I RIFIUTI: una Cross Section, una Shape che non e' di R3 o una con la
+    // P non vanno in H3 (le regole di Add to Scene); tolte, la scena passa. Il
+    // 4D non cambia. Dal 2026-11-30 le ultime due non entrano nemmeno in una
+    // scena 3D: ci arrivano da un file di scena, che non passa da Add to Scene
+    // (addShapeObject, come loadSceneFile, con la sua voce della Library).
     {
         if (!buildScene(false, { kTorus, kCrossSection })) return;
         const int popups = m_popupsClosed;
@@ -11917,18 +11958,30 @@ void ScenarioTest::runSceneSwitchScenarios()
               QStringLiteral("con una Cross Section: un avviso, la scena resta 3D (%1)").arg(m_lastPopup.simplified()));
         m_mw->removeSceneObject(2);
         wait(300);
-        const QString h3Shape = shapePath(kH3Torus);
-        if (!h3Shape.isEmpty()) m_mw->addShapeToScene(h3Shape);
-        wait(500);
-        const int popupsH3 = m_popupsClosed;
-        m_lastPopup.clear();
-        m_mw->switchSceneSpace(Space::SpaceH3);
-        wait(300);
-        check(!h3Shape.isEmpty() && !gl->hyperbolicSpace() && gl->objectCount() == 3 && m_popupsClosed == popupsH3 + 1
-                  && m_lastPopup.contains(QLatin1String("defined in hyperbolic space")),
-              QStringLiteral("con una Shape definita in H3: un avviso, la scena resta 3D (%1)").arg(m_lastPopup.simplified()));
-        m_mw->removeSceneObject(2);
-        wait(300);
+        for (const auto &[rel, reason, what] :
+             { std::tuple{kH3Torus, QStringLiteral("defined in hyperbolic space"), QStringLiteral("una Shape definita in H3")},
+               std::tuple{QStringLiteral("surfaces/Parametric/Surfaces/Equations/NIL/Heisenberg Sphere.json"),
+                          QStringLiteral("NIL geometry"), QStringLiteral("una Shape di Nil")},
+               std::tuple{QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json"),
+                          QStringLiteral("P coordinate"), QStringLiteral("uno script con la P (Hopf Tori)")} }) {
+            const QString path = shapePath(rel);
+            const LibraryItem *shape = path.isEmpty() ? nullptr : m_mw->m_libraryManager.getSurfaceByPath(path);
+            if (shape) {
+                const int index = m_mw->addShapeObject(*shape, shape->name, 1.0f);
+                m_mw->m_objectSessions[index].libraryPath = path;
+            }
+            wait(800);
+            const int popupsBefore = m_popupsClosed;
+            m_lastPopup.clear();
+            m_mw->switchSceneSpace(Space::SpaceH3);
+            wait(300);
+            check(shape && !gl->hyperbolicSpace() && gl->objectCount() == 3 && m_popupsClosed == popupsBefore + 1
+                      && m_lastPopup.contains(reason),
+                  QStringLiteral("con %1 (da un file di scena): un avviso, la scena resta 3D (%2)")
+                      .arg(what, m_lastPopup.simplified()));
+            if (gl->objectCount() == 3) m_mw->removeSceneObject(2);
+            wait(300);
+        }
         m_mw->switchSceneSpace(Space::SpaceH3);
         wait(300);
         check(gl->hyperbolicSpace() && gl->objectCount() == 2,
@@ -12897,7 +12950,10 @@ void ScenarioTest::runSceneH3Scenarios()
     // LE SHAPE DEFINITE IN H3 (chiave "space": "H3", le cartelle H3 della
     // Library) sono gia' un'immagine di H3: in una scena H3 Add to Scene le
     // rifiuta col suo messaggio (prima entravano come disegni euclidei,
-    // portati in H3 una seconda volta); in una scena 3D entrano come sempre.
+    // portati in H3 una seconda volta). Dal 2026-11-30 in 3D e in H3 entrano
+    // solo superfici di R3: la Shape di H3 non entra nemmeno in 3D, e in H3
+    // non entrano una Shape di Nil ne' uno script con la P (campo P vuoto);
+    // Kerr (Black Holes) si', sta in R3. In 4D la Shape di H3 entra.
     {
         const QString h3TorusPath = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/H3/Torus.json"));
         const LibraryItem *torus = h3TorusPath.isEmpty() ? nullptr : m_mw->m_libraryManager.getSurfaceByPath(h3TorusPath);
@@ -12911,6 +12967,29 @@ void ScenarioTest::runSceneH3Scenarios()
                   && m_lastPopup.contains(QLatin1String("defined in hyperbolic space")),
               QStringLiteral("H3 Torus (space \"%1\") in una scena H3: rifiutato (oggetti %2, popup: %3)")
                   .arg(torus ? torus->space : QStringLiteral("?")).arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+        for (const auto &[rel, reason, what] :
+             { std::tuple{QStringLiteral("surfaces/Parametric/Surfaces/Equations/NIL/Heisenberg Sphere.json"),
+                          QStringLiteral("NIL geometry"), QStringLiteral("Heisenberg Sphere (Nil)")},
+               std::tuple{QStringLiteral("surfaces/Parametric/Solid Curves/Multi Curves/Hopf Fibers.json"),
+                          QStringLiteral("script"), QStringLiteral("Hopf Fibers (script con la P, campo P vuoto)")} }) {
+            const QString path = shapePath(rel);
+            m_lastPopup.clear();
+            if (!path.isEmpty()) m_mw->addShapeToScene(path);
+            wait(500);
+            check(!path.isEmpty() && gl->objectCount() == 1 && m_lastPopup.contains(reason),
+                  QStringLiteral("%1 in una scena H3: rifiutato (oggetti %2, popup: %3)")
+                      .arg(what).arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+        }
+        {
+            const QString kerr = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/Black Holes/Kerr.json"));
+            m_lastPopup.clear();
+            if (!kerr.isEmpty()) m_mw->addShapeToScene(kerr);
+            wait(1500);
+            check(!kerr.isEmpty() && gl->objectCount() == 2 && m_lastPopup.isEmpty(),
+                  QStringLiteral("Kerr (Black Holes, in R3) in una scena H3: entra (oggetti %1, popup: %2)")
+                      .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+            pressNew();
+        }
         // Il Save della Shape riscrive la chiave (prima la perdeva: una Shape
         // H3 risalvata entrava in una scena H3 e ci veniva portata due volte);
         // NEW la toglie.
@@ -12929,9 +13008,18 @@ void ScenarioTest::runSceneH3Scenarios()
         wait(300);
         m_lastPopup.clear();
         if (!h3TorusPath.isEmpty()) m_mw->addShapeToScene(h3TorusPath);
+        wait(500);
+        check(torus && gl->objectCount() == 1 && m_lastPopup.contains(QLatin1String("defined in hyperbolic space")),
+              QStringLiteral("H3 Torus in una scena 3D: rifiutato, non e' una superficie di R3 (oggetti %1, popup: %2)")
+                  .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+        pressNew();
+        m_mw->startScene(Space::Space4D);
+        wait(300);
+        m_lastPopup.clear();
+        if (!h3TorusPath.isEmpty()) m_mw->addShapeToScene(h3TorusPath);
         wait(1500);
         check(torus && gl->objectCount() == 2 && m_lastPopup.isEmpty(),
-              QStringLiteral("H3 Torus in una scena 3D: entra come disegno euclideo (oggetti %1, popup: %2)")
+              QStringLiteral("H3 Torus in una scena 4D: entra col disegno che e' (oggetti %1, popup: %2)")
                   .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
         pressNew();
     }
@@ -13114,13 +13202,26 @@ void ScenarioTest::runSceneH3Scenarios()
     // 4D lontanissimo (la prospettiva 4D non cambia la forma), le due sagome
     // coincidono. Da guardare: scene-h3-brieskorn-{perspective,stereographic,ortho}.png,
     // con gli angoli della Shape.
+    // Dal 2026-11-30 Add to Scene la rifiuta (la P del suo script, col campo P
+    // vuoto): in H3 ci arriva da un file di scena, che non passa da Add to
+    // Scene (addShapeObject, come loadSceneFile).
     {
         const QString kBrieskorn = QStringLiteral("surfaces/Parametric/Solid Curves/Borders/Brieskorn-Pham.json");
         QString brieskornPath;
         for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces)
             if (it.filePath.endsWith(kBrieskorn)) brieskornPath = it.filePath;
         m_mw->startScene(Space::SpaceH3);
+        m_lastPopup.clear();
         if (!brieskornPath.isEmpty()) m_mw->addShapeToScene(brieskornPath);
+        wait(500);
+        check(!brieskornPath.isEmpty() && gl->objectCount() == 1 && m_lastPopup.contains(QLatin1String("script")),
+              QStringLiteral("Brieskorn-Pham (script con la P, campo P vuoto) in una scena H3: Add to Scene la rifiuta "
+                             "(oggetti %1, popup: %2)").arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+        if (const LibraryItem *shape = brieskornPath.isEmpty() ? nullptr
+                                                               : m_mw->m_libraryManager.getSurfaceByPath(brieskornPath)) {
+            const int index = m_mw->addShapeObject(*shape, shape->name, m_mw->sceneFitScale(*shape));
+            m_mw->m_objectSessions[index].libraryPath = brieskornPath;
+        }
         wait(1500);
         const bool entered = !brieskornPath.isEmpty() && gl->objectCount() == 2;
         if (entered) {
@@ -13164,7 +13265,7 @@ void ScenarioTest::runSceneH3Scenarios()
                   QStringLiteral("curva 4D in H3, prospettiva: la sagoma non dipende dal segno di w, niente "
                                  "tagliato dal fondo (%1 punti su %2 in una sola delle due)").arg(onlyOne).arg(either));
         } else {
-            check(false, QStringLiteral("Brieskorn-Pham (Solid Curves/Borders) entra nella scena H3"));
+            check(false, QStringLiteral("Brieskorn-Pham (Solid Curves/Borders) entra nella scena H3 come da un file"));
         }
         newScene();
     }
@@ -13173,17 +13274,19 @@ void ScenarioTest::runSceneH3Scenarios()
     // un oggetto nella scena, l'ambiente selezionato col suo GO in corsa;
     // fermato (dal master o dal GO) e ripartito dal master, nessun avviso
     // "Incomplete Equations": l'ambiente vuoto non ha niente da costruire.
-    // Nella scena H3 e, per confronto, nella 3D.
-    QString brieskornPath;
+    // Nella scena H3 e, per confronto, nella 3D. La curva a script era
+    // Brieskorn-Pham, che dal 2026-11-30 in H3 non entra (la P del suo
+    // script): Villarceau Circles, uno script con la quarta componente a zero.
+    QString scriptCurvePath;
     for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces)
-        if (it.filePath.endsWith(QStringLiteral("surfaces/Parametric/Solid Curves/Borders/Brieskorn-Pham.json")))
-            brieskornPath = it.filePath;
+        if (it.filePath.endsWith(QStringLiteral("surfaces/Parametric/Solid Curves/Multi Curves/Villarceau Circles.json")))
+            scriptCurvePath = it.filePath;
     for (const auto &[space, shape, shapeName, rmTab] :
          { std::tuple{Space::SpaceH3, torusPath, QStringLiteral("toro"), false},
            std::tuple{Space::Space3D, torusPath, QStringLiteral("toro"), false},
            std::tuple{Space::SpaceH3, trefoilPath, QStringLiteral("trifoglio"), false},
            std::tuple{Space::Space3D, trefoilPath, QStringLiteral("trifoglio"), false},
-           std::tuple{Space::SpaceH3, brieskornPath, QStringLiteral("Brieskorn-Pham"), false},
+           std::tuple{Space::SpaceH3, scriptCurvePath, QStringLiteral("Villarceau Circles (script)"), false},
            std::tuple{Space::SpaceH3, torusPath, QStringLiteral("toro, ambiente in Ray Marching"), true},
            std::tuple{Space::Space3D, torusPath, QStringLiteral("toro, ambiente in Ray Marching"), true} }) {
         if (rmTab) {

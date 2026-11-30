@@ -662,6 +662,14 @@ public:
     // tasto 4D della barra di stato (MainWindow::update4DButtonState); decide
     // se una scena e' 4D (MainWindow::sceneIs4D) e se lo e' una Shape.
     static bool isFourthCoordinate(QString p);
+    // LA P DI UNO SCRIPT PARAMETRICO, col campo P vuoto (Clifford's Torus, i
+    // tori di Hopf, Calabi-Yau): l'ultimo argomento di un suo return vec4 che
+    // non sia uno zero scritto (vec4(x, y, z, 0.0), vec4(pos, 0.0) sono 3D).
+    // Lo script gira solo sulla GPU: si legge il testo, senza commenti. Una
+    // quarta componente che vale zero ma e' un nome (vec4(x, y, z, p) con
+    // p = 0.0) conta come P. Uno script metrico (return mat3) non ne ha: la
+    // sua P e' quella della mappa di visualizzazione.
+    static bool scriptHasFourthCoordinate(const QString &script);
 
     // UNA COPIA PER TUBO (indice = `mesh`): la direzione di riferimento che
     // orienta la sezione e la chiusura in u (la curva torna al punto di
