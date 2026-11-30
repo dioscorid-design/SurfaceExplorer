@@ -505,6 +505,11 @@ void MainWindow::runSceneScript(RunOrigin origin, bool runDockOnly)
     QString currentScript = serviceCommit ? m_scene.surfaceScriptApplied : m_scene.surfaceScriptText;
 
     const bool isImplicit = (implicitMode());
+    // In una scena 3D o H3 lo script non da' la P a un oggetto entrato senza
+    // (refuseSceneObjectP). Non al load: la scena e' il file.
+    if (!isImplicit && origin != RunOrigin::Load
+        && refuseSceneObjectP(SurfaceEngine::scriptHasFourthCoordinate(currentScript), true))
+        return;
 
     // Sezione opzionale //CUTOUT_BEGIN..//CUTOUT_END (solo parametrico:
     // il Ray Marching non usa getRawPosition, quindi non ha cutout).
@@ -855,6 +860,10 @@ void MainWindow::runSceneTube(RunOrigin origin, bool runDockOnly, const CascadeC
         return;
     }
 
+    // In una scena 3D o H3 la P(u) non va a un oggetto entrato senza
+    // (refuseSceneObjectP). Non al load: la scena e' il file.
+    if (origin != RunOrigin::Load && refuseSceneObjectP(SurfaceEngine::isFourthCoordinate(tube.p), false)) return;
+
     // 4. MOTORE: curva, riferimento della sezione, spessore e dominio.
     if (!applyTubeToEngine(lim[0], lim[1], kc)) {
         showShaderError("Syntax Error (Tube)", ui->glWidget->getShaderError());
@@ -871,6 +880,8 @@ void MainWindow::runSceneTubeScript(RunOrigin origin, bool runDockOnly, const Ca
     const bool serviceCommit = (origin == RunOrigin::ServiceCommit)
                                && !m_scene.surfaceScriptApplied.trimmed().isEmpty();
     const QString script = serviceCommit ? m_scene.surfaceScriptApplied : m_scene.surfaceScriptText;
+    // Come runSceneTube: niente P a un oggetto entrato senza, in 3D e in H3.
+    if (origin != RunOrigin::Load && refuseSceneObjectP(SurfaceEngine::scriptHasFourthCoordinate(script), true)) return;
     if (!applyTubeScript(script, kc)) {
         showShaderError("Script Compilation Error", ui->glWidget->getShaderError());
         return;
@@ -1258,6 +1269,12 @@ void MainWindow::runSceneParametric(RunOrigin origin, bool runDockOnly,
     RunLimits lim;
     bool geodesic = false;
     if (!checkParametricRunInputs(&lim, &geodesic)) return;
+    // In una scena 3D o H3 la P non va a un oggetto entrato senza
+    // (refuseSceneObjectP), nemmeno al flusso geodetico. La P che il ramo
+    // applica: il commit di servizio quella dell'ultimo Run (eqField, sotto).
+    // Non al load: la scena e' il file.
+    const QString &pApplied = (origin == RunOrigin::ServiceCommit && m_eqApplied) ? m_eqApplied->p : m_scene.eq.p;
+    if (origin != RunOrigin::Load && refuseSceneObjectP(SurfaceEngine::isFourthCoordinate(pApplied), false)) return;
     if (geodesic) {
         runSceneGeodesic(runDockOnly);
         return;

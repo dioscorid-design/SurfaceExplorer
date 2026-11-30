@@ -424,6 +424,8 @@ void MainWindow::onRunScriptClicked()
     // g_ij(U,V,W) per il flusso geodetico, non una superficie parametrica.
     static const QRegularExpression metricReturnRegex(R"(\breturn\s+mat3\s*\()");
     if (cleanCode.contains(metricReturnRegex)) {
+        // La P della sua mappa di visualizzazione, il campo P (refuseSceneObjectP).
+        if (refuseSceneObjectP(SurfaceEngine::isFourthCoordinate(m_scene.eq.p), false)) return;
         runMetricScript(fullText);
         return;
     }
@@ -432,6 +434,9 @@ void MainWindow::onRunScriptClicked()
     if (!InputValidator::validateParametricScriptReturn(this, cleanCode)) {
         return;
     }
+    // In una scena 3D o H3 lo script (di superficie o dell'asse di un tubo)
+    // non da' la P a un oggetto entrato senza (refuseSceneObjectP).
+    if (refuseSceneObjectP(SurfaceEngine::scriptHasFourthCoordinate(fullText), true)) return;
 
     // Sotto-tab TUBES: lo script descrive la CURVA asse (vec4(x, y, z, p)),
     // e attorno il motore costruisce i tubi.

@@ -38,6 +38,9 @@ public:
     static void showEmptySceneNotice(QWidget* parent, const QString& nothingTo);
     // Un ambiente che non sta nella scena 3D o 4D: perche' e come uscirne.
     static void showSceneNotice(QWidget* parent, const QString& reason, const QString& way);
+    // Il Run darebbe la P a un oggetto di una scena 3D o H3
+    // (MainWindow::refuseSceneObjectP): dal campo P o dallo script.
+    static void showSceneObjectPError(QWidget* parent, bool hyperbolic, bool fromScript);
     static bool validateImplicitScriptContext(QWidget* parent, const QString& texCode);
 
     // Controlli per la modalità Parametrica

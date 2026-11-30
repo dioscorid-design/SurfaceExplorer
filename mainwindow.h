@@ -1901,6 +1901,10 @@ private:
         QString name;   // il nome nell'elenco degli oggetti (dal preset)
         // La scala con cui e' entrato (sceneFitScale): la danno anche le sue copie.
         float openingScale = 1.0f;
+        // E' entrato con la P (itemHasP del suo preset): in una scena 3D o H3
+        // solo da un file di scena, che non passa da Add to Scene. Lui la
+        // tiene; agli altri un Run non la da' (refuseSceneObjectP).
+        bool enteredWithP = false;
         // La voce della Library (percorso) da evidenziare quando l'oggetto e'
         // selezionato: la scena dell'ambiente, la Shape/il record dell'oggetto.
         QString libraryPath;
@@ -2216,6 +2220,13 @@ private:
     // Kerr e Kruskal (Black Holes) stanno in R3, come le cartelle R3,
     // Non-orientables, Multi Meshes, Tubes e Solid Curves.
     static QString itemGeometry(const LibraryItem &d, const QString &path);
+    // UN RUN NON DA' LA P a un oggetto di una scena 3D o H3 (decisione
+    // dell'utente, 2026-11-30): entrato senza (Add to Scene), il campo P o lo
+    // script modificati non gliela danno dopo. givesP = lo scritto che il Run
+    // applicherebbe ha la P; fromScript = la da' lo script (l'avviso lo dice).
+    // true = rifiutato, con un avviso: resta l'applicato. Un oggetto entrato
+    // con la P (ObjectSession::enteredWithP) la tiene.
+    bool refuseSceneObjectP(bool givesP, bool fromScript);
     // Entrando in H3 i moti 4D dell'ambiente si fermano: path 4D, velocita' 4D
     // del GO (in H3 il 4D non c'e', selectedRotates4D).
     void stopEnvironment4DMotions();
