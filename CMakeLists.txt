@@ -53,6 +53,20 @@ if(NOT _qrc_content MATCHES "script_guide\\.html")
         "Rigenera il .qrc con update_resources.py (STATIC_FILES).")
 endif()
 
+# Stessa guardia per le pagine delle finestre Help > Mouse & Touch e Help >
+# Game Controller (ControlsWindow::pageUrl): senza, le finestre si aprono
+# VUOTE, senza alcun errore. Successo coi DMG del 2026-11-30: il .qrc
+# rigenerato da update_resources.py, che non le elencava, le aveva perse.
+foreach(_page controls_mouse.html controls_controller.html)
+    string(FIND "${_qrc_content}" "<file>docs/${_page}</file>" _pos)
+    if(_pos EQUAL -1)
+        message(FATAL_ERROR
+            "resources.qrc non contiene <file>docs/${_page}</file>: la finestra "
+            "dei comandi del menu Help si aprirebbe vuota. "
+            "Rigenera il .qrc con update_resources.py (STATIC_FILES).")
+    endif()
+endforeach()
+
 # Stessa guardia per i capitoli del manuale: documentation.html è ormai solo
 # l'INDICE, e ogni voce punta a un doc_*.html. Se uno di questi non finisce nel
 # .qrc la sua voce di indice apre una pagina vuota, senza alcun errore visibile.

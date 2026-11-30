@@ -53,6 +53,12 @@ STATIC_FILES = [
     # relativo, quindi risolve a qrc:/docs/CREDITS.html nell'app e a
     # /CREDITS.html sul sito pubblicato: un solo href valido in entrambi.
     "docs/CREDITS.html",
+    # Le finestre Help > Mouse & Touch e Help > Game Controller (ControlsWindow::
+    # pageUrl, qrc:/docs/controls_*.html). Non sono capitoli dell'indice, quindi
+    # doc_chapters() non le trova: aggiunte a mano al .qrc (8ccd28f), sparivano a
+    # ogni rigenerazione, e i DMG del 2026-11-30 avevano le due finestre VUOTE.
+    "docs/controls_mouse.html",
+    "docs/controls_controller.html",
 ]
 
 # Capitoli del manuale: documentation.html è solo l'indice, il testo sta in una
