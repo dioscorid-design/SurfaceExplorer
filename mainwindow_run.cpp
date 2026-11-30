@@ -331,7 +331,12 @@ void MainWindow::runScene(RunOrigin origin, QPushButton *dockBtn)
         // Run del dock Equations o master Start: entrambi riavviano ESPLICITAMENTE
         // il modulo geometria, quindi riarmano lo stop manuale del suo clock.
         m_userStoppedGeomClock = false;
+        // Un Run che fallisce prima di applicare lo rimette com'era
+        // (RunOutcomeGuard::eqAppliedBefore).
+        runOutcomeGuard.eqAppliedBefore = m_eqApplied;
+        runOutcomeGuard.eqObject = ui->glWidget ? ui->glWidget->selectedObject() : -1;
         snapshotActiveEquations();
+        runOutcomeGuard.eqSnapshotSerial = m_eqSnapshotSerial;
     }
 
     // COMMIT DA INVIO su un campo equazione (RunOrigin::EnterKey, dalla lambda

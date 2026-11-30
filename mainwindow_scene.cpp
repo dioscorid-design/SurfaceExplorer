@@ -559,6 +559,13 @@ MainWindow::RunOutcomeGuard::~RunOutcomeGuard()
     // sospeso e le sue costanti non si toccano.
     if (InputValidator::errorCount() == before)
         w->refreshConstants();
+    // Lo snapshot del prologo, se nessun ramo ha applicato le equazioni dopo
+    // (eqAppliedBefore): torna quello di prima, coi segni dei campi.
+    else if (eqAppliedBefore && w->m_eqSnapshotSerial == eqSnapshotSerial && w->ui->glWidget
+             && w->ui->glWidget->selectedObject() == eqObject) {
+        w->m_eqApplied = *eqAppliedBefore;
+        w->refreshEquationFieldMarks();
+    }
     // LAVORO NON SALVATO: da questo momento il testo della superficie conta per
     // l'avviso "vuoi salvare?" (vedi noteSurfaceApplied). Dopo un Run fallito
     // no: a schermo non e' andato niente. Nel commit di servizio le equazioni
