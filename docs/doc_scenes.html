@@ -40,6 +40,7 @@
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Adding Objects</b></p></td></tr></table>
             <p>Right-click a Shape in the <strong>Shapes</strong> tab of the Library and choose <strong>Add to Scene</strong> (the item appears only once a scene has started). The object enters at the centre of the scene, at the size at which its Shape was framed: it looks as it does when you open it on its own.</p>
+            <p>To write an object from scratch, press <strong>Add</strong> in the Objects dock (see below).</p>
             <p>Once a scene has started, a plain click on a Shape or a record replaces nothing: a notice reminds you to use Add to Scene. Records are not added: you add their Shape, then give it textures, motions or sound from the Library and the docks.</p>
             <p>Not every Shape fits every space. When it does not, Add to Scene says why:</p>
             <ul>
@@ -101,6 +102,7 @@
                 <tr><td><strong>Fixed (part of the environment)</strong></td><td>makes the selected object fixed, or frees it (see <em>Fixed Objects</em>)</td></tr>
                 <tr><td><strong>Camera path around</strong></td><td>where the camera's 3D path is read from: the centre of the scene or an object, fixed or moving</td></tr>
                 <tr><td><strong>Placed around</strong></td><td>where the position and path of the selected object are read from: the centre of the scene or another object, fixed or moving</td></tr>
+                <tr><td><strong>Add</strong></td><td>adds an empty object, at the centre and selected: a <em>Surface</em>, a <em>Tube</em>, a <em>Ray Marching</em> shape or a <em>Cross Section</em>, chosen from its menu (the kinds the scene does not accept are off). Write it in the Equations dock, with the domain as after NEW, or with a script in the Script dock, and press Run. Its kind stays: changing the tab of a mode leaves the scene</td></tr>
                 <tr><td><strong>Duplicate</strong></td><td>adds a copy of the selected object's Shape as it is now (equations, constants, colors), which enters at the centre as a new object; textures, motions, paths and time window are not copied</td></tr>
                 <tr><td><strong>Remove</strong></td><td>removes the selected object and selects the one before it</td></tr>
             </table>
