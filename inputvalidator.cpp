@@ -30,6 +30,17 @@ void InputValidator::showSceneNotice(QWidget* parent, const QString& reason, con
     notify(parent, QMessageBox::Information, "Scene", reason + "\n\n" + way);
 }
 
+// Warning: e' un Run fallito (errorCount), e a schermo resta l'applicato.
+void InputValidator::showSceneObjectPError(QWidget* parent, bool hyperbolic, bool fromScript)
+{
+    const QString scene = hyperbolic ? "This scene is hyperbolic, a 3D space" : "This scene is 3D";
+    notify(parent, QMessageBox::Warning, "P Coordinate in a 3D Scene",
+           scene + ": its objects can't have a P coordinate. "
+           + (fromScript ? QString("This script gives one, as the fourth component of its vec4: make it 0.0.")
+                         : QString("Empty the P field, or write 0."))
+           + "\n\nObjects with a P coordinate belong to 4D scenes.");
+}
+
 bool InputValidator::validateImplicitEquation(QWidget* parent, const QString& rawEq, bool allowP)
 {
     if (rawEq.count("=") > 1) {

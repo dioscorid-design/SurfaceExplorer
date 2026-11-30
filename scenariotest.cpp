@@ -9415,6 +9415,86 @@ void ScenarioTest::runSceneDepthScenarios()
         enters(kNil, QStringLiteral("una Shape di Nil (Heisenberg Sphere)"));
     }
     pressNew();
+
+    // LA P DOPO L'INGRESSO (2026-11-30): in una scena 3D o H3 un Run non da'
+    // la P a un oggetto entrato senza, ne' dal campo P ne' dallo script, e
+    // l'oggetto resta com'era; uno script con la quarta componente a zero
+    // passa. In 4D la P entra. Un oggetto entrato con la P (da un file di
+    // scena: addShapeObject, come loadSceneFile) la tiene e la puo' cambiare.
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Scena 3D o H3: un Run non da' la P a un oggetto =="));
+    using Space = MainWindow::SceneSpace;
+    const QString kScriptP = QStringLiteral("u_min := 0;\nu_max := 6.28318;\nv_min := -1.5;\nv_max := 1.5;\n"
+                                            "return vec4(cos(u)*cos(v), sin(u)*cos(v), sin(v), 0.3*cos(u));\n");
+    QString kScriptFlat = kScriptP;
+    kScriptFlat.replace(QStringLiteral("0.3*cos(u)"), QStringLiteral("0.0"));
+    // La P a schermo, quella del motore dell'oggetto (lo snapshot m_eqApplied
+    // lo scatta anche un Run che poi fallisce).
+    const auto appliedP = [gl]() { return gl->m_obj->eqW; };
+    const auto runP = [&](const QString &p) {
+        ui->lineP->setPlainText(p);
+        wait(100);
+        m_lastPopup.clear();
+        ui->btnRunParametric->click();
+        wait(800);
+    };
+    const auto runScript = [&](const QString &script) {
+        m_mw->setScriptText(MainWindow::SlotSurface, script);
+        m_lastPopup.clear();
+        m_mw->onRunScriptClicked();
+        wait(800);
+    };
+    for (const Space space : { Space::Space3D, Space::SpaceH3 }) {
+        const QString name = space == Space::SpaceH3 ? QStringLiteral("H3") : QStringLiteral("3D");
+        pressNew();
+        m_mw->startScene(space);
+        wait(300);
+        m_mw->addShapeToScene(libraryPath(kParam));
+        wait(1000);
+        if (gl->objectCount() != 2 || gl->selectedObject() != 1) {
+            check(false, QStringLiteral("scena %1: la sfera non entra").arg(name));
+            continue;
+        }
+        const QString before = appliedP();
+        runP(QStringLiteral("0.5*sin(u)"));
+        check(m_lastPopup.contains(QLatin1String("P coordinate")) && appliedP() == before,
+              QStringLiteral("scena %1: P scritta nel campo e Run -> rifiutato, resta l'applicato (P '%2', popup: %3)")
+                  .arg(name, appliedP(), m_lastPopup.simplified()));
+        runP(QStringLiteral("0"));
+        check(m_lastPopup.isEmpty() && !SurfaceEngine::isFourthCoordinate(appliedP()),
+              QStringLiteral("scena %1: P = 0 e Run -> passa (P '%2', popup: %3)")
+                  .arg(name, appliedP(), m_lastPopup.simplified()));
+        const QString scriptBefore = m_mw->m_scene.surfaceScriptApplied;
+        runScript(kScriptP);
+        check(m_lastPopup.contains(QLatin1String("script")) && m_mw->m_scene.surfaceScriptApplied == scriptBefore
+                  && !gl->getEngine()->isScriptModeActive(),
+              QStringLiteral("scena %1: script con la P nel vec4 e Run -> rifiutato, resta la superficie di prima "
+                             "(popup: %2)").arg(name, m_lastPopup.simplified()));
+        runScript(kScriptFlat);
+        check(m_lastPopup.isEmpty() && m_mw->m_scene.surfaceScriptApplied == kScriptFlat
+                  && gl->getEngine()->isScriptModeActive(),
+              QStringLiteral("scena %1: script con la quarta componente a zero -> passa (popup: %2)")
+                  .arg(name, m_lastPopup.simplified()));
+    }
+    if (buildScene(true, { kParam })) {
+        const QString before4D = appliedP();
+        runP(QStringLiteral("0.5*sin(u)"));
+        check(m_lastPopup.isEmpty() && SurfaceEngine::isFourthCoordinate(appliedP()) && appliedP() != before4D,
+              QStringLiteral("scena 4D: P scritta nel campo e Run -> passa (P '%1', popup: %2)")
+                  .arg(appliedP(), m_lastPopup.simplified()));
+    }
+    if (buildScene(false, {})) {
+        const QString path = libraryPath(k4D);
+        const LibraryItem *shape = path.isEmpty() ? nullptr : m_mw->m_libraryManager.getSurfaceByPath(path);
+        if (shape) m_mw->m_objectSessions[m_mw->addShapeObject(*shape, shape->name, 1.0f)].libraryPath = path;
+        wait(1000);
+        const QString before = appliedP();
+        if (shape) runP(QStringLiteral("0.5*(%1)").arg(m_mw->m_scene.eq.p));
+        check(shape && m_lastPopup.isEmpty() && SurfaceEngine::isFourthCoordinate(appliedP()) && appliedP() != before,
+              QStringLiteral("scena 3D, Tube_4D da un file di scena: tiene la P e la cambia col Run (P '%1', popup: %2)")
+                  .arg(appliedP(), m_lastPopup.simplified()));
+    }
+    pressNew();
 }
 
 void ScenarioTest::runSceneGeodesicScenarios()

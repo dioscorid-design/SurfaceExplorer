@@ -266,6 +266,8 @@ int MainWindow::addPresetAsObject(const LibraryItem &d, const QString &name)
     // stesso load di una Shape, ristretto all'oggetto (asObject): la scena --
     // camera, sfondo, path, suono, luce 4D -- resta com'e'.
     const int index = addSceneObject(name);
+    // Con la P solo in 4D o da un file di scena: la tiene (refuseSceneObjectP).
+    m_objectSessions[index].enteredWithP = itemHasP(d);
     selectSceneObject(index);
     // Durante il load un reset annidato (cambio di linguetta) non deve tornare
     // al solo ambiente: toglierebbe l'oggetto che si sta riempiendo.
@@ -608,6 +610,16 @@ QString MainWindow::itemGeometry(const LibraryItem &d, const QString &path)
         for (const QString &geometry : geometries)
             if (folder.compare(geometry, Qt::CaseInsensitive) == 0) return geometry;
     return QString();
+}
+
+bool MainWindow::refuseSceneObjectP(bool givesP, bool fromScript)
+{
+    GLWidget *gl = ui->glWidget;
+    if (!givesP || !gl || !sceneStarted() || sceneIs4D()) return false;
+    const int k = gl->selectedObject();
+    if (k <= 0 || k >= int(m_objectSessions.size()) || m_objectSessions[k].enteredWithP) return false;
+    InputValidator::showSceneObjectPError(this, m_sceneSpace == SceneSpace::SpaceH3, fromScript);
+    return true;
 }
 
 void MainWindow::showSceneSpaceMenu()
