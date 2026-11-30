@@ -464,17 +464,17 @@ bool MainWindow::viewResetChangesSomething() const
     if (!same) return true;
     // La camera d'apertura esatta (una scena passata da H3): anche alto e
     // rollio, che a path fermo la Framing non vede.
-    if (m_startCameraPlacement && !ui->glWidget->hyperbolicSpace()) {
+    if (m_startCameraPlacement && !ui->glWidget->curvedSpace()) {
         const QMatrix4x4 cam = ui->glWidget->cameraPlacement();
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 4; ++j)
                 if (std::abs(cam(i, j) - (*m_startCameraPlacement)(i, j)) > 1e-3f) return true;
     }
-    // In H3 la camera e' l'isometria di GLWidget: View la riporta a quella
-    // d'apertura (resetFraming), zoom compreso.
-    if (ui->glWidget->hyperbolicSpace()) {
-        const H3::Matrix &cam = ui->glWidget->hyperbolicCamera();
-        const H3::Matrix start = ui->glWidget->hyperbolicStartCamera();
+    // In H3 e in S3 la camera e' l'isometria di GLWidget: View la riporta a
+    // quella d'apertura (resetFraming), zoom compreso.
+    if (ui->glWidget->curvedSpace()) {
+        const Space4::Matrix &cam = ui->glWidget->curvedCamera();
+        const Space4::Matrix start = ui->glWidget->curvedStartCamera();
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 4; ++j)
                 if (std::abs(cam.m[i][j] - start.m[i][j]) > 1e-9) return true;
@@ -516,7 +516,7 @@ void MainWindow::resetView()
     ui->glWidget->resetFraming(viewResetFraming());
     // In R3 la camera d'apertura che la Framing libera non sa dire (una scena
     // passata da H3, switchSceneSpace): esatta.
-    if (m_startCameraPlacement && !ui->glWidget->hyperbolicSpace())
+    if (m_startCameraPlacement && !ui->glWidget->curvedSpace())
         ui->glWidget->setEuclideanCameraPlacement(*m_startCameraPlacement);
 
     // Un path IN CORSA la camera la tiene: gliela si rimette subito al suo

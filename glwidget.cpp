@@ -2187,16 +2187,22 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         // ORTOGONALE: la vista da fuori (hyperbolicOutsideView). Gli oggetti
         // arrivano nella palla di Poincare' centrata nel centro della scena
         // (x / (1 + w), vertex shader), e la camera euclidea la guarda in
-        // parallelo: finestra e spostamento laterale in hyperbolicOrthoHalfHeight
-        // e hyperbolicOutsideOffset; in profondita' tutta la palla, da -1 a 1.
-        if (m_hyperbolic) {
+        // parallelo: finestra e spostamento laterale in curvedOrthoHalfHeight
+        // e curvedOutsideOffset; in profondita' tutta la palla, da -1 a 1.
+        // IN S3 la profondita' e' la distanza lungo il raggio, da 0 a 2 pi
+        // (surface.vert, sphericalClip, la passa dalla proiezione come un punto
+        // a quella profondita'): il far un soffio oltre 2 pi, il near come in H3.
+        // Nella vista da fuori la carta stereografica arriva lontano: fino a 50
+        // (2 atan 50 = 177.7 gradi dal centro); oltre, l'antipodo del centro e'
+        // il punto all'infinito.
+        if (curvedSpace()) {
             m_projection.setToIdentity();
-            double d = H3::distance(H3::origin(), m_h3Camera * H3::origin());
-            if (d < 0.1 * m_h3RadiiPerSceneUnit) d = 4.0 * m_h3RadiiPerSceneUnit;   // come camDist sopra
-            const float farPlane = 1.001f;
+            double d = curvedGeometry().distance(Curved::Space::origin(), curvedCamera() * Curved::Space::origin());
+            if (d < 0.1 * curvedK()) d = 4.0 * curvedK();   // come camDist sopra
+            const float farPlane = !m_spherical ? 1.001f : projectionMode == Ortho4D ? 50.0f : float(2.0 * M_PI * 1.001);
             if (projectionMode == Ortho4D) {
-                const float halfH = hyperbolicOrthoHalfHeight();
-                const QVector2D q = hyperbolicOutsideOffset();
+                const float halfH = curvedOrthoHalfHeight();
+                const QVector2D q = curvedOutsideOffset();
                 m_projection.ortho(q.x() - halfH * aspect, q.x() + halfH * aspect, q.y() - halfH, q.y() + halfH,
                                    -farPlane, farPlane);
             } else {
@@ -2330,24 +2336,26 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             // IL MONDO GIRATO DALL'AMBIENTE (scene euclidee, richiesta
             // dell'utente 2026-11-24): le rotazioni dell'ambiente girano tutta la
             // scena attorno al centro (m_sceneRotation), oggetti e reticolo, e
-            // con loro il cielo, come in H3 (hyperbolicSkyRotation). Il pixel
+            // con loro il cielo, come in H3 (curvedSkyRotation). Il pixel
             // guarda nel mondo girato: la sua direzione si riporta indietro con la
             // rotazione della scena. Prima il cielo euclideo restava fermo, unico
             // pezzo del mondo a non girare. Con la superficie sola la rotazione
             // della scena e' l'identita' (sceneFollowsEnvironment): li' si gira
             // l'oggetto, e il cielo resta.
-            const QQuaternion skyTurnBack = m_hyperbolic ? QQuaternion() : m_sceneRotation.rotation.conjugated();
+            const QQuaternion skyTurnBack = curvedSpace() ? QQuaternion() : m_sceneRotation.rotation.conjugated();
             QMatrix4x4 skyRay;
             skyRay.fill(0.0f);
             if (effectiveBackgroundSkyMode() != BgFixed && !m_isFlatView) {
                 // In H3 la camera e' m_h3Camera, e il cielo e' il bordo all'infinito
-                // del mondo: l'orientamento trasportato nel centro della scena.
+                // del mondo: l'orientamento trasportato nel centro della scena. In
+                // S3 non c'e' un infinito: il cielo e' lo sfondo dell'utente
+                // dipinto in fondo al raggio, girato allo stesso modo.
                 QMatrix4x4 viewRotInv;
                 viewRotInv.rotate(skyTurnBack);
                 QMatrix4x4 viewRot = m_view;
                 viewRot.setColumn(3, QVector4D(0.0f, 0.0f, 0.0f, 1.0f));
                 viewRotInv = viewRotInv * viewRot.transposed();   // rotazione: inversa = trasposta
-                if (m_hyperbolic) viewRotInv = hyperbolicSkyRotation();
+                if (curvedSpace()) viewRotInv = curvedSkyRotation();
                 const float tanHalf = std::tan(effectiveCameraFov() * 0.5f * float(M_PI) / 180.0f);
                 QMatrix4x4 eyeFromNdc;                  // pixel (ndc.x, ndc.y, 1) -> raggio in camera
                 eyeFromNdc.setToIdentity();
@@ -2374,7 +2382,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
                 // Fuori dalla palla non c'e' niente: colore di fondo.
                 if (hyperbolicOutsideView()) {
                     skyRay = viewRotInv;
-                    skyRay(0, 3) = hyperbolicOrthoHalfHeight();
+                    skyRay(0, 3) = curvedOrthoHalfHeight();
                     skyRay(2, 3) = aspect;
                 }
                 skyRay(3, 3) = float(effectiveBackgroundSkyMode());
@@ -2407,8 +2415,8 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             if (hyperbolicOutsideView() && !m_isFlatView) {
                 // Col riquadro spostato (setCaptureShift) il pixel e' il punto
                 // della palla di ndc - spostamento: la finestra si sposta con lui.
-                const QVector2D q = hyperbolicOutsideOffset()
-                                  - m_captureShift * hyperbolicOrthoHalfHeight() * QVector2D(aspect, 1.0f);
+                const QVector2D q = curvedOutsideOffset()
+                                  - m_captureShift * curvedOrthoHalfHeight() * QVector2D(aspect, 1.0f);
                 skyRay(3, 0) = q.x();
                 skyRay(3, 1) = q.y();
                 skyRay(3, 2) = 0.0f;
@@ -2416,8 +2424,9 @@ void GLWidget::render(QRhiCommandBuffer *cb)
                 constexpr float kMaxBallRadius = 0.999f;
                 const QVector3D eye = m_view.inverted().map(QVector3D());
                 const float ballRadius = env.scale > 0.0f ? env.scale : 1.0f;
-                QVector3D observer = m_hyperbolic
-                                   ? hyperbolicCameraInBall()
+                // In S3 (nessun infinito) la palla vista dal suo centro.
+                QVector3D observer = m_hyperbolic ? hyperbolicCameraInBall()
+                                   : m_spherical  ? QVector3D()
                                    : skyTurnBack.rotatedVector((eye - env.model.map(QVector3D())) / ballRadius);
                 const float r = observer.length();
                 if (r > 1.0f) observer /= r * r;
@@ -5708,17 +5717,18 @@ void GLWidget::setShownAngles4D(SurfaceObject &o, float omega, float phi, float 
 void GLWidget::beginPathHandoff()
 {
     m_handoffPos = m_cameraPos;
-    if (m_hyperbolic) {
-        // In H3 si parte dalla camera iperbolica, scritta come la consegna un
-        // path (setHyperbolicCameraLookAt): posizione come vettore dal centro,
-        // bersaglio un punto sulla geodetica di vista (la direzione e' esatta),
-        // alto nel riferimento portato dall'origine.
-        const double k = m_h3RadiiPerSceneUnit;
-        const H3::Vec3 p = H3::logAtOrigin(m_h3Camera * H3::origin());
-        const H3::Vec3 q = H3::logAtOrigin(m_h3Camera * H3::expAtOrigin({0.0, 0.0, -0.05}));
+    if (curvedSpace()) {
+        // Nella scena curva (H3, S3) si parte dalla sua camera, scritta come la
+        // consegna un path (setCurvedCameraLookAt): posizione come vettore dal
+        // centro, bersaglio un punto sulla geodetica di vista (la direzione e'
+        // esatta), alto nel riferimento portato dall'origine.
+        const Curved::Space space = curvedGeometry();
+        const double k = curvedK();
+        const Space4::Vec3 p = space.logAtOrigin(curvedCamera() * Curved::Space::origin());
+        const Space4::Vec3 q = space.logAtOrigin(curvedCamera() * space.expAtOrigin({0.0, 0.0, -0.05}));
         m_handoffPos = QVector3D(float(p.x / k), float(p.y / k), float(p.z / k));
         m_handoffTarget = QVector3D(float(q.x / k), float(q.y / k), float(q.z / k));
-        m_handoffUp = hyperbolicCameraRotation().mapVector(QVector3D(0.0f, 1.0f, 0.0f));
+        m_handoffUp = curvedCameraRotation().mapVector(QVector3D(0.0f, 1.0f, 0.0f));
         m_handoffRoll = 0.0f;
     } else if (m_isPathFollowing) {
         m_handoffTarget = m_pathTarget;
@@ -5802,15 +5812,15 @@ void GLWidget::applyCameraPathPose(bool fromTick)
     m_isPathFollowing = true;
     m_pathUp = finalUp;
     m_pathRoll = rollDeg;
-    // In H3 la stessa posa muove la camera iperbolica.
-    if (m_hyperbolic) setHyperbolicCameraLookAt(finalPos, finalTarget, finalUp, rollDeg);
+    // In H3 e in S3 la stessa posa muove la camera dello spazio.
+    if (curvedSpace()) setCurvedCameraLookAt(finalPos, finalTarget, finalUp, rollDeg);
     // Cio' che si e' scritto: se al prossimo render la camera e' cambiata,
     // l'ha mossa qualcun altro (refreshFramedCamera).
     m_framedSetPos = m_cameraPos;
     m_framedSetTarget = m_pathTarget;
     m_framedSetUp = m_pathUp;
     m_framedSetRoll = m_pathRoll;
-    m_framedSetH3 = m_h3Camera;
+    m_framedSetCurved = curvedCamera();
 }
 
 void GLWidget::setCameraFrom4DVectors(const QVector4D &pos4D, const QVector4D &target4D, const QVector4D &up4D)
@@ -5897,19 +5907,20 @@ void GLWidget::setCameraFrom4DVectors(const QVector4D &pos4D, const QVector4D &t
 
     m_view.setToIdentity();
     m_view.lookAt(pos3D, target3D, dispUp);
-    // In H3 la stessa posa muove la camera iperbolica.
-    if (m_hyperbolic) setHyperbolicCameraLookAt(pos3D, target3D, dispUp, rollDeg);
+    // In H3 e in S3 la stessa posa muove la camera dello spazio.
+    if (curvedSpace()) setCurvedCameraLookAt(pos3D, target3D, dispUp, rollDeg);
 
     update();
 }
 
-// --- SCENA IPERBOLICA ---
-// Lunghezze in raggi di curvatura: m_h3RadiiPerSceneUnit per unita' della scena
-// (setHyperbolicCurvatureRadius).
-// Oltre questa distanza dal centro (in raggi) la camera non va: le coordinate
-// crescono come e^d, e lo sfondo, in float, degenera sul bordo della palla (a 6
-// il raggio nella palla e' tanh 3 = 0.995).
-static constexpr double kH3MaxCameraDistance = 6.0;
+// --- LA SCENA CURVA: IPERBOLICA (H3) E SFERICA (S3) ---
+// Lunghezze in raggi di curvatura: curvedK() per unita' della scena
+// (setCurvatureRadius). Le costruzioni della camera sono quelle di
+// curvedspace.h, una volta per i due spazi; qui la camera accesa.
+// Oltre questa distanza dal centro (in raggi) la camera di H3 non va
+// (Curved::Space::maxCameraDistance). La usa anche il volo della 2.1.
+[[maybe_unused]] static constexpr double kH3MaxCameraDistance = Curved::kH3MaxCameraDistance;
+static Space4::Vec4 curvedOrigin() { return Curved::Space::origin(); }
 
 void GLWidget::setHyperbolicSpace(bool on)
 {
@@ -5944,218 +5955,228 @@ void GLWidget::setHyperbolicSpace(bool on)
     update();
 }
 
-// Una camera di H3 scritta col raggio di curvatura fromK (raggi per unita'
-// della scena) riportata a toK restando dov'e' in unita' della scena: la sua
-// posizione e' un vettore dal centro (logaritmo nell'origine, in raggi), che
-// si riscala; l'orientamento resta. Entro la distanza massima.
-static H3::Matrix rescaledHyperbolicCamera(const H3::Matrix &camera, double fromK, double toK)
+void GLWidget::setSphericalSpace(bool on)
 {
-    const H3::Vec4 p = camera * H3::origin();
-    const H3::Matrix rotation = H3::inverse(H3::translationTo(p)) * camera;
-    H3::Vec3 v = H3::logAtOrigin(p);
-    double s = toK / fromK;
-    const double len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z) * s;
-    if (len > kH3MaxCameraDistance) s *= kH3MaxCameraDistance / len;
-    v = {v.x * s, v.y * s, v.z * s};
-    return H3::renormalized(H3::translation(v) * rotation);
+    if (m_spherical == on) return;
+    m_spherical = on;
+    // Come entrando in H3 (setHyperbolicSpace): un oggetto gia' compilato si
+    // ricompila col ramo dello spazio nuovo (SPHERICAL), ogni volta che una
+    // scena entra o esce da S3.
+    for (const auto &obj : m_objects)
+        if (obj->pipelineOpaque || obj->pipelineImplicit) rebuildShader(*obj);
+    // Ogni scena S3 parte dal raggio di default, con la camera d'avvio come
+    // quella euclidea: a 4 unita' dal centro lungo +z, rivolta verso di lui.
+    m_s3RadiiPerSceneUnit = 1.0 / kS3DefaultCurvatureRadius;
+    m_s3Camera = S3::translation({0.0, 0.0, 4.0 * m_s3RadiiPerSceneUnit});
+    // ...ed e' la camera a cui la riporta il RESET View (curvedStartCamera).
+    m_s3StartCamera = m_s3Camera;
+    m_s3StartRadiiPerSceneUnit = m_s3RadiiPerSceneUnit;
+    update();
+}
+
+// IL RAGGIO DI CURVATURA di uno spazio (k raggi per unita' della scena): la
+// camera resta dov'e' in unita' della scena, come gli oggetti.
+static void rescaleCurvedCamera(const Curved::Space &space, Space4::Matrix &camera, double &k, double radius)
+{
+    const double toK = 1.0 / radius;
+    if (toK == k) return;
+    camera = Curved::rescaledCamera(space, camera, k, toK);
+    k = toK;
 }
 
 void GLWidget::setHyperbolicCurvatureRadius(double radius)
 {
-    const double k = 1.0 / radius;
-    if (k == m_h3RadiiPerSceneUnit) return;
-    // La camera resta dov'e' in unita' della scena, come gli oggetti.
-    m_h3Camera = rescaledHyperbolicCamera(m_h3Camera, m_h3RadiiPerSceneUnit, k);
-    m_h3RadiiPerSceneUnit = k;
+    rescaleCurvedCamera(Curved::Space(Curved::Geometry::Hyperbolic), m_h3Camera, m_h3RadiiPerSceneUnit, radius);
     update();
+}
+
+void GLWidget::setCurvatureRadius(double radius)
+{
+    if (!m_spherical) {
+        setHyperbolicCurvatureRadius(radius);
+        return;
+    }
+    rescaleCurvedCamera(curvedGeometry(), m_s3Camera, m_s3RadiiPerSceneUnit, radius);
+    update();
+}
+
+// La camera d'apertura col raggio di adesso: quella scritta col raggio di
+// allora, riportata dov'era in unita' della scena.
+static Space4::Matrix startCameraNow(const Curved::Space &space, const Space4::Matrix &start, double startK, double k)
+{
+    return startK == k ? start : Curved::rescaledCamera(space, start, startK, k);
 }
 
 H3::Matrix GLWidget::hyperbolicStartCamera() const
 {
-    if (m_h3StartRadiiPerSceneUnit == m_h3RadiiPerSceneUnit) return m_h3StartCamera;
-    return rescaledHyperbolicCamera(m_h3StartCamera, m_h3StartRadiiPerSceneUnit, m_h3RadiiPerSceneUnit);
+    return startCameraNow(Curved::Space(Curved::Geometry::Hyperbolic), m_h3StartCamera, m_h3StartRadiiPerSceneUnit,
+                          m_h3RadiiPerSceneUnit);
+}
+
+Space4::Matrix GLWidget::curvedStartCamera() const
+{
+    if (!m_spherical) return hyperbolicStartCamera();
+    return startCameraNow(curvedGeometry(), m_s3StartCamera, m_s3StartRadiiPerSceneUnit, m_s3RadiiPerSceneUnit);
+}
+
+void GLWidget::setCurvedStart(const Space4::Matrix &start)
+{
+    if (m_spherical) {
+        m_s3StartCamera = start;
+        m_s3StartRadiiPerSceneUnit = m_s3RadiiPerSceneUnit;
+    } else {
+        m_h3StartCamera = start;
+        m_h3StartRadiiPerSceneUnit = m_h3RadiiPerSceneUnit;
+    }
 }
 
 bool GLWidget::setHyperbolicCamera(const H3::Matrix &camera)
 {
-    if (!m_hyperbolic || !(H3::isometryError(camera) < 1e-6)) return false;
-    const H3::Matrix c = H3::renormalized(camera);
-    if (!(H3::distance(H3::origin(), c * H3::origin()) <= kH3MaxCameraDistance + 1e-9)) return false;
-    m_h3Camera = c;
+    return m_hyperbolic && setCurvedCamera(camera);
+}
+
+bool GLWidget::setCurvedCamera(const Space4::Matrix &camera)
+{
+    if (!curvedSpace()) return false;
+    const Curved::Space space = curvedGeometry();
+    if (!(space.isometryError(camera) < 1e-6)) return false;
+    const Space4::Matrix c = space.renormalized(camera);
+    if (!(space.distance(curvedOrigin(), c * curvedOrigin()) <= space.maxCameraDistance() + 1e-9)) return false;
+    curvedCameraRef() = c;
     // La camera del file e' quella d'apertura della scena: a questa la
     // riporta il RESET View.
-    m_h3StartCamera = c;
-    m_h3StartRadiiPerSceneUnit = m_h3RadiiPerSceneUnit;
+    setCurvedStart(c);
     update();
     return true;
 }
 
-void GLWidget::moveHyperbolicCamera(const H3::Matrix &localStep)
+void GLWidget::moveCurvedCamera(const Space4::Matrix &localStep)
 {
-    // Raddrizzata a ogni passo: in double la deriva e' gia' trascurabile
-    // (hyperbolic-test), cosi' resta tale per qualunque durata.
-    const H3::Matrix moved = H3::renormalized(m_h3Camera * localStep);
-    const double before = H3::distance(H3::origin(), m_h3Camera * H3::origin());
-    const double after = H3::distance(H3::origin(), moved * H3::origin());
-    if (after > kH3MaxCameraDistance && after > before) return;
-    m_h3Camera = moved;
+    Space4::Matrix moved;
+    if (!Curved::steppedCamera(curvedGeometry(), curvedCamera(), localStep, &moved)) return;
+    curvedCameraRef() = moved;
     update();
 }
 
-void GLWidget::orbitHyperbolicCamera(float dYawDeg, float dPitchDeg)
+void GLWidget::orbitCurvedCamera(float dYawDeg, float dPitchDeg)
 {
     // Il mondo gira attorno al centro della scena sugli assi dello SCHERMO, nel
     // verso della scena euclidea (addObjectRotation): la parte fra la camera e
-    // il centro segue il mouse. Gli assi della camera trasportati nel centro
-    // sono quelli di rc; girare il mondo di W e' muovere la camera di W^-1.
-    const H3::Matrix rc = H3::inverse(H3::translationTo(m_h3Camera * H3::origin())) * m_h3Camera;
-    const H3::Matrix r = H3::rotation({0.0, 1.0, 0.0}, qDegreesToRadians(double(dYawDeg)))
-                       * H3::rotation({1.0, 0.0, 0.0}, qDegreesToRadians(double(dPitchDeg)));
-    const H3::Matrix world = rc * r * H3::inverse(rc);
-    m_h3Camera = H3::renormalized(H3::inverse(world) * m_h3Camera);
+    // il centro segue il mouse (Curved::orbitedCamera).
+    curvedCameraRef() = Curved::orbitedCamera(curvedGeometry(), curvedCamera(), qDegreesToRadians(double(dYawDeg)),
+                                              qDegreesToRadians(double(dPitchDeg)));
     update();
 }
 
-// L'orientamento di una camera trasportato nel centro: la matrice che resta
-// togliendo la traslazione.
-static H3::Matrix hyperbolicTransportedToCentre(const H3::Matrix &camera)
+// L'orientamento di una camera trasportato nel centro, nel 3x3 di una QMatrix4x4.
+static QMatrix4x4 curvedRotationPart(const Curved::Space &space, const Space4::Matrix &camera)
 {
-    return H3::inverse(H3::translationTo(camera * H3::origin())) * camera;
-}
-
-static QMatrix4x4 hyperbolicRotationPart(const H3::Matrix &camera)
-{
-    const H3::Matrix rc = hyperbolicTransportedToCentre(camera);
+    const Space4::Matrix rc = Curved::transportedToCentre(space, camera);
     QMatrix4x4 r;
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) r(i, j) = float(rc.m[i][j]);
     return r;
 }
 
-QMatrix4x4 GLWidget::hyperbolicCameraRotation() const
+QMatrix4x4 GLWidget::curvedCameraRotation() const
 {
-    return hyperbolicRotationPart(m_h3Camera);
+    return curvedRotationPart(curvedGeometry(), curvedCamera());
 }
 
-float GLWidget::hyperbolicOrthoHalfHeight() const
+float GLWidget::curvedOrthoHalfHeight() const
 {
     // Come in euclideo, cio' che la prospettiva vede alla distanza D del centro:
-    // sul piano dello schermo per il centro, fino a distanza h con
-    // tanh h = sinh D * tan(fov/2) (triangolo rettangolo iperbolico); nella
-    // palla di Poincare' quel punto sta a tanh(h/2) = x / (1 + sqrt(1 - x^2)).
-    // Oltre x = 1 la prospettiva vede tutto il piano: tutta la palla, con un
-    // margine del 5% attorno (cambiando Projection l'oggetto nel centro si
-    // rimpicciolisce di tanto).
+    // sul piano dello schermo per il centro, fino a distanza h dal triangolo
+    // rettangolo. In H3 tanh h = sinh D * tan(fov/2), e nella palla di
+    // Poincare' quel punto sta a tanh(h/2) = x / (1 + sqrt(1 - x^2)); oltre
+    // x = 1 la prospettiva vede tutto il piano: tutta la palla. In S3
+    // tan h = sin D * tan(fov/2), e nella stereografica tan(h/2) =
+    // x / (1 + sqrt(1 + x^2)). Un margine del 5% attorno (cambiando Projection
+    // l'oggetto nel centro si rimpicciolisce di tanto).
     constexpr double kMargin = 1.05;
-    double d = H3::distance(H3::origin(), m_h3Camera * H3::origin());
-    if (d < 0.1 * m_h3RadiiPerSceneUnit) d = 4.0 * m_h3RadiiPerSceneUnit;   // come camDist in render()
-    const double x = std::sinh(d) * std::tan(double(m_cameraFov) * 0.5 * M_PI / 180.0);
-    const double ball = x < 1.0 ? x / (1.0 + std::sqrt(1.0 - x * x)) : 1.0;
+    const Curved::Space space = curvedGeometry();
+    double d = space.distance(curvedOrigin(), curvedCamera() * curvedOrigin());
+    if (d < 0.1 * curvedK()) d = 4.0 * curvedK();   // come camDist in render()
+    const double t = std::tan(double(m_cameraFov) * 0.5 * M_PI / 180.0);
+    double chart = 0.0;
+    if (m_spherical) {
+        // Con la camera vicino all'antipodo del centro (D verso pi) la finestra
+        // non si chiude del tutto: una proiezione larga zero non si inverte.
+        const double x = std::sin(d) * t;
+        chart = std::max(x / (1.0 + std::sqrt(1.0 + x * x)), 1e-3);
+    } else {
+        const double x = std::sinh(d) * t;
+        chart = x < 1.0 ? x / (1.0 + std::sqrt(1.0 - x * x)) : 1.0;
+    }
     // Un'immagine PIU' LARGA della vista (setCaptureVerticalScale) e' la fascia
     // della vista sotto il riquadro guida: la stessa finestra, scalata in
     // altezza. Il campo visivo ridotto dentro la formula non bastava (con la
     // palla intera in vista non cambiava niente: l'immagine mostrava tutta la
     // palla schiacciata, non la fascia). A schermo la scala e' 1.
-    return float(kMargin * ball * double(m_captureVerticalScale));
+    return float(kMargin * chart * double(m_captureVerticalScale));
 }
 
-QVector2D GLWidget::hyperbolicOutsideOffset() const
+QVector2D GLWidget::curvedOutsideOffset() const
 {
-    // La camera iperbolica nella palla, nel riferimento della vista (il suo
+    // La camera nella carta di fuori, nel riferimento della vista (il suo
     // orientamento trasportato nel centro: inversa = trasposta). Guarda lungo
-    // -z: conta solo dove sta di lato. La palla di Poincare' e' conforme, e
-    // trasportando dal centro lungo la geodetica le direzioni restano quelle
-    // (il differenziale della traslazione di Moebius nell'origine e' un
-    // multiplo dell'identita'): la camera euclidea guarda dove guarda lei.
-    const H3::Matrix rc = hyperbolicTransportedToCentre(m_h3Camera);
-    const H3::Vec3 b = H3::toPoincare(m_h3Camera * H3::origin());
+    // -z: conta solo dove sta di lato. Le due carte (Poincare' in H3,
+    // stereografica in S3) sono conformi, e trasportando dal centro lungo la
+    // geodetica le direzioni restano quelle (il differenziale della
+    // traslazione nell'origine e' un multiplo dell'identita'): la camera
+    // euclidea guarda dove guarda lei.
+    const Curved::Space space = curvedGeometry();
+    const Space4::Matrix rc = Curved::transportedToCentre(space, curvedCamera());
+    const Space4::Vec3 b = space.toOutsideChart(curvedCamera() * curvedOrigin());
     const double qx = rc.m[0][0] * b.x + rc.m[1][0] * b.y + rc.m[2][0] * b.z;
     const double qy = rc.m[0][1] * b.x + rc.m[1][1] * b.y + rc.m[2][1] * b.z;
     return QVector2D(float(qx), float(qy));
 }
 
-H3::Matrix GLWidget::hyperbolicViewer(const H3::Matrix &camera) const
+Space4::Matrix GLWidget::curvedViewer(const Space4::Matrix &camera) const
 {
-    return hyperbolicOutsideView() ? hyperbolicTransportedToCentre(camera) : camera;
+    return curvedOutsideView() ? Curved::transportedToCentre(curvedGeometry(), camera) : camera;
 }
 
-QMatrix4x4 GLWidget::hyperbolicSkyRotation() const
+QMatrix4x4 GLWidget::curvedSkyRotation() const
 {
-    return hyperbolicRotationPart(hyperbolicWorldCamera());
+    return curvedRotationPart(curvedGeometry(), curvedWorldCamera());
 }
 
-// La posizione della camera nella palla di Poincare' per il cielo: nel mondo
-// girato dall'ambiente, come il suo orientamento (hyperbolicSkyRotation).
+// La posizione della camera nella palla di Poincare' per il cielo di H3: nel
+// mondo girato dall'ambiente, come il suo orientamento (curvedSkyRotation).
 QVector3D GLWidget::hyperbolicCameraInBall() const
 {
-    const H3::Vec3 b = H3::toPoincare(hyperbolicWorldCamera() * H3::origin());
+    const H3::Vec3 b = H3::toPoincare(curvedWorldCamera() * H3::origin());
     return QVector3D(float(b.x), float(b.y), float(b.z));
 }
 
-H3::Matrix GLWidget::hyperbolicSceneRotation() const
+Space4::Matrix GLWidget::curvedSceneRotation() const
 {
     const QMatrix3x3 r = m_sceneRotation.rotation.toRotationMatrix();
-    H3::Matrix scene = H3::Matrix::identity();
+    Space4::Matrix scene = Space4::Matrix::identity();
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) scene.m[i][j] = r(i, j);
     return scene;
 }
 
-H3::Matrix GLWidget::hyperbolicWorldCamera() const
+Space4::Matrix GLWidget::curvedWorldCamera() const
 {
-    return H3::inverse(hyperbolicSceneRotation()) * m_h3Camera;
+    return curvedGeometry().inverse(curvedSceneRotation()) * curvedCamera();
 }
 
-void GLWidget::setHyperbolicCameraLookAt(const QVector3D &pos, const QVector3D &target, const QVector3D &up,
-                                         float rollDeg)
+void GLWidget::setCurvedCameraLookAt(const QVector3D &pos, const QVector3D &target, const QVector3D &up,
+                                     float rollDeg)
 {
-    m_h3Camera = hyperbolicLookAtMatrix(pos, target, up, rollDeg);
+    curvedCameraRef() = curvedLookAtMatrix(pos, target, up, rollDeg);
 }
 
-H3::Matrix GLWidget::hyperbolicLookAtMatrix(const QVector3D &pos, const QVector3D &target, const QVector3D &up,
+Space4::Matrix GLWidget::curvedLookAtMatrix(const QVector3D &pos, const QVector3D &target, const QVector3D &up,
                                             float rollDeg) const
 {
-    const double k = m_h3RadiiPerSceneUnit;
-    H3::Vec3 v = {pos.x() * k, pos.y() * k, pos.z() * k};
-    const double len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    if (len > kH3MaxCameraDistance) {
-        const double s = kH3MaxCameraDistance / len;
-        v = {v.x * s, v.y * s, v.z * s};
-    }
-    const H3::Matrix tp = H3::translationTo(H3::expAtOrigin(v));
-    // La direzione verso il bersaglio nel riferimento portato dall'origine (il
-    // logaritmo dopo la traslazione inversa); bersaglio coincidente: il centro.
-    H3::Vec3 d = H3::logAtOrigin(H3::inverse(tp) * H3::expAtOrigin({target.x() * k, target.y() * k, target.z() * k}));
-    double dl = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-    if (dl < 1e-9) {
-        d = H3::logAtOrigin(H3::inverse(tp) * H3::origin());
-        dl = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-    }
-    if (dl < 1e-9) { d = {0.0, 0.0, -1.0}; dl = 1.0; }
-    d = {d.x / dl, d.y / dl, d.z / dl};
-    // L'alto perpendicolare alla vista (come QMatrix4x4::lookAt), poi il lato.
-    H3::Vec3 u = {up.x(), up.y(), up.z()};
-    double du = u.x * d.x + u.y * d.y + u.z * d.z;
-    u = {u.x - du * d.x, u.y - du * d.y, u.z - du * d.z};
-    double ul = std::sqrt(u.x * u.x + u.y * u.y + u.z * u.z);
-    if (ul < 1e-9) {
-        u = std::abs(d.y) < 0.9 ? H3::Vec3{0.0, 1.0, 0.0} : H3::Vec3{1.0, 0.0, 0.0};
-        du = u.x * d.x + u.y * d.y + u.z * d.z;
-        u = {u.x - du * d.x, u.y - du * d.y, u.z - du * d.z};
-        ul = std::sqrt(u.x * u.x + u.y * u.y + u.z * u.z);
-    }
-    u = {u.x / ul, u.y / ul, u.z / ul};
-    const H3::Vec3 side = {d.y * u.z - d.z * u.y, d.z * u.x - d.x * u.z, d.x * u.y - d.y * u.x};
-    // Colonne del riferimento della camera: lato, alto, indietro (guarda lungo -z).
-    H3::Matrix r = H3::Matrix::identity();
-    const H3::Vec3 cols[3] = {side, u, {-d.x, -d.y, -d.z}};
-    for (int c = 0; c < 3; ++c) {
-        r.m[0][c] = cols[c].x; r.m[1][c] = cols[c].y; r.m[2][c] = cols[c].z;
-    }
-    // Il rollio come nel render euclideo (rollMat * vista): attorno all'asse
-    // di vista, di -roll nel riferimento della camera.
-    if (rollDeg != 0.0f) r = r * H3::rotation({0.0, 0.0, 1.0}, -qDegreesToRadians(double(rollDeg)));
-    return H3::renormalized(tp * r);
+    return Curved::lookAtCamera(curvedGeometry(), curvedK(), {pos.x(), pos.y(), pos.z()},
+                                {target.x(), target.y(), target.z()}, {up.x(), up.y(), up.z()},
+                                qDegreesToRadians(double(rollDeg)));
 }
 
 void GLWidget::setCameraPathFrame(int index)
@@ -6173,31 +6194,32 @@ bool GLWidget::cameraPathFramed() const
 // LA POSA DEL PATH NEL RIFERIMENTO (cameraPathFrame), riscritta come la
 // consegnerebbe un path dal centro della scena. In euclideo la posa
 // dell'oggetto applicata ai tre vettori. In H3 la camera costruita dal centro
-// (hyperbolicLookAtMatrix) portata dall'isometria dell'oggetto, poi riletta come
+// (curvedLookAtMatrix) portata dall'isometria dell'oggetto, poi riletta come
 // fa beginPathHandoff: posizione e un punto sulla geodetica di vista come
 // vettori dal centro (logaritmo), alto nel riferimento portato dall'origine. La
 // lookAt di questi tre ridà esattamente quella camera (il roll lo aggiunge il
 // chiamante, come senza riferimento), e il passaggio graduale lavora come sempre.
 void GLWidget::framePathPose(QVector3D &pos, QVector3D &target, QVector3D &up)
 {
-    if (!m_hyperbolic) {
+    if (!curvedSpace()) {
         const QMatrix4x4 f = objectPlacement(m_cameraPathFrame);
         pos = f.map(pos);
         target = f.map(target);
         up = f.mapVector(up);
         return;
     }
-    const double k = m_h3RadiiPerSceneUnit;
-    const H3::Matrix cam = hyperbolicObjectPlacement(m_cameraPathFrame) * hyperbolicLookAtMatrix(pos, target, up, 0.0f);
-    const H3::Vec3 p = H3::logAtOrigin(cam * H3::origin());
-    const H3::Vec3 q = H3::logAtOrigin(cam * H3::expAtOrigin({0.0, 0.0, -0.05}));
-    const H3::Matrix rc = hyperbolicTransportedToCentre(cam);
+    const Curved::Space space = curvedGeometry();
+    const double k = curvedK();
+    const Space4::Matrix cam = curvedObjectPlacement(m_cameraPathFrame) * curvedLookAtMatrix(pos, target, up, 0.0f);
+    const Space4::Vec3 p = space.logAtOrigin(cam * Curved::Space::origin());
+    const Space4::Vec3 q = space.logAtOrigin(cam * space.expAtOrigin({0.0, 0.0, -0.05}));
+    const Space4::Matrix rc = Curved::transportedToCentre(space, cam);
     pos = QVector3D(float(p.x / k), float(p.y / k), float(p.z / k));
     target = QVector3D(float(q.x / k), float(q.y / k), float(q.z / k));
     up = QVector3D(float(rc.m[0][1]), float(rc.m[1][1]), float(rc.m[2][1]));
 }
 
-static bool sameH3Matrix(const H3::Matrix &a, const H3::Matrix &b)
+static bool sameMatrix(const Space4::Matrix &a, const Space4::Matrix &b)
 {
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j)
@@ -6219,7 +6241,7 @@ bool GLWidget::refreshFramedCamera()
     if (!m_rawPathValid || !m_pathAnimating || m_pathHandoffActive || !m_isPathFollowing || !cameraPathFramed())
         return false;
     if (m_cameraPos != m_framedSetPos || m_pathTarget != m_framedSetTarget || m_pathUp != m_framedSetUp
-        || m_pathRoll != m_framedSetRoll || (m_hyperbolic && !sameH3Matrix(m_h3Camera, m_framedSetH3))) {
+        || m_pathRoll != m_framedSetRoll || (curvedSpace() && !sameMatrix(curvedCamera(), m_framedSetCurved))) {
         m_rawPathValid = false;
         return false;
     }
@@ -6282,10 +6304,11 @@ bool GLWidget::setObjectFrame(int index, int frame)
     return true;
 }
 
-static H3::Matrix h3Rotation(const QQuaternion &q)
+// Una rotazione attorno all'origine, la stessa in H3 e in S3 (il 3x3).
+static Space4::Matrix rotationMatrix4(const QQuaternion &q)
 {
     const QMatrix3x3 r = q.toRotationMatrix();
-    H3::Matrix m = H3::Matrix::identity();
+    Space4::Matrix m = Space4::Matrix::identity();
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) m.m[i][j] = r(i, j);
     return m;
@@ -6307,13 +6330,14 @@ QMatrix4x4 GLWidget::placementPrefix(SurfaceObject &o)
     return m;
 }
 
-H3::Matrix GLWidget::hyperbolicPlacementPrefix(SurfaceObject &o)
+Space4::Matrix GLWidget::curvedPlacementPrefix(SurfaceObject &o)
 {
-    if (isEnvironment(o)) return H3::Matrix::identity();
-    H3::Matrix p = hyperbolicSceneRotation();
+    if (isEnvironment(o)) return Space4::Matrix::identity();
+    const Curved::Space space = curvedGeometry();
+    Space4::Matrix p = curvedSceneRotation();
     for (SurfaceObject *f : frameChain(o)) {
-        const QVector3D c = effectivePosition(*f) * float(m_h3RadiiPerSceneUnit);
-        p = p * H3::translation({c.x(), c.y(), c.z()}) * h3Rotation(f->rotationQuat);
+        const QVector3D c = effectivePosition(*f) * float(curvedK());
+        p = p * space.translation({c.x(), c.y(), c.z()}) * rotationMatrix4(f->rotationQuat);
     }
     return p;
 }
@@ -6326,17 +6350,17 @@ QQuaternion GLWidget::placementRotation(const SurfaceObject &o) const
     return q;
 }
 
-H3::Matrix GLWidget::hyperbolicObjectPlacement(int index)
+Space4::Matrix GLWidget::curvedObjectPlacement(int index)
 {
-    if (index < 0 || index >= int(m_objects.size())) return H3::Matrix::identity();
+    if (index < 0 || index >= int(m_objects.size())) return Space4::Matrix::identity();
     SurfaceObject &o = *m_objects[index];
-    // Come hyperbolicObjectMatrices: la traslazione lungo la geodetica dal
-    // centro della scena, prima la rotazione della scena, poi la rotazione
-    // propria (che li' sta nella parte locale).
-    const QVector3D c = effectivePosition(o) * float(m_h3RadiiPerSceneUnit);
-    H3::Matrix place = H3::translation({c.x(), c.y(), c.z()});
-    if (!isEnvironment(o)) place = hyperbolicPlacementPrefix(o) * place;
-    return place * h3Rotation(o.rotationQuat);
+    // Come hyperbolicObjectMatrices e sphericalObjectMatrices: la traslazione
+    // lungo la geodetica dal centro della scena, prima la rotazione della
+    // scena, poi la rotazione propria (che li' sta nella parte locale).
+    const QVector3D c = effectivePosition(o) * float(curvedK());
+    Space4::Matrix place = curvedGeometry().translation({c.x(), c.y(), c.z()});
+    if (!isEnvironment(o)) place = curvedPlacementPrefix(o) * place;
+    return place * rotationMatrix4(o.rotationQuat);
 }
 
 void GLWidget::hyperbolicObjectMatrices(SurfaceObject &o, QMatrix4x4 &local, QMatrix4x4 &lorentz)
@@ -6351,10 +6375,10 @@ void GLWidget::hyperbolicObjectMatrices(SurfaceObject &o, QMatrix4x4 &local, QMa
     // nel modello euclideo, la rotazione della scena data dall'ambiente.
     const QVector3D c = effectivePosition(o) * float(m_h3RadiiPerSceneUnit);
     H3::Matrix place = H3::translation({c.x(), c.y(), c.z()});
-    if (!isEnvironment(o)) place = hyperbolicPlacementPrefix(o) * place;
+    if (!isEnvironment(o)) place = curvedPlacementPrefix(o) * place;
     // Verso la camera; nella vista da fuori verso il riferimento della palla,
-    // centrata nel centro della scena (hyperbolicViewer).
-    const H3::Matrix m = H3::inverse(hyperbolicViewer(m_h3Camera)) * place;
+    // centrata nel centro della scena (curvedViewer).
+    const H3::Matrix m = H3::inverse(curvedViewer(m_h3Camera)) * place;
     // Allo shader non va m ma la sua scomposizione k * spinta lungo z * kp
     // (H3::splitAlongZ): in float il prodotto diretto perde tutte le cifre per
     // i punti lontani dal centro dell'oggetto e vicini alla camera (gia' a 5
@@ -6371,6 +6395,25 @@ void GLWidget::hyperbolicObjectMatrices(SurfaceObject &o, QMatrix4x4 &local, QMa
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) lorentz(i, j) = float(k.m[i][j]);
     lorentz(3, 3) = float(distance);
+}
+
+void GLWidget::sphericalObjectMatrices(SurfaceObject &o, QMatrix4x4 &local, QMatrix4x4 &view)
+{
+    // La parte locale, come in H3: le coordinate dell'oggetto sono un vettore
+    // dal suo centro, in raggi.
+    local.setToIdentity();
+    local.rotate(o.rotationQuat);
+    local.scale(float(double(o.scale) * m_s3RadiiPerSceneUnit));
+    // Il centro: la posizione (path compreso) letta come vettore dal centro
+    // della scena, la traslazione lungo quella geodetica, prima la rotazione
+    // della scena e i riferimenti; poi verso chi guarda (curvedViewer).
+    const Curved::Space space = curvedGeometry();
+    const QVector3D c = effectivePosition(o) * float(m_s3RadiiPerSceneUnit);
+    Space4::Matrix place = space.translation({c.x(), c.y(), c.z()});
+    if (!isEnvironment(o)) place = curvedPlacementPrefix(o) * place;
+    const Space4::Matrix m = space.inverse(curvedViewer(m_s3Camera)) * place;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) view(i, j) = float(m.m[i][j]);
 }
 
 // --- IL RETICOLO {4,3,5} ---
@@ -6877,7 +6920,7 @@ void GLWidget::prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const 
         // il pezzo sta attorno alla cella centrale e gli spigoli restano dove
         // sono: le istanze si caricano una volta (in float bastano: si guarda
         // da fuori, l'errore e' sotto il pixel), e a ogni fotogramma cambia
-        // solo la rotazione della vista (hyperbolicViewer, nel mondo girato
+        // solo la rotazione della vista (curvedViewer, nel mondo girato
         // dall'ambiente). Tutti gli spigoli, poi tutti i vertici.
         if (!m_latticeWholeInstances) {
             const size_t total = piece.edges.size() + piece.vertices.size();
@@ -6895,14 +6938,14 @@ void GLWidget::prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const 
             updates->uploadStaticBuffer(m_latticeWholeInstances, instances.data());
         }
         m_latticeVertexInstance = int(piece.edges.size());
-        const H3::Matrix toView = H3::inverse(hyperbolicViewer(hyperbolicWorldCamera()));
+        const H3::Matrix toView = H3::inverse(curvedViewer(curvedWorldCamera()));
         latticeMatrixToFloats(toView, view.data());
     } else {
         // PROSPETTIVA: la cella della camera, poi ogni spigolo nel riferimento
         // della camera, in double (ogni spigolo ricentrato su se stesso).
-        // Nel mondo girato dalle rotazioni dell'ambiente (hyperbolicWorldCamera).
+        // Nel mondo girato dalle rotazioni dell'ambiente (curvedWorldCamera).
         // Dopo gli spigoli disegnati, i vertici disegnati.
-        const H3::Matrix camera = hyperbolicWorldCamera();
+        const H3::Matrix camera = curvedWorldCamera();
         m_h3LatticeCell = H3::honeycomb435CellOf(m_h3LatticeCell, camera * H3::origin());
         const H3::Matrix toCamera = H3::inverse(camera) * m_h3LatticeCell;
         const quint32 bytes = quint32(std::max<size_t>(1, piece.edges.size() + piece.vertices.size()) * 16 * sizeof(float));
@@ -7101,9 +7144,9 @@ void GLWidget::zoomCamera(float delta) {
         emit objectScaleChangedByUser();
         return;
     }
-    // In H3: avanti lungo la geodetica di vista (virtualMove, MoveForward).
-    if (m_hyperbolic) {
-        moveHyperbolicCamera(H3::translation({0.0, 0.0, -double(delta) * m_h3RadiiPerSceneUnit}));
+    // In H3 e in S3: avanti lungo la geodetica di vista (virtualMove, MoveForward).
+    if (curvedSpace()) {
+        moveCurvedCamera(curvedGeometry().translation({0.0, 0.0, -double(delta) * curvedK()}));
         return;
     }
     // Calcoliamo il vettore "Avanti" completo
@@ -7302,35 +7345,28 @@ void GLWidget::updateViewMatrix()
 
 QMatrix4x4 GLWidget::cameraPlacement() const
 {
-    return m_hyperbolic ? hyperbolicPlacement(m_h3Camera) : euclideanView().inverted();
+    return curvedSpace() ? curvedPlacement(curvedCamera()) : euclideanView().inverted();
 }
 
-QMatrix4x4 GLWidget::hyperbolicPlacement(const H3::Matrix &camera) const
+QMatrix4x4 GLWidget::curvedPlacement(const Space4::Matrix &camera) const
 {
     // La posizione: il vettore dal centro (logaritmo nell'origine), da raggi a
     // unita' della scena. L'orientamento: quello portato nel centro.
-    const double k = m_h3RadiiPerSceneUnit;
-    const H3::Vec3 v = H3::logAtOrigin(camera * H3::origin());
-    QMatrix4x4 placement = hyperbolicRotationPart(camera);
-    placement.setColumn(3, QVector4D(float(v.x / k), float(v.y / k), float(v.z / k), 1.0f));
+    const Curved::Space space = curvedGeometry();
+    const Space4::Vec3 v = Curved::cameraPosition(space, curvedK(), camera);
+    QMatrix4x4 placement = curvedRotationPart(space, camera);
+    placement.setColumn(3, QVector4D(float(v.x), float(v.y), float(v.z), 1.0f));
     return placement;
 }
 
-H3::Matrix GLWidget::hyperbolicCameraFromPlacement(const QMatrix4x4 &placement) const
+Space4::Matrix GLWidget::curvedCameraFromPlacement(const QMatrix4x4 &placement) const
 {
-    const double k = m_h3RadiiPerSceneUnit;
     const QVector3D pos = placement.column(3).toVector3D();
-    H3::Vec3 v = {pos.x() * k, pos.y() * k, pos.z() * k};
-    const double len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    if (len > kH3MaxCameraDistance) {
-        const double s = kH3MaxCameraDistance / len;
-        v = {v.x * s, v.y * s, v.z * s};
-    }
-    H3::Matrix rotation = H3::Matrix::identity();
+    double rotation[3][3];
     for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j) rotation.m[i][j] = placement(i, j);
-    // Il float del riferimento lo raddrizza renormalized, come a ogni passo.
-    return H3::renormalized(H3::translation(v) * rotation);
+        for (int j = 0; j < 3; ++j) rotation[i][j] = placement(i, j);
+    // Il float del riferimento lo raddrizza Curved::cameraFromPlacement, come a ogni passo.
+    return Curved::cameraFromPlacement(curvedGeometry(), curvedK(), rotation, {pos.x(), pos.y(), pos.z()});
 }
 
 QMatrix4x4 GLWidget::framingPlacement(const Framing &f)
@@ -7427,8 +7463,8 @@ void GLWidget::carryCameraTo(const QMatrix4x4 &camera)
     // riprende da se'): la camera e' la sua, la stessa posa nello spazio nuovo.
     if (m_isPathFollowing && m_rawPathValid && m_pathAnimating && !m_pathHandoffActive) {
         applyCameraPathPose(false);
-    } else if (m_hyperbolic) {
-        m_h3Camera = hyperbolicCameraFromPlacement(camera);
+    } else if (curvedSpace()) {
+        curvedCameraRef() = curvedCameraFromPlacement(camera);
     } else {
         setEuclideanCameraPlacement(camera);
         return;
@@ -7437,11 +7473,10 @@ void GLWidget::carryCameraTo(const QMatrix4x4 &camera)
     update();
 }
 
-void GLWidget::setHyperbolicStartPlacement(const QMatrix4x4 &start)
+void GLWidget::setCurvedStartPlacement(const QMatrix4x4 &start)
 {
-    if (!m_hyperbolic) return;
-    m_h3StartCamera = hyperbolicCameraFromPlacement(start);
-    m_h3StartRadiiPerSceneUnit = m_h3RadiiPerSceneUnit;
+    if (!curvedSpace()) return;
+    setCurvedStart(curvedCameraFromPlacement(start));
 }
 
 void GLWidget::resetFraming(const Framing &f)
@@ -7475,8 +7510,8 @@ void GLWidget::resetFraming(const Framing &f)
     // d'avvio o del file, al raggio di adesso). Fino al 2026-11-11 la
     // direzione d'avvio alla distanza di adesso, come allora le scene
     // euclidee. La Framing e' della camera euclidea e qui non conta.
-    if (m_hyperbolic)
-        m_h3Camera = hyperbolicStartCamera();
+    if (curvedSpace())
+        curvedCameraRef() = curvedStartCamera();
 
     // Azzera le memorie di backup
     m_viewStates[0] = ViewState();
@@ -7590,9 +7625,9 @@ void GLWidget::virtualMove(MoveDir dir, float speed3D, float speed4D)
     // schermo, opposto a quello in cui la camera faceva scorrere la scena.
     if (objectZoomActive()) {
         // In H3 gli assi della camera trasportati nel centro della scena.
-        const QVector3D screenRight = m_hyperbolic ? hyperbolicCameraRotation().column(0).toVector3D()
+        const QVector3D screenRight = curvedSpace() ? curvedCameraRotation().column(0).toVector3D()
                                                    : m_view.row(0).toVector3D();
-        const QVector3D screenUp = m_hyperbolic ? hyperbolicCameraRotation().column(1).toVector3D()
+        const QVector3D screenUp = curvedSpace() ? curvedCameraRotation().column(1).toVector3D()
                                                 : m_view.row(1).toVector3D();
         switch (dir) {
         case MoveForward: zoomCamera(speed); return;
@@ -7607,20 +7642,21 @@ void GLWidget::virtualMove(MoveDir dir, float speed3D, float speed4D)
         }
     }
 
-    // In H3 la camera si muove nel SUO riferimento: avanti e' -z, lungo la
-    // geodetica di vista; il rollio gira attorno all'asse di vista.
-    if (m_hyperbolic) {
-        const double step = speed * m_h3RadiiPerSceneUnit;
+    // In H3 e in S3 la camera si muove nel SUO riferimento: avanti e' -z, lungo
+    // la geodetica di vista; il rollio gira attorno all'asse di vista.
+    if (curvedSpace()) {
+        const Curved::Space space = curvedGeometry();
+        const double step = speed * curvedK();
         const double roll = qDegreesToRadians(double(rollSpeed));
         switch (dir) {
-        case MoveForward: moveHyperbolicCamera(H3::translation({0.0, 0.0, -step})); return;
-        case MoveBack:    moveHyperbolicCamera(H3::translation({0.0, 0.0, step})); return;
-        case MoveLeft:    moveHyperbolicCamera(H3::translation({-step, 0.0, 0.0})); return;
-        case MoveRight:   moveHyperbolicCamera(H3::translation({step, 0.0, 0.0})); return;
-        case MoveUp:      moveHyperbolicCamera(H3::translation({0.0, step, 0.0})); return;
-        case MoveDown:    moveHyperbolicCamera(H3::translation({0.0, -step, 0.0})); return;
-        case RollLeft:    moveHyperbolicCamera(H3::rotation({0.0, 0.0, 1.0}, roll)); return;
-        case RollRight:   moveHyperbolicCamera(H3::rotation({0.0, 0.0, 1.0}, -roll)); return;
+        case MoveForward: moveCurvedCamera(space.translation({0.0, 0.0, -step})); return;
+        case MoveBack:    moveCurvedCamera(space.translation({0.0, 0.0, step})); return;
+        case MoveLeft:    moveCurvedCamera(space.translation({-step, 0.0, 0.0})); return;
+        case MoveRight:   moveCurvedCamera(space.translation({step, 0.0, 0.0})); return;
+        case MoveUp:      moveCurvedCamera(space.translation({0.0, step, 0.0})); return;
+        case MoveDown:    moveCurvedCamera(space.translation({0.0, -step, 0.0})); return;
+        case RollLeft:    moveCurvedCamera(space.rotation({0.0, 0.0, 1.0}, roll)); return;
+        case RollRight:   moveCurvedCamera(space.rotation({0.0, 0.0, 1.0}, -roll)); return;
         default: break;   // il dock 4D: sotto
         }
     }
@@ -7740,8 +7776,9 @@ void GLWidget::placeObjectByUser(const QVector3D &position)
 
 H3::Vec4 GLWidget::objectCentreInView(int index)
 {
-    if (m_hyperbolic)
-        return H3::inverse(hyperbolicViewer(m_h3Camera)) * (hyperbolicObjectPlacement(index) * H3::origin());
+    if (curvedSpace())
+        return curvedGeometry().inverse(curvedViewer(curvedCamera()))
+               * (curvedObjectPlacement(index) * Curved::Space::origin());
     // In euclideo w = 1: la carta (xyz / w, sotto) e' il punto della vista.
     const QVector3D v = m_view.map(objectPlacement(index).map(QVector3D()));
     return { double(v.x()), double(v.y()), double(v.z()), 1.0 };
@@ -7755,7 +7792,7 @@ bool GLWidget::objectScreenPoint(int index, QPointF *pixel)
 
 H3::Vec4 GLWidget::sceneCentreInView() const
 {
-    if (m_hyperbolic) return H3::inverse(hyperbolicViewer(m_h3Camera)) * H3::origin();
+    if (curvedSpace()) return curvedGeometry().inverse(curvedViewer(curvedCamera())) * Curved::Space::origin();
     const QVector3D v = m_view.map(QVector3D());
     return { double(v.x()), double(v.y()), double(v.z()), 1.0 };
 }
@@ -7769,9 +7806,19 @@ bool GLWidget::viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const
 {
     if (m_isFlatView || width() <= 0 || height() <= 0) return false;
     // La carta del vertex shader (hyperbolicClip): Klein, o il punto stesso
-    // in euclideo, = xyz / w; Poincare' nella vista da fuori, xyz / (1 + w).
-    const double d = hyperbolicOutsideView() ? 1.0 + p.w : p.w;
-    const QVector4D clip = m_projection * QVector4D(float(p.x / d), float(p.y / d), float(p.z / d), 1.0f);
+    // in euclideo, = xyz / w; Poincare' (o la stereografica di S3) nella
+    // vista da fuori, xyz / (1 + w). In S3 in prospettiva conta la sola
+    // direzione (sphericalClip), e un punto dietro la camera si vede davanti
+    // con l'altra immagine, -p.
+    Space4::Vec4 q = p;
+    double d = q.w;
+    if (curvedOutsideView()) {
+        d = 1.0 + q.w;
+    } else if (m_spherical) {
+        if (q.z > 0.0) q = { -q.x, -q.y, -q.z, -q.w };
+        d = 1.0;
+    }
+    const QVector4D clip = m_projection * QVector4D(float(q.x / d), float(q.y / d), float(q.z / d), 1.0f);
     if (!(clip.w() > 1e-6f)) return false;
     *pixel = QPointF((1.0 + double(clip.x() / clip.w())) * 0.5 * width(),
                      (1.0 - double(clip.y() / clip.w())) * 0.5 * height());
@@ -7803,10 +7850,14 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
     const double ndcX = 2.0 * double(dx) / double(width());
     const double ndcY = -2.0 * double(dy) / double(height());   // lo schermo scende, la NDC sale
     const int k = selectedObject();
-    const H3::Vec4 p = objectCentreInView(k);
+    H3::Vec4 p = objectCentreInView(k);
+    // In S3 un centro dietro la camera si vede davanti con l'altra immagine
+    // (-p): si sposta quella, poi si torna al punto.
+    const bool antipodal = m_spherical && !curvedOutsideView() && p.z > 0.0;
+    if (antipodal) p = { -p.x, -p.y, -p.z, -p.w };
 
-    H3::Vec4 moved;   // in H3: il centro nuovo, nel riferimento di chi guarda
-    if (!m_hyperbolic) {
+    H3::Vec4 moved;   // nella scena curva: il centro nuovo, nel riferimento di chi guarda
+    if (!curvedSpace()) {
         const double w = double(proj(3, 2)) * p.z + double(proj(3, 3));
         if (!(w > 1e-9)) return false;   // dietro la camera
         const float sx = float(ndcX * w / double(proj(0, 0)));
@@ -7815,15 +7866,16 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         moveObjectOnScreen(m_view.row(0).toVector3D() * sx + m_view.row(1).toVector3D() * sy);
         return true;
     }
-    if (hyperbolicOutsideView()) {
-        const H3::Vec3 b = H3::toPoincare(p);
+    const Curved::Space space = curvedGeometry();
+    if (curvedOutsideView()) {
+        const H3::Vec3 b = space.toOutsideChart(p);
         const H3::Vec3 b2{ b.x + ndcX / double(proj(0, 0)), b.y + ndcY / double(proj(1, 1)), b.z };
-        if (!(b2.x * b2.x + b2.y * b2.y + b2.z * b2.z < 1.0 - 1e-9)) return false;   // oltre il bordo
-        moved = H3::fromPoincare(b2);
+        if (!space.inOutsideChart(b2)) return false;   // oltre il bordo
+        moved = space.fromOutsideChart(b2);
     } else {
         // La direzione dalla camera: x/(-z), y/(-z) sono cio' che la
-        // prospettiva moltiplica per P00 e P11. La distanza resta: sinh nella
-        // parte spaziale, cosh in w.
+        // prospettiva moltiplica per P00 e P11. La distanza resta: sinh (sin in
+        // S3) nella parte spaziale, cosh (cos) in w.
         const double s = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
         if (!(p.z < 0.0) || s < 1e-12) return false;   // dietro la camera, o nella camera
         const double ax = p.x / -p.z + ndcX / double(proj(0, 0));
@@ -7831,10 +7883,11 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         const double n = std::sqrt(ax * ax + ay * ay + 1.0);
         moved = { s * ax / n, s * ay / n, -s / n, p.w };
     }
+    if (antipodal) moved = { -moved.x, -moved.y, -moved.z, -moved.w };
     SurfaceObject &o = *m_obj;
-    const H3::Vec4 inScene = H3::inverse(hyperbolicPlacementPrefix(o)) * (hyperbolicViewer(m_h3Camera) * moved);
-    const H3::Vec3 t = H3::logAtOrigin(inScene);
-    const double unit = m_h3RadiiPerSceneUnit;
+    const H3::Vec4 inScene = space.inverse(curvedPlacementPrefix(o)) * (curvedViewer(curvedCamera()) * moved);
+    const H3::Vec3 t = space.logAtOrigin(inScene);
+    const double unit = curvedK();
     if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z) || unit <= 0.0) return false;
     const QVector3D centre(float(t.x / unit), float(t.y / unit), float(t.z / unit));
     placeObjectByUser(o.position + (centre - effectivePosition(o)));
@@ -7859,7 +7912,7 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
 //   camera di e^(2D) volte il passo (D la distanza), cioe' a salti di raggi
 //   per pixel.
 // - Nella vista da fuori di H3 la camera scorre nella palla di Poincare', alla
-//   stessa distanza dal centro (panHyperbolicOutsideView).
+//   stessa distanza dal centro (panCurvedOutsideView). In S3 lo stesso.
 // Il centro dietro la camera (superata coi tasti): conta un punto davanti alla
 // sua distanza dal centro, per non bloccare il gesto.
 bool GLWidget::dragSceneOnScreen(float dx, float dy)
@@ -7870,8 +7923,8 @@ bool GLWidget::dragSceneOnScreen(float dx, float dy)
     const double ndcX = 2.0 * double(dx) / double(width());
     const double ndcY = -2.0 * double(dy) / double(height());   // lo schermo scende, la NDC sale
     if (ndcX == 0.0 && ndcY == 0.0) return false;
-    if (m_hyperbolic)
-        return hyperbolicOutsideView() ? panHyperbolicOutsideView(ndcX, ndcY) : panHyperbolicCamera(ndcX, ndcY);
+    if (curvedSpace())
+        return curvedOutsideView() ? panCurvedOutsideView(ndcX, ndcY) : panCurvedCamera(ndcX, ndcY);
 
     const QVector3D right = m_view.row(0).toVector3D();
     const QVector3D up = m_view.row(1).toVector3D();
@@ -7900,15 +7953,16 @@ bool GLWidget::dragSceneOnScreen(float dx, float dy)
     return true;
 }
 
-bool GLWidget::panHyperbolicCamera(double ndcX, double ndcY)
+bool GLWidget::panCurvedCamera(double ndcX, double ndcY)
 {
     const QMatrix4x4 &proj = m_projection;
+    const Curved::Space space = curvedGeometry();
     H3::Vec4 p = sceneCentreInView();
     const double s = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
     if (!(p.z < 0.0) || s < 1e-9) {
-        double d = H3::distance(H3::origin(), m_h3Camera * H3::origin());
-        if (d < 0.1 * m_h3RadiiPerSceneUnit) d = 4.0 * m_h3RadiiPerSceneUnit;   // come camDist in render()
-        p = H3::expAtOrigin({ 0.0, 0.0, -d });
+        double d = space.distance(Curved::Space::origin(), curvedCamera() * Curved::Space::origin());
+        if (d < 0.1 * curvedK()) d = 4.0 * curvedK();   // come camDist in render()
+        p = space.expAtOrigin({ 0.0, 0.0, -d });
     }
     // La direzione voluta: x/(-z), y/(-z) sono cio' che la prospettiva
     // moltiplica per P00 e P11 (come in dragObjectOnScreen).
@@ -7918,7 +7972,7 @@ bool GLWidget::panHyperbolicCamera(double ndcX, double ndcY)
     // T(-l) p. Newton sulle due componenti, derivate per differenze: il passo
     // di un evento e' piccolo e bastano due o tre iterazioni.
     const auto miss = [&](double lx, double ly, double *fx, double *fy) {
-        const H3::Vec4 q = H3::translation({ -lx, -ly, 0.0 }) * p;
+        const H3::Vec4 q = space.translation({ -lx, -ly, 0.0 }) * p;
         if (!(q.z < 0.0)) return false;
         *fx = q.x / -q.z - ax;
         *fy = q.y / -q.z - ay;
@@ -7939,24 +7993,25 @@ bool GLWidget::panHyperbolicCamera(double ndcX, double ndcY)
         if (!miss(lx, ly, &fx, &fy)) return false;
     }
     if (!(std::abs(fx) + std::abs(fy) < 1e-9) || !std::isfinite(lx) || !std::isfinite(ly)) return false;
-    const H3::Matrix before = m_h3Camera;
-    moveHyperbolicCamera(H3::translation({ lx, ly, 0.0 }));   // col limite di distanza
-    return !sameH3Matrix(m_h3Camera, before);
+    const Space4::Matrix before = curvedCamera();
+    moveCurvedCamera(space.translation({ lx, ly, 0.0 }));   // col limite di distanza
+    return !sameMatrix(curvedCamera(), before);
 }
 
 // La vista da fuori: la camera euclidea ortogonale guarda la palla dal lato
 // della camera iperbolica, centrata dove quella sta di lato (la finestra della
-// proiezione, hyperbolicOutsideOffset) e larga quanto dice la sua distanza dal
-// centro (hyperbolicOrthoHalfHeight). Il centro della palla a schermo segue il
+// proiezione, curvedOutsideOffset) e larga quanto dice la sua distanza dal
+// centro (curvedOrthoHalfHeight). In S3 lo stesso nella stereografica. Il centro della palla a schermo segue il
 // puntatore se la camera scorre di lato nella palla del verso opposto; la
 // profondita' non si vede, e la camera vi torna alla sua distanza dal centro,
 // cosi' la finestra resta grande uguale. L'orientamento portato nel centro
 // resta: la vista non gira.
-bool GLWidget::panHyperbolicOutsideView(double ndcX, double ndcY)
+bool GLWidget::panCurvedOutsideView(double ndcX, double ndcY)
 {
     const QMatrix4x4 &proj = m_projection;
-    const H3::Matrix rc = hyperbolicTransportedToCentre(m_h3Camera);
-    const H3::Vec3 b = H3::toPoincare(m_h3Camera * H3::origin());
+    const Curved::Space space = curvedGeometry();
+    const H3::Matrix rc = Curved::transportedToCentre(space, curvedCamera());
+    const H3::Vec3 b = space.toOutsideChart(curvedCamera() * Curved::Space::origin());
     const auto axis = [&](int c) { return H3::Vec3{ rc.m[0][c], rc.m[1][c], rc.m[2][c] }; };
     const H3::Vec3 e0 = axis(0), e1 = axis(1), e2 = axis(2);
     const double sx = ndcX / double(proj(0, 0)), sy = ndcY / double(proj(1, 1));
@@ -7965,12 +8020,12 @@ bool GLWidget::panHyperbolicOutsideView(double ndcX, double ndcY)
     const double disc = pb * pb - (p.x * p.x + p.y * p.y + p.z * p.z) + (b.x * b.x + b.y * b.y + b.z * b.z);
     const double t = disc < 0.0 ? -pb : (pb >= 0.0 ? -pb + std::sqrt(disc) : -pb - std::sqrt(disc));
     p = { p.x + e2.x * t, p.y + e2.y * t, p.z + e2.z * t };
-    if (!(p.x * p.x + p.y * p.y + p.z * p.z < 1.0 - 1e-9)) return false;   // oltre l'infinito
-    const H3::Matrix moved = H3::renormalized(H3::translationTo(H3::fromPoincare(p)) * rc);
-    const double before = H3::distance(H3::origin(), m_h3Camera * H3::origin());
-    const double after = H3::distance(H3::origin(), moved * H3::origin());
-    if (after > kH3MaxCameraDistance && after > before) return false;
-    m_h3Camera = moved;
+    if (!space.inOutsideChart(p)) return false;   // oltre l'infinito
+    const H3::Matrix moved = space.renormalized(space.translationTo(space.fromOutsideChart(p)) * rc);
+    const double before = space.distance(Curved::Space::origin(), curvedCamera() * Curved::Space::origin());
+    const double after = space.distance(Curved::Space::origin(), moved * Curved::Space::origin());
+    if (after > space.maxCameraDistance() && after > before) return false;
+    curvedCameraRef() = moved;
     update();
     return true;
 }
@@ -7980,7 +8035,7 @@ bool GLWidget::panHyperbolicOutsideView(double ndcX, double ndcY)
 // scena come la posizione. Gira attorno al centro dell'oggetto.
 void GLWidget::rollObjectOnScreen(float angle)
 {
-    const QVector3D view = m_hyperbolic ? hyperbolicCameraRotation().column(2).toVector3D()   // H3
+    const QVector3D view = curvedSpace() ? curvedCameraRotation().column(2).toVector3D()   // H3, S3
                                         : m_view.row(2).toVector3D();
     const QVector3D axis = placementRotation(*m_obj).conjugated().rotatedVector(view);
     m_obj->rotationQuat = (QQuaternion::fromAxisAndAngle(axis, angle) * m_obj->rotationQuat).normalized();
@@ -9961,6 +10016,10 @@ QString GLWidget::createVertexShaderSource(SurfaceObject &o, const QString &xEq,
     if (hyperbolicObject(o)) {
         source.replace("#version 450", "#version 450\n#define HYPERBOLIC\n");
     }
+    // Scena in S3: la posa sferica e la doppia immagine.
+    if (sphericalObject(o)) {
+        source.replace("#version 450", "#version 450\n#define SPHERICAL\n");
+    }
 
     return source;
 }
@@ -10476,6 +10535,10 @@ QString GLWidget::createFragmentShaderSource(SurfaceObject &o, const QString &cu
     // Scena in H3: la luce sta sulla camera e arriva lungo la geodetica.
     if (hyperbolicObject(o)) {
         fullSource.replace("#version 450", "#version 450\n#define HYPERBOLIC\n");
+    }
+    // Scena in S3: lo stesso lungo il cerchio massimo.
+    if (sphericalObject(o)) {
+        fullSource.replace("#version 450", "#version 450\n#define SPHERICAL\n");
     }
 
     return fullSource;

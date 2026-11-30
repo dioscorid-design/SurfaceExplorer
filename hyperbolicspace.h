@@ -27,22 +27,18 @@
 // Test: hyperbolictest.cpp (ExC/Mac/Test/hyperbolic-test.sh).
 #pragma once
 
+#include "space4.h"
+
 #include <utility>
 #include <vector>
 
 namespace H3 {
 
-struct Vec3 { double x = 0, y = 0, z = 0; };
-struct Vec4 { double x = 0, y = 0, z = 0, w = 0; };
-
-// Matrice 4x4, m[riga][colonna]. Agisce sui punti come colonne: M * p.
-struct Matrix {
-    double m[4][4] = {};
-    static Matrix identity();
-};
-
-Matrix operator*(const Matrix &a, const Matrix &b);
-Vec4 operator*(const Matrix &a, const Vec4 &p);
+// Vettori e matrici 4x4 (m[riga][colonna], agiscono sui punti come colonne:
+// M * p), col prodotto: i tipi comuni con S3 (space4.h).
+using Space4::Vec3;
+using Space4::Vec4;
+using Space4::Matrix;
 
 // Prodotto di Minkowski <a,b> = ax bx + ay by + az bz - aw bw.
 double dot(const Vec4 &a, const Vec4 &b);

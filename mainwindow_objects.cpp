@@ -475,13 +475,13 @@ const ObjectState &MainWindow::environmentState() const
     return m_objectSessions[0].state;
 }
 
-// In H3 niente 4D: lo spazio e' 3D, e una rotazione 4D o un path 4D non
-// sono isometrie di H3, deformerebbero gli oggetti. Spenti qui i moti (GO e
-// scatti omega/phi/psi, path 4D della camera); il resto del dock 4D
+// In H3 e in S3 niente 4D: lo spazio e' 3D, e una rotazione 4D o un path 4D
+// non sono isometrie dello spazio, deformerebbero gli oggetti. Spenti qui i
+// moti (GO e scatti omega/phi/psi, path 4D della camera); il resto del dock 4D
 // (osservatore, luce 4D) lo spegne setSceneSpace.
 bool MainWindow::selectedRotates4D() const
 {
-    if (m_sceneSpace == SceneSpace::SpaceH3) return false;
+    if (sceneSpaceCurved()) return false;
     if (selectedObjectFixed()) return false;   // un oggetto fisso non ha moti propri
     const bool environment = !ui->glWidget || ui->glWidget->selectedObject() == 0;
     // L'ambiente di una scena non ha superficie: le sue rotazioni 4D sono
@@ -495,10 +495,10 @@ bool MainWindow::selectedRotates4D() const
 // della sua superficie: parametrica o Cross Section. In una scena l'ambiente non
 // ha superficie e le rotazioni girano gli oggetti: in 4D tutti, in 3D solo i
 // tagli delle Cross Section (le parametriche sono rigide, GLWidget::rigidObject,
-// e un ray marching 3D non ruota in 4D); in H3 nessuno.
+// e un ray marching 3D non ruota in 4D); in H3 e in S3 nessuno.
 bool MainWindow::environment4DUsable() const
 {
-    if (m_sceneSpace == SceneSpace::SpaceH3) return false;   // vedi selectedRotates4D
+    if (sceneSpaceCurved()) return false;   // vedi selectedRotates4D
     if (sceneStarted())
         return sceneIs4D() || (ui->glWidget && ui->glWidget->anyCrossSectionObject());
     const ObjectState &env = environmentState();
@@ -538,9 +538,15 @@ bool MainWindow::sceneStarted() const
     return m_sceneSpace != SceneSpace::None || (ui->glWidget && ui->glWidget->objectCount() > 1);
 }
 
+QString MainWindow::curvedSceneAdjective() const
+{
+    return m_sceneSpace == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic");
+}
+
 void MainWindow::setSceneSpace(SceneSpace space)
 {
-    const bool h3Changed = (m_sceneSpace == SceneSpace::SpaceH3) != (space == SceneSpace::SpaceH3);
+    const auto curved = [](SceneSpace s) { return s == SceneSpace::SpaceH3 || s == SceneSpace::SpaceS3; };
+    const bool curvedChanged = m_sceneSpace != space && (curved(m_sceneSpace) || curved(space));
     // IL RETICOLO E' DELLA SCENA: ogni scena che comincia o finisce riparte
     // dai default (setSceneSpace gira anche annidata nei load, con lo stesso
     // spazio: allora niente). Il cambio di spazio di una scena avviata lo
@@ -553,8 +559,18 @@ void MainWindow::setSceneSpace(SceneSpace space)
         m_h3SceneMemory = QJsonObject();
         m_startCameraPlacement.reset();
     }
-    if (ui->glWidget) ui->glWidget->setHyperbolicSpace(space == SceneSpace::SpaceH3);
-    if (m_h3CurvatureRow) m_h3CurvatureRow->setVisible(space == SceneSpace::SpaceH3);
+    if (ui->glWidget) {
+        ui->glWidget->setHyperbolicSpace(space == SceneSpace::SpaceH3);
+        ui->glWidget->setSphericalSpace(space == SceneSpace::SpaceS3);
+    }
+    if (m_h3CurvatureRow) {
+        m_h3CurvatureRow->setVisible(curved(space));
+        m_h3CurvatureRow->setToolTip(QStringLiteral(
+            "Radius of curvature of the %1 space, in scene units. The smaller it is, the more the "
+            "geometry shows; very large, the space is almost Euclidean. Objects and camera keep their "
+            "positions and sizes in scene units.")
+            .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic")));
+    }
     refreshLatticeControls();
     // In H3 lo sfondo e' il cielo di H3: i radio della forma lo mostrano, spenti.
     updateBackgroundControlsGate();
@@ -562,18 +578,18 @@ void MainWindow::setSceneSpace(SceneSpace space)
     // 4D): il contenuto, non le linguette, per poter tornare al 3D View. I
     // singoli tasti tengono il loro stato e lo ritrovano uscendo da H3. Solo
     // entrando e uscendo: setSceneSpace gira anche annidata nei load.
-    if (h3Changed) {
-        const bool h3 = space == SceneSpace::SpaceH3;
+    if (curvedChanged) {
         QWidget *content = dockContent(ui->dock4D);
-        content->setEnabled(!h3);
-        content->setToolTip(h3 ? QStringLiteral("A hyperbolic scene is a 3D space: 4D paths, 4D rotations "
-                                                "and observer moves don't apply.")
-                               : QString());
+        content->setEnabled(!curved(space));
+        content->setToolTip(curved(space) ? QStringLiteral("A %1 scene is a 3D space: 4D paths, 4D rotations "
+                                                           "and observer moves don't apply.")
+                                                .arg(curvedSceneAdjective())
+                                          : QString());
         updateRotation4DControls();
     }
-    // In una scena 3D (e in H3, che e' uno spazio 3D) gli oggetti parametrici
-    // sono rigidi (GLWidget::rigidObject).
-    if (ui->glWidget) ui->glWidget->setScene3D(space == SceneSpace::Space3D || space == SceneSpace::SpaceH3);
+    // In una scena 3D (e in H3 e S3, che sono spazi 3D) gli oggetti
+    // parametrici sono rigidi (GLWidget::rigidObject).
+    if (ui->glWidget) ui->glWidget->setScene3D(space == SceneSpace::Space3D || curved(space));
     refreshSceneSlot();
     applySceneEnvironmentGating();
     // I moti 4D dell'ambiente dipendono dallo spazio (environment4DUsable): da
@@ -618,7 +634,10 @@ bool MainWindow::refuseSceneObjectP(bool givesP, bool fromScript)
     if (!givesP || !gl || !sceneStarted() || sceneIs4D()) return false;
     const int k = gl->selectedObject();
     if (k <= 0 || k >= int(m_objectSessions.size()) || m_objectSessions[k].enteredWithP) return false;
-    InputValidator::showSceneObjectPError(this, m_sceneSpace == SceneSpace::SpaceH3, fromScript);
+    InputValidator::showSceneObjectPError(this,
+        sceneSpaceCurved() ? QStringLiteral("This scene is %1, a 3D space").arg(curvedSceneAdjective())
+                           : QStringLiteral("This scene is 3D"),
+        fromScript);
     return true;
 }
 
@@ -631,6 +650,8 @@ void MainWindow::showSceneSpaceMenu()
             [this]() { startScene(SceneSpace::Space4D); });
     connect(menu.addAction(QStringLiteral("H³")), &QAction::triggered, this,
             [this]() { startScene(SceneSpace::SpaceH3); });
+    connect(menu.addAction(QStringLiteral("S³")), &QAction::triggered, this,
+            [this]() { startScene(SceneSpace::SpaceS3); });
     menu.exec(m_btnScene->mapToGlobal(QPoint(0, 0)) - QPoint(0, menu.sizeHint().height()));
 }
 
@@ -648,6 +669,8 @@ void MainWindow::startScene(SceneSpace space)
         InputValidator::showSceneNotice(this,
             space == SceneSpace::SpaceH3
                 ? QStringLiteral("In a hyperbolic scene the environment is the space itself, so the scene starts empty.")
+            : space == SceneSpace::SpaceS3
+                ? QStringLiteral("In a spherical scene the environment is the space itself, so the scene starts empty.")
                 : QStringLiteral("A scene starts empty: its environment is the camera, the background and the "
                                  "sound, and everything else is added as objects."),
             QStringLiteral("Press NEW first, then Scene."));
@@ -665,7 +688,7 @@ void MainWindow::startScene(SceneSpace space)
     }
     // Sulla scena vuota si puo' avviare un path 4D o dare velocita' 4D al GO
     // prima di Scene.
-    if (space == SceneSpace::SpaceH3) stopEnvironment4DMotions();
+    if (space == SceneSpace::SpaceH3 || space == SceneSpace::SpaceS3) stopEnvironment4DMotions();
     setSceneSpace(space);
     // Il selettore ora si vede anche con il solo ambiente, e al primo avvio
     // nessun load ha ancora scritto il suo testo e l'elenco che apre il suo menu.
@@ -700,11 +723,16 @@ void MainWindow::showSceneSpaceSwitchMenu()
         QAction *action = menu.addAction(text);
         action->setCheckable(true);
         action->setChecked(space == current);
+        // S3 per ora non entra e non esce: il cambio di spazio verra' dopo.
+        const bool spherical = current == SceneSpace::SpaceS3 || space == SceneSpace::SpaceS3;
         const bool usable = space == current
-                            || (current != SceneSpace::Space4D && space != SceneSpace::Space4D);
+                            || (!spherical && current != SceneSpace::Space4D && space != SceneSpace::Space4D);
         action->setEnabled(usable);
         if (!usable)
-            action->setToolTip(current == SceneSpace::Space4D
+            action->setToolTip(spherical
+                                   ? QStringLiteral("A spherical scene can't switch space yet: press NEW, then Scene, "
+                                                    "and choose the space.")
+                               : current == SceneSpace::Space4D
                                    ? QStringLiteral("A 4D scene stays 4D: its objects live in four dimensions.")
                                    : QStringLiteral("A 4D scene has objects of its own: press NEW, then Scene, "
                                                     "and choose 4D."));
@@ -713,6 +741,7 @@ void MainWindow::showSceneSpaceSwitchMenu()
     add(QStringLiteral("3D"), SceneSpace::Space3D);
     add(QStringLiteral("4D"), SceneSpace::Space4D);
     add(QStringLiteral("H³"), SceneSpace::SpaceH3);
+    add(QStringLiteral("S³"), SceneSpace::SpaceS3);
     menu.exec(m_btnSceneSpace->mapToGlobal(QPoint(0, 0)) - QPoint(0, menu.sizeHint().height()));
 }
 
@@ -991,6 +1020,12 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     // un'ipersuperficie di R4 a una quota p non ha un senso geometrico in H3,
     // che non sta in R4. Un oggetto gia' in scena non ci diventa: il cambio di
     // sotto-tab esce dalla scena (resetScene -> resetToSingleObject).
+    // In S3 il ray marching non c'e' ancora (GLWidget::sphericalObject): niente.
+    if (m_sceneSpace == SceneSpace::SpaceS3 && d->isImplicitMode) {
+        QMessageBox::information(this, QStringLiteral("Add to Scene"),
+            QStringLiteral("Ray marching shapes can't be added to a spherical scene yet: add a parametric shape."));
+        return;
+    }
     if (m_sceneSpace == SceneSpace::SpaceH3 && d->isImplicitMode && d->usesCrossSection) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
             QStringLiteral("Cross sections cannot be added to a hyperbolic scene: a slice of a 4D shape has no "
@@ -1012,7 +1047,8 @@ void MainWindow::addShapeToScene(const QString &shapePath)
                  ? QStringLiteral("This shape is defined in hyperbolic space: its picture is already a Poincare ball, "
                                   "not a surface of R³.")
                  : QStringLiteral("This shape is defined in %1 geometry, not in R³.").arg(geometry))
-                + QStringLiteral(" 3D and hyperbolic scenes only take surfaces of R³: it can be added to a 4D scene."));
+                + QStringLiteral(" 3D, hyperbolic and spherical scenes only take surfaces of R³: it can be added to a 4D "
+                                 "scene."));
         return;
     }
     // SCENA 3D O 4D (decisione dell'utente, 2026-11-08): in 3D oggetti 3D e
@@ -1032,9 +1068,9 @@ void MainWindow::addShapeToScene(const QString &shapePath)
             ? QStringLiteral(" This shape's script gives one: the fourth component of its vec4.")
             : QString();
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
-            (m_sceneSpace == SceneSpace::SpaceH3
-                 ? QStringLiteral("This scene is hyperbolic, a 3D space: objects with a P coordinate can only "
-                                  "be added to 4D scenes.")
+            (sceneSpaceCurved()
+                 ? QStringLiteral("This scene is %1, a 3D space: objects with a P coordinate can only "
+                                  "be added to 4D scenes.").arg(curvedSceneAdjective())
                  : QStringLiteral("This scene is 3D: objects with a P coordinate can only be added to 4D scenes."))
                 + fromScript);
         return;
@@ -1273,7 +1309,10 @@ bool MainWindow::loadSceneFile(const QString &path)
     // H3 si accende coi suoi default (setHyperbolicSpace), poi il file rimette
     // raggio, reticolo e camera.
     const QString space = root.value(QStringLiteral("space")).toString();
-    if (space == QLatin1String("H3")) {
+    if (space == QLatin1String("S3")) {
+        setSceneSpace(SceneSpace::SpaceS3);
+        applySphericalSceneJson(root.value(QStringLiteral("s3")).toObject());
+    } else if (space == QLatin1String("H3")) {
         setSceneSpace(SceneSpace::SpaceH3);
         applyHyperbolicSceneJson(root.value(QStringLiteral("h3")).toObject());
     } else {
@@ -1499,9 +1538,9 @@ void MainWindow::setupObjectsDock()
     auto *w = new QWidget(m_dockObjects);
     auto *lay = new QVBoxLayout(w);
 
-    auto *help = new QLabel(QStringLiteral("Press NEW, then Scene in the status bar, and choose 3D, 4D or H³: "
+    auto *help = new QLabel(QStringLiteral("Press NEW, then Scene in the status bar, and choose 3D, 4D, H³ or S³: "
                                            "the scene starts empty, with the camera, the background and the "
-                                           "sound (in H³ the environment is the hyperbolic space itself). "
+                                           "sound (in H³ and S³ the environment is the space itself). "
                                            "Add objects to it: right-click a Shape, then Add to Scene, or press Add for an "
                                            "empty object to write with equations or a script. A Fixed object "
                                            "becomes part of the environment, like a torus the scene is built inside. "
@@ -1778,7 +1817,7 @@ void MainWindow::setupObjectsDock()
         const double radius = h3CurvatureRadiusFromSlider(v);
         m_h3CurvatureValue->setText(QString::number(radius, 'f', radius < 10.0 ? 2 : 1));
         if (m_refreshingObjects) return;
-        ui->glWidget->setHyperbolicCurvatureRadius(radius);
+        ui->glWidget->setCurvatureRadius(radius);
         clampHyperbolicObjectScales();
         // I tubi restano dello spessore scelto, salvo il tetto in raggi: con
         // la curvatura forte il valore accanto allo slider dello spessore lo dice.
@@ -1865,12 +1904,19 @@ void MainWindow::setupObjectsDock()
 // del raggio (con la scala 100 e il raggio 5 il toro aveva segmenti di 140000
 // raggi e vertici sbagliati di mezzo raggio). Col raggio 5 e' 30 volte la
 // grandezza d'ingresso, col default (2) 12; vale anche quando il raggio cambia.
+// IN S3 il limite e' lo spazio: un oggetto piu' grande di pi raggi girerebbe
+// attorno a S3 e si sovrapporrebbe a se stesso (la normale, r / sin r, va
+// all'infinito). Con l'ingresso di ~1.75 unita', 1.6 raggi per unita' lo
+// tengono sotto ~2.8 raggi (0.9 pi): col raggio di default (4) 6.4 volte la
+// grandezza d'ingresso.
 void MainWindow::clampHyperbolicObjectScales()
 {
-    if (m_sceneSpace != SceneSpace::SpaceH3) return;
+    if (!sceneSpaceCurved()) return;
     constexpr double kH3MaxZoomRadii = 6.0;   // volte la grandezza d'ingresso, in raggi per unita'
+    constexpr double kS3MaxZoomRadii = 1.6;
     GLWidget *gl = ui->glWidget;
-    const float maxZoom = float(kH3MaxZoomRadii * gl->hyperbolicCurvatureRadius());
+    const double perRadius = m_sceneSpace == SceneSpace::SpaceS3 ? kS3MaxZoomRadii : kH3MaxZoomRadii;
+    const float maxZoom = float(perRadius * gl->curvatureRadius());
     for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
         const float limit = maxZoom * m_objectSessions[k].openingScale;
         if (gl->objectScaleAt(k) > limit) gl->setObjectScaleAt(k, limit);
@@ -2014,6 +2060,41 @@ QJsonObject MainWindow::hyperbolicSceneJson() const
         for (int j = 0; j < 4; ++j) camera.append(c.m[i][j]);
     hyperbolic["camera"] = camera;
     return hyperbolic;
+}
+
+// LO STATO DI S3 DA UN FILE DI SCENA (chiave "s3", PresetSerializer::buildSceneJson),
+// a S3 gia' acceso: prima il raggio, che riscalerebbe la camera, poi la
+// camera. Come per H3 (applyHyperbolicSceneJson): una chiave che manca lascia
+// il default, una camera che non e' un'isometria resta quella d'avvio.
+void MainWindow::applySphericalSceneJson(const QJsonObject &s3)
+{
+    GLWidget *gl = ui->glWidget;
+    if (!gl || m_sceneSpace != SceneSpace::SpaceS3) return;
+    if (s3.contains(QStringLiteral("curvatureRadius")))
+        gl->setCurvatureRadius(qBound(h3CurvatureRadiusFromSlider(0),
+                                      s3.value(QStringLiteral("curvatureRadius")).toDouble(),
+                                      h3CurvatureRadiusFromSlider(200)));
+    const QJsonArray camera = s3.value(QStringLiteral("camera")).toArray();
+    if (camera.size() == 16) {
+        S3::Matrix c;
+        for (int k = 0; k < 16; ++k) c.m[k / 4][k % 4] = camera.at(k).toDouble();
+        gl->setCurvedCamera(c);
+    }
+}
+
+// LO STATO DI S3, della scena e non dell'ambiente: il raggio di curvatura e
+// la camera (un'isometria di S3), in double, riga per riga.
+QJsonObject MainWindow::sphericalSceneJson() const
+{
+    const GLWidget *gl = ui->glWidget;
+    QJsonObject spherical;
+    spherical["curvatureRadius"] = gl->curvatureRadius();
+    QJsonArray camera;
+    const S3::Matrix &c = gl->curvedCamera();
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) camera.append(c.m[i][j]);
+    spherical["camera"] = camera;
+    return spherical;
 }
 
 double MainWindow::h3CurvatureRadiusFromSlider(int v)
@@ -2169,9 +2250,9 @@ void MainWindow::refreshObjectsUi()
     m_btnObjectRemove->setEnabled(selected > 0 && !fixed);
     refreshLatticeControls();
     if (m_h3CurvatureRow) {
-        m_h3CurvatureRow->setVisible(m_sceneSpace == SceneSpace::SpaceH3);
-        m_h3CurvatureSlider->setValue(h3CurvatureSliderFromRadius(gl->hyperbolicCurvatureRadius()));
-        const double radius = gl->hyperbolicCurvatureRadius();
+        m_h3CurvatureRow->setVisible(sceneSpaceCurved());
+        m_h3CurvatureSlider->setValue(h3CurvatureSliderFromRadius(gl->curvatureRadius()));
+        const double radius = gl->curvatureRadius();
         m_h3CurvatureValue->setText(QString::number(radius, 'f', radius < 10.0 ? 2 : 1));
     }
     if (m_btnObjectSelector) {
@@ -2533,6 +2614,7 @@ void MainWindow::refreshSceneSlot()
     if (started) {
         const SceneSpace space = shownSceneSpace();
         m_btnSceneSpace->setText(space == SceneSpace::SpaceH3   ? QStringLiteral("H³")
+                                 : space == SceneSpace::SpaceS3 ? QStringLiteral("S³")
                                  : space == SceneSpace::Space4D ? QStringLiteral("4D")
                                                                 : QStringLiteral("3D"));
     }
@@ -2611,6 +2693,9 @@ QString MainWindow::emptyObjectRefusal(EmptyObjectKind kind) const
         return QStringLiteral("A 4D scene takes no ray marching, cross sections included.");
     if (space == SceneSpace::SpaceH3 && kind == EmptyObjectKind::CrossSection)
         return QStringLiteral("A slice of a 4D shape has no meaning in hyperbolic space.");
+    // In S3 il ray marching non c'e' ancora (GLWidget::sphericalObject).
+    if (space == SceneSpace::SpaceS3 && rayMarching)
+        return QStringLiteral("A spherical scene takes no ray marching yet.");
     return QString();
 }
 

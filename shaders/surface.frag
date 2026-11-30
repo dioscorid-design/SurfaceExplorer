@@ -333,6 +333,21 @@ void main() {
         nDotL = -v_normal.w / max(length(v_pos), 1.0e-6);
     }
     nDotH = nDotL;
+#elif defined(SPHERICAL)
+    // In S3 come in H3: la luce arriva lungo il raggio che forma l'immagine,
+    // e conta solo il coseno fra quel raggio e la normale. Prospettiva: nel
+    // punto P il raggio verso la camera e' (O - P.w P) / |P.xyz|, e il coseno
+    // con N (tangente, <N,P> = 0) e' N.w / |P.xyz| (in H3 -N.w, Minkowski).
+    // Nell'immagine 1 (l'altro arco del cerchio massimo) P e N sono cambiati
+    // di segno, e il coseno con loro: si vede l'altro lato dell'oggetto.
+    // Vista da fuori: v_pos e v_normal sono gia' il modello nella carta
+    // stereografica (surface.vert, sphericalOutsideNormal), luce frontale.
+    if (ubuf.u_projMode == 0) {
+        nDotL = v_normal.z / max(length(v_normal.xyz), 1.0e-12);
+    } else {
+        nDotL = v_normal.w / max(length(v_pos), 1.0e-6);
+    }
+    nDotH = nDotL;
 #endif
 
     // --- 2. ILLUMINAZIONE DIFFUSA ---

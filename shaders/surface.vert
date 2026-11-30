@@ -170,6 +170,12 @@ layout(std140, binding = 0) uniform SceneUBO {
     float u_rayNear;
 } ubuf;
 
+// LA SCENA CURVA: H3 (HYPERBOLIC) o S3 (SPHERICAL). I punti che i due spazi
+// fanno allo stesso modo (tubi, bordo, spareggio di profondita') chiedono CURVED.
+#if defined(HYPERBOLIC) || defined(SPHERICAL)
+#define CURVED
+#endif
+
 // POSA NELLA SCENA: dal punto dell'oggetto (sue coordinate, dopo rotazioni 4D e
 // proiezione) alla camera. sceneViewPosition e sceneViewNormal danno posizione e
 // normale per la luce (v_pos, v_normal), sceneClip la posizione sullo schermo.
@@ -298,8 +304,153 @@ void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
     viewNormal = sinh(rho) * y + cosh(rho) * d;
     clip = hyperbolicClip(p);
 }
-// SPAREGGIO DI PROFONDITA' 4D IN H3 (main, wireframe, tubi, bordo: lo stesso
-// ovunque, come in euclideo). In euclideo sposta la profondita' di una quota
+#elif defined(SPHERICAL)
+// SCENA IN S3 (GLWidget::sphericalObjectMatrices). u_mMatrix = rotazione e
+// scala dell'oggetto, in raggi di curvatura; u_mvMatrix = l'isometria
+// (ortogonale 4x4) che porta il centro dell'oggetto nel riferimento di chi
+// guarda; u_mvpMatrix = la sola proiezione. Il punto: mappa esponenziale nel
+// centro dell'oggetto (distanza r, direzione w), poi l'isometria. In S3 le
+// coordinate non superano 1: niente scomposizione come in H3, il prodotto in
+// float basta.
+// LA DOPPIA IMMAGINE: la luce di un punto p arriva alla camera nei due versi
+// del cerchio massimo, dalla direzione di p.xyz a distanza d e da quella
+// opposta a 2 pi - d (sphericalspace.h). Ogni draw ha due istanze
+// (GLWidget::objectImageCount): l'istanza 1 disegna -p con la vista cambiata
+// di segno (-I e' un'isometria di S3: in 4D ha determinante 1), e la sua
+// profondita' parte da pi (sphericalClip). Punti e normali passano dalla
+// stessa matrice: la luce del fragment vede da li' l'altro lato
+// dell'oggetto, come deve.
+// Sullo schermo la carta gnomonica (xyz / w: i cerchi massimi sono rette, i
+// triangoli della mesh restano geodetici), scritta come la sola direzione di
+// xyz, che vale anche oltre l'equatore (w < 0). Nella vista da fuori
+// (ortogonale) la proiezione stereografica dall'antipodo del centro della
+// scena, xyz / (1 + w), con la sola immagine diretta.
+float sphericalImage() {
+#ifdef HAS_WIRE_QUAD
+    // Le strisce del wireframe delle catture usano le istanze per i segmenti:
+    // li' la sola immagine diretta.
+    return 0.0;
+#else
+    return float(gl_InstanceIndex & 1);
+#endif
+}
+mat4 sphericalView() {
+    return (sphericalImage() > 0.5) ? -ubuf.u_mvMatrix : ubuf.u_mvMatrix;
+}
+void sphericalLocal(vec3 p, out vec3 w, out float r) {
+    vec3 v = mat3(ubuf.u_mMatrix) * p;
+    r = length(v);
+    w = (r > 1.0e-6) ? v / r : vec3(0.0, 0.0, 1.0);
+}
+vec4 sphericalPoint(vec3 p) {
+    vec3 w;
+    float r;
+    sphericalLocal(p, w, r);
+    return sphericalView() * vec4(sin(r) * w, cos(r));
+}
+// LA VISTA DA FUORI: la luce e' euclidea sul modello, come in H3, ma qui la
+// carta la fa il vertex shader (dalla sola parte xyz il fragment non sa il
+// segno di w): v_pos e' il punto della carta, v_normal la normale del
+// modello, l'immagine di N col differenziale di x / (1 + w), conforme:
+// N.xyz - P.xyz N.w / (1 + P.w).
+vec3 sphericalOutsidePosition(vec4 P) { return P.xyz / (1.0 + P.w); }
+vec4 sphericalOutsideNormal(vec4 P, vec4 N) { return vec4(N.xyz - P.xyz * (N.w / (1.0 + P.w)), 0.0); }
+vec3 sceneViewPosition(vec3 p) {
+    vec4 P = sphericalPoint(p);
+    return (ubuf.u_projMode == 0) ? sphericalOutsidePosition(P) : P.xyz;
+}
+// La normale e' un covettore: la mappa esponenziale accorcia di sin(r)/r le
+// direzioni perpendicolari al raggio e lascia quella radiale, quindi la parte
+// perpendicolare della normale si allunga di r / sin(r) (in H3 r / sinh r).
+// La parte radiale va sulla tangente del raggio, (cos r w, -sin r).
+// Verificata contro le differenze finite (spherical-test).
+vec4 sceneViewNormal(vec3 p, vec3 n) {
+    vec3 w;
+    float r;
+    sphericalLocal(p, w, r);
+    vec3 nl = mat3(ubuf.u_mMatrix) * n;
+    float nr = dot(nl, w);
+    vec3 nt = nl - nr * w;
+    float sr = sin(r);
+    // Oltre pi l'oggetto girerebbe attorno a S3 (MainWindow ne limita la
+    // grandezza): il fattore resta finito.
+    float k = (r > 1.0e-6) ? r / max(sr, 1.0e-4) : 1.0;
+    vec4 t = nr * vec4(cos(r) * w, -sr) + k * vec4(nt, 0.0);
+    float len = sqrt(max(nr * nr + k * k * dot(nt, nt), 1.0e-24));
+    mat4 V = sphericalView();
+    vec4 N = V * (t / len);
+    if (ubuf.u_projMode == 0) return sphericalOutsideNormal(V * vec4(sr * w, cos(r)), N);
+    return N;
+}
+// Sullo schermo, dal punto di S3 (x, y, z, w) nel riferimento di chi guarda
+// allo spazio di clip. Prospettiva: x e y dalla direzione (la divisione per -z
+// della proiezione); la profondita' e' la distanza lungo il raggio, da 0 a pi
+// per l'immagine diretta e da pi a 2 pi per l'altra, data alla proiezione
+// come un punto a quella distanza davanti alla camera (near e far di
+// GLWidget::render): il near taglia cio' che e' troppo vicino, come sempre.
+vec4 sphericalClip(vec4 P) {
+    if (ubuf.u_projMode == 0) return ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w);
+    vec4 clip = ubuf.u_mvpMatrix * vec4(P.xyz, 1.0);
+    float along = atan(length(P.xyz), P.w) + 3.14159265 * sphericalImage();
+    vec4 f = ubuf.u_mvpMatrix * vec4(0.0, 0.0, -max(along, 1.0e-6), 1.0);
+    clip.z = f.z / f.w * clip.w;
+    return clip;
+}
+vec4 sceneClip(vec3 p) { return sphericalClip(sphericalPoint(p)); }
+// TUBO IN S3 (tubi, lati e giunti del bordo): come in H3, lo spessore e' una
+// distanza vera dello spazio. Il punto dell'asse va su S3 (Y); direzione e
+// tangente dell'asse col differenziale della mappa esponenziale (la parte
+// perpendicolare al raggio si accorcia di sin(r)/r), nella base ortonormale
+// del punto, dove si raddrizzano (perpendicolare all'asse, unitaria); poi
+// l'isometria. Il punto del tubo e' a distanza rho sul cerchio massimo:
+// cos(rho) Y + sin(rho) D, e la normale e' la sua tangente,
+// -sin(rho) Y + cos(rho) D. Verificata in double (spherical-test).
+void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
+                     out vec3 viewPos, out vec4 viewNormal, out vec4 clip) {
+    vec3 w;
+    float r;
+    sphericalLocal(axis, w, r);
+    float cr = cos(r);
+    float sr = sin(r);
+    float s = (r > 1.0e-6) ? sr / r : 1.0;
+    vec3 ld = mat3(ubuf.u_mMatrix) * dir;
+    vec3 lt = mat3(ubuf.u_mMatrix) * tangent;
+    float ad = dot(ld, w);
+    vec3 ud = (ld - ad * w) * s;
+    float at = dot(lt, w);
+    vec3 ut = (lt - at * w) * s;
+    float tt = at * at + dot(ut, ut);
+    if (tt > 1.0e-24) {
+        float k = (ad * at + dot(ud, ut)) / tt;
+        ad -= k * at;
+        ud -= k * ut;
+    }
+    float len = sqrt(max(ad * ad + dot(ud, ud), 1.0e-24));
+    ad /= len;
+    ud /= len;
+    mat4 V = sphericalView();
+    vec4 d = V * (ad * vec4(cr * w, -sr) + vec4(ud, 0.0));
+    vec4 y = V * vec4(sr * w, cr);
+    float rho = radius * length(mat3(ubuf.u_mMatrix)[0]);   // in raggi: la scala dell'oggetto
+    vec4 p = cos(rho) * y + sin(rho) * d;
+    vec4 n = -sin(rho) * y + cos(rho) * d;
+    clip = sphericalClip(p);
+    if (ubuf.u_projMode == 0) {
+        viewPos = sphericalOutsidePosition(p);
+        viewNormal = sphericalOutsideNormal(p, n);
+    } else {
+        viewPos = p.xyz;
+        viewNormal = n;
+    }
+}
+#else
+vec3 sceneViewPosition(vec3 p) { return vec3(ubuf.u_mvMatrix * vec4(p, 1.0)); }
+vec4 sceneViewNormal(vec3 p, vec3 n) { return ubuf.u_mvMatrix * vec4(n, 0.0); }
+vec4 sceneClip(vec3 p) { return ubuf.u_mvpMatrix * vec4(p, 1.0); }
+#endif
+#ifdef CURVED
+// SPAREGGIO DI PROFONDITA' 4D NELLA SCENA CURVA, H3 e S3 (main, wireframe,
+// tubi, bordo: lo stesso ovunque, come in euclideo). In euclideo sposta la profondita' di una quota
 // fissa, 0.0005 * w4. In H3 il far plane e' il cielo (Klein): andando lontano la
 // profondita' si schiaccia verso il fondo, e quella quota fissa valeva 0.65
 // raggi a 2 raggi dalla camera, 37 a 4. Le parti con w4 < 0 finivano dietro a
@@ -310,17 +461,14 @@ void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
 // non lo puo' superare. In distanza iperbolica valeva ~1/4000 di raggio a ogni
 // distanza con la profondita' di Klein; con quella di
 // hyperbolicPerspectiveClip (common.glsl) vale ~d / 2000 a distanza d (0.002
-// raggi a 4).
-vec4 hyperbolicDepthTieBreak(vec4 clip, float w4) {
+// raggi a 4). In S3 vale lo stesso (la profondita' di sphericalClip); i suoi
+// oggetti non hanno P (w4 = 0), e allora non sposta niente.
+vec4 curvedDepthTieBreak(vec4 clip, float w4) {
     clip.z -= clamp(w4, -1.0, 1.0) * 0.0005 * (clip.w - clip.z);
     return clip;
 }
-#else
-vec3 sceneViewPosition(vec3 p) { return vec3(ubuf.u_mvMatrix * vec4(p, 1.0)); }
-vec4 sceneViewNormal(vec3 p, vec3 n) { return ubuf.u_mvMatrix * vec4(n, 0.0); }
-vec4 sceneClip(vec3 p) { return ubuf.u_mvpMatrix * vec4(p, 1.0); }
 #endif
-// sceneTubeVertex (solo H3): il punto del tubo (o della sfera, con la tangente
+// sceneTubeVertex (solo H3 e S3, CURVED): il punto del tubo (o della sfera, con la tangente
 // nulla) attorno al punto `axis` dell'asse, nella direzione `dir`
 // perpendicolare all'asse (tangente `tangent`), a distanza `radius` in unita'
 // dell'oggetto. Lo usano i tubi (emitTubeVertex), il bordo e i suoi giunti.
@@ -854,7 +1002,7 @@ void emitTubeVertex() {
     vec3 n = cos(v) * E1 + sin(v) * E2;
     vec3 pos = C + ubuf.u_tubeRadius * n;
 
-#ifdef HYPERBOLIC
+#ifdef CURVED
     vec4 clip;
     sceneTubeVertex(C, cross(E1, E2), n, ubuf.u_tubeRadius, v_pos, v_normal, clip);
 #else
@@ -869,12 +1017,12 @@ void emitTubeVertex() {
     v_texCoord = vec2(s, 1.0 - texCoord.y);
     tubeLight4D(C4, T4, -sin(v) * E1 + cos(v) * E2);
 
-#ifndef HYPERBOLIC
+#ifndef CURVED
     vec4 clip = sceneClip(pos);
 #endif
     // Stesso spareggio di profondita' 4D di main().
-#ifdef HYPERBOLIC
-    clip = hyperbolicDepthTieBreak(clip, C4.w);
+#ifdef CURVED
+    clip = curvedDepthTieBreak(clip, C4.w);
 #else
     clip.z -= clamp(C4.w, -1.0, 1.0) * 0.0005 * clip.w;
 #endif
@@ -1105,9 +1253,9 @@ void emitBorderHidden() {
 // in H3 ha w = 0.5) la superficie veniva spostata in profondita' e il bordo no:
 // il foglio, che dentro il tubo arriva fino all'asse, ne usciva attraverso la
 // parete e lo tagliava a tratti.
-#ifdef HYPERBOLIC
+#ifdef CURVED
 vec4 borderClip(vec4 clip, vec2 uv) {
-    clip = hyperbolicDepthTieBreak(clip, borderFigureW(uv.x, uv.y));
+    clip = curvedDepthTieBreak(clip, borderFigureW(uv.x, uv.y));
 #else
 vec4 borderClip(vec3 pos, vec2 uv) {
     vec4 clip = sceneClip(pos);
@@ -1186,7 +1334,7 @@ void emitBorderCorner() {
     float lon = vertex.z;
     float lat = normal.x;
     vec3 n = vec3(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
-#ifdef HYPERBOLIC
+#ifdef CURVED
     vec4 clip;
     sceneTubeVertex(pts[0], vec3(0.0), n, BORDER_JOINT_SCALE * ubuf.u_borderRadius, v_pos, v_normal, clip);
 #else
@@ -1197,7 +1345,7 @@ void emitBorderCorner() {
     v_texCoord = vec2(lon / 6.28318531, 0.5 - lat / 3.14159265);
     v_light4D = 1.0;
     v_spec4D = 0.0;
-#ifdef HYPERBOLIC
+#ifdef CURVED
     gl_Position = borderClip(clip, uv);
 #else
     gl_Position = borderClip(pos, uv);
@@ -1290,7 +1438,7 @@ void emitBorderVertex() {
     vec3 E1 = borderCarry(fRef, tRef, Tn);
     vec3 E2 = cross(Tn, E1);
     vec3 n = cos(ang) * E1 + sin(ang) * E2;
-#ifdef HYPERBOLIC
+#ifdef CURVED
     vec4 clip;
     sceneTubeVertex(P, Tn, n, r, v_pos, v_normal, clip);
 #else
@@ -1309,7 +1457,7 @@ void emitBorderVertex() {
                   ? clamp(0.75 * r * 2.0 * e / (lenT * abs(a1 - a0)), 0.0, 0.25) : 0.0;
     v_light4D = 1.0;
     v_spec4D = 0.0;
-#ifdef HYPERBOLIC
+#ifdef CURVED
     gl_Position = borderClip(clip, uv);
 #else
     gl_Position = borderClip(pos, uv);
@@ -1326,8 +1474,8 @@ vec4 wireClipPosition() {
     vec4 pRot = getRotatedPoint4D(u, v);
     vec3 finalPos3D = projectToScene(pRot);
     vec4 pos = sceneClip(finalPos3D);
-#ifdef HYPERBOLIC
-    pos = hyperbolicDepthTieBreak(pos, pRot.w);
+#ifdef CURVED
+    pos = curvedDepthTieBreak(pos, pRot.w);
 #else
     pos.z -= clamp(pRot.w, -1.0, 1.0) * 0.0005 * pos.w;
 #endif
@@ -1497,8 +1645,8 @@ void main() {
     vec4 pos = sceneClip(finalPos3D);
 
     // >>> FIX SFARFALLIO (Z-Fighting 4D Tie-Breaker) <<<
-#ifdef HYPERBOLIC
-    pos = hyperbolicDepthTieBreak(pos, pRot.w);
+#ifdef CURVED
+    pos = curvedDepthTieBreak(pos, pRot.w);
 #else
     pos.z -= clamp(pRot.w, -1.0, 1.0) * 0.0005 * pos.w;
 #endif

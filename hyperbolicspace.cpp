@@ -33,34 +33,6 @@ Vec4 tangentAt(const Vec4 &a, const Vec4 &b) { return add(b, scaled(a, dot(a, b)
 
 } // namespace
 
-Matrix Matrix::identity()
-{
-    Matrix r;
-    for (int i = 0; i < 4; ++i) r.m[i][i] = 1.0;
-    return r;
-}
-
-Matrix operator*(const Matrix &a, const Matrix &b)
-{
-    Matrix r;
-    for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j) {
-            double s = 0.0;
-            for (int k = 0; k < 4; ++k) s += a.m[i][k] * b.m[k][j];
-            r.m[i][j] = s;
-        }
-    return r;
-}
-
-Vec4 operator*(const Matrix &a, const Vec4 &p)
-{
-    const double v[4] = {p.x, p.y, p.z, p.w};
-    double r[4];
-    for (int i = 0; i < 4; ++i)
-        r[i] = a.m[i][0] * v[0] + a.m[i][1] * v[1] + a.m[i][2] * v[2] + a.m[i][3] * v[3];
-    return {r[0], r[1], r[2], r[3]};
-}
-
 double dot(const Vec4 &a, const Vec4 &b)
 {
     return a.x * b.x + a.y * b.y + a.z * b.z - a.w * b.w;

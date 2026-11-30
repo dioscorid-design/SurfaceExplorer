@@ -206,6 +206,14 @@ qt_add_executable(SurfaceExplorer
     # Lo spazio iperbolico H3 (punti, isometrie, carte).
     hyperbolicspace.cpp
     hyperbolicspace.h
+    # Lo spazio sferico S3 (punti, isometrie, carte, doppia immagine).
+    sphericalspace.cpp
+    sphericalspace.h
+    # I tipi comuni ai due (vettori, matrici 4x4) e la camera delle scene
+    # curve, scritta una volta per H3 e S3.
+    space4.h
+    curvedspace.cpp
+    curvedspace.h
 
 
 
@@ -616,6 +624,9 @@ if((CMAKE_BUILD_TYPE STREQUAL "Debug" OR SE_SELF_TESTS) AND NOT ANDROID AND NOT 
     # Il nucleo di H3 si prova da solo, senza finestra ne' Qt: hyperbolic-test.sh.
     add_executable(hyperbolic-test hyperbolictest.cpp hyperbolicspace.cpp hyperbolicspace.h)
     set_target_properties(hyperbolic-test PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    # Il nucleo di S3, lo stesso: spherical-test.sh.
+    add_executable(spherical-test sphericaltest.cpp sphericalspace.cpp sphericalspace.h)
+    set_target_properties(spherical-test PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 endif()
 
 # --- SECURITY-SCOPED BOOKMARK (solo canale App Store, ma compilato ovunque) ---

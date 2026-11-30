@@ -2132,6 +2132,10 @@ private:
     void refreshLatticeControls();
     // Raggio, reticolo e camera di una scena H3 riaperta da file (loadSceneFile).
     void applyHyperbolicSceneJson(const QJsonObject &h3);
+    // Lo stesso per una scena S3 (chiave "s3": raggio e camera), e il suo
+    // inverso, che scrive il Save (PresetSerializer::buildSceneJson).
+    void applySphericalSceneJson(const QJsonObject &s3);
+    QJsonObject sphericalSceneJson() const;
     // Il blocco "h3" della scena a schermo (PresetSerializer::buildSceneJson),
     // l'inverso di applyHyperbolicSceneJson.
     QJsonObject hyperbolicSceneJson() const;
@@ -2194,8 +2198,14 @@ private:
     // SpaceH3: lo spazio iperbolico, visto da dentro. L'ambiente e' lo
     // spazio stesso; la camera e' di GLWidget (setHyperbolicSpace). Per il
     // resto vale come una scena 3D.
-    enum class SceneSpace { None, Space3D, Space4D, SpaceH3 };
+    // SpaceS3: lo spazio sferico, allo stesso modo (setSphericalSpace,
+    // richiesta dell'utente, 2026-11-30). H3 e S3 sono le scene CURVE
+    // (sceneSpaceCurved): le loro regole sono le stesse, salvo dove e' scritto.
+    enum class SceneSpace { None, Space3D, Space4D, SpaceH3, SpaceS3 };
     SceneSpace m_sceneSpace = SceneSpace::None;
+    bool sceneSpaceCurved() const { return m_sceneSpace == SceneSpace::SpaceH3 || m_sceneSpace == SceneSpace::SpaceS3; }
+    // Il nome dello spazio nelle frasi degli avvisi: "hyperbolic", "spherical".
+    QString curvedSceneAdjective() const;
     QPushButton *m_btnScene = nullptr;
     // Lo spazio della scena avviata nella barra (3D, 4D, H³), al posto del
     // tasto Scene: il clic apre il menu del cambio di spazio.

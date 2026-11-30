@@ -135,9 +135,9 @@ bool InputHandler::dragView(bool left, bool right, float dx, float dy, bool towa
     if (m_glWidget->isPathAnimating() || !left) return false;
     // TASTO SINISTRO: Precession + Nutation
     const float sensitivity = 0.3f;
-    if (m_glWidget->dragOrbitsHyperbolicCamera()) {
-        // Scena in H3: gira il mondo attorno al centro, cielo compreso.
-        m_glWidget->orbitHyperbolicCamera(dx * sensitivity, dy * sensitivity);
+    if (m_glWidget->dragOrbitsCurvedCamera()) {
+        // Scena in H3 o in S3: gira il mondo attorno al centro, cielo compreso.
+        m_glWidget->orbitCurvedCamera(dx * sensitivity, dy * sensitivity);
     } else {
         // Il terzo argomento (Spin) resta 0.
         m_glWidget->markUserRotated();

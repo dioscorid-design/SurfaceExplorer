@@ -31,9 +31,8 @@ void InputValidator::showSceneNotice(QWidget* parent, const QString& reason, con
 }
 
 // Warning: e' un Run fallito (errorCount), e a schermo resta l'applicato.
-void InputValidator::showSceneObjectPError(QWidget* parent, bool hyperbolic, bool fromScript)
+void InputValidator::showSceneObjectPError(QWidget* parent, const QString &scene, bool fromScript)
 {
-    const QString scene = hyperbolic ? "This scene is hyperbolic, a 3D space" : "This scene is 3D";
     notify(parent, QMessageBox::Warning, "P Coordinate in a 3D Scene",
            scene + ": its objects can't have a P coordinate. "
            + (fromScript ? QString("This script gives one, as the fourth component of its vec4: make it 0.0.")

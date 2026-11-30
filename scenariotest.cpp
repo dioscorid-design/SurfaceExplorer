@@ -2244,6 +2244,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("scene-s3")) {
+        runSceneS3Scenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("scene-h3-depth")) {
         runSceneH3DepthScenario();
         finish();
@@ -4172,6 +4177,7 @@ void ScenarioTest::run()
     runMovingFrameScenarios();
     runSceneSpaceScenarios();
     runSceneH3Scenarios();
+    runSceneS3Scenarios();
     runSceneSwitchScenarios();
     runStatusBarScenarios();
     runDisabledLookScenarios();
@@ -12465,6 +12471,203 @@ void ScenarioTest::runSceneSwitchScenarios()
         check(m_mw->m_latticePanel->isHidden() && !gl->sceneLatticeShown(), QStringLiteral("scena 4D: niente reticolo"));
     }
     pressNew();
+}
+
+// LA SCENA IN S3 (richiesta dell'utente, 2026-11-30): come H3 visto da dentro,
+// con la doppia immagine (ogni oggetto si vede nei due versi del cerchio
+// massimo) e lo spazio finito. Le immagini scene-s3-*.png sono da guardare.
+void ScenarioTest::runSceneS3Scenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    using Space = MainWindow::SceneSpace;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Scena S3: avvio, camera come isometria, doppia immagine, vista da fuori, rifiuti, "
+                                  "Save, NEW =="));
+    const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
+    const QString kRM = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
+    QString torusPath, rmPath;
+    for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces) {
+        if (it.filePath.endsWith(kTorus)) torusPath = it.filePath;
+        if (it.filePath.endsWith(kRM)) rmPath = it.filePath;
+    }
+    check(!torusPath.isEmpty() && !rmPath.isEmpty(), QStringLiteral("toro e sfera in ray marching nella libreria"));
+    if (torusPath.isEmpty() || rmPath.isEmpty()) return;
+    const auto newScene = [this]() {
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+    };
+    const auto camera = [gl]() { return gl->curvedCamera() * S3::origin(); };
+    const auto distance = [&]() { return S3::distance(S3::origin(), camera()); };
+    // Il colore dello sfondo: l'angolo della scena vuota.
+    QRgb background = 0;
+    // I punti dell'immagine diversi dallo sfondo, uno ogni 4.
+    const auto drawn = [&](const QString &file) {
+        wait(300);
+        const QImage img = gl->grabFramebuffer();
+        img.save(m_outDir + QLatin1Char('/') + file);
+        int different = 0;
+        const QRgb corner = background;
+        for (int y = 0; y < img.height(); y += 4)
+            for (int x = 0; x < img.width(); x += 4)
+                if (img.pixel(x, y) != corner) ++different;
+        return different;
+    };
+
+    newScene();
+    m_mw->startScene(Space::SpaceS3);
+    m_mw->refreshSceneTime();
+    wait(300);
+    background = gl->grabFramebuffer().pixel(0, 0);
+    check(m_mw->sceneStarted() && gl->sphericalSpace() && !gl->hyperbolicSpace() && gl->curvedSpace()
+              && m_mw->isSceneEmpty() && m_mw->m_btnSceneSpace->text() == QStringLiteral("S³"),
+          QStringLiteral("S3 dopo NEW: scena avviata e vuota, nella barra S3"));
+    // IL DEFAULT: raggio kS3DefaultCurvatureRadius, la camera d'avvio a 4
+    // unita' (1 raggio), la rotella avanza di un'unita'. Il reticolo in S3 non
+    // c'e' ancora: il pannello no.
+    {
+        const double radius = GLWidget::kS3DefaultCurvatureRadius;
+        check(!m_mw->m_h3CurvatureRow->isHidden() && std::abs(gl->curvatureRadius() - radius) < 1e-9,
+              QStringLiteral("raggio di curvatura: la riga c'e', %1 di default").arg(radius));
+        check(std::abs(distance() - 4.0 / radius) < 1e-12,
+              QStringLiteral("camera d'avvio a 4 unita' dal centro (%1 raggi)").arg(distance()));
+        gl->zoomCamera(1.0f);
+        check(std::abs(distance() - 3.0 / radius) < 1e-12,
+              QStringLiteral("rotella: un'unita' verso il centro (%1 raggi)").arg(distance()));
+        gl->zoomCamera(-1.0f);
+        check(m_mw->m_latticePanel->isHidden(), QStringLiteral("il pannello del reticolo in S3 non c'e'"));
+    }
+
+    // Add to Scene del toro: entra, col ramo sferico degli shader e due immagini per draw.
+    int seenStart = 0;
+    {
+        const int before = m_popupsClosed;
+        m_mw->addShapeToScene(torusPath);
+        wait(800);
+        m_mw->selectSceneObject(1);
+        const SurfaceObject &o = *gl->m_obj;
+        const QString vs = gl->createVertexShaderSource(o.eqX, o.eqY, o.eqZ, o.eqW);
+        check(gl->objectCount() == 2 && m_popupsClosed == before && vs.contains(QLatin1String("#define SPHERICAL"))
+                  && !vs.contains(QLatin1String("#define HYPERBOLIC")) && gl->objectImageCount(o) == 2,
+              QStringLiteral("Add to Scene del toro: entra, shader con SPHERICAL, due immagini per draw"));
+        seenStart = drawn(QStringLiteral("scene-s3-torus.png"));
+        check(seenStart > 100, QStringLiteral("il toro si vede (%1 punti diversi dallo sfondo, scene-s3-torus.png)")
+                                   .arg(seenStart));
+    }
+    m_mw->selectSceneObject(0);
+    const S3::Matrix start = gl->curvedCamera();
+
+    // LA DOPPIA IMMAGINE: la camera girata di mezzo giro sul posto, il toro
+    // alle spalle a 1 raggio. Si vede davanti lo stesso, dall'altro arco del
+    // cerchio massimo, a 2 pi - 1 raggi (e dall'altro lato).
+    {
+        gl->m_s3Camera = start * S3::rotation({0.0, 1.0, 0.0}, M_PI);
+        const int behind = drawn(QStringLiteral("scene-s3-torus-behind.png"));
+        check(behind > 100, QStringLiteral("il toro alle spalle si vede davanti, dall'altro arco del cerchio massimo "
+                                           "(%1 punti, scene-s3-torus-behind.png)").arg(behind));
+        gl->m_s3Camera = start;
+    }
+    // L'ANTIPODO: la camera a pi - 0.3 raggi dal centro, che guarda verso di
+    // lui. Il toro e' vicino al suo antipodo: si vede molto piu' grande che da
+    // vicino (sin(alfa) = sin(raggio) / sin(distanza)).
+    {
+        gl->m_s3Camera = S3::translation({0.0, 0.0, M_PI - 0.3});
+        const int antipode = drawn(QStringLiteral("scene-s3-torus-antipode.png"));
+        check(antipode > seenStart, QStringLiteral("vicino all'antipodo il toro e' piu' grande che a 1 raggio (%1 punti "
+                                                   "contro %2, scene-s3-torus-antipode.png)").arg(antipode).arg(seenStart));
+        gl->m_s3Camera = start;
+    }
+    // LA VISTA DA FUORI: la stereografica, un'immagine sola.
+    {
+        gl->setProjectionMode(0);
+        const int outside = drawn(QStringLiteral("scene-s3-torus-outside.png"));
+        check(outside > 100 && gl->objectImageCount(*gl->m_objects[1]) == 1,
+              QStringLiteral("vista da fuori: il toro si vede, un'immagine sola (%1 punti, scene-s3-torus-outside.png)")
+                  .arg(outside));
+        gl->setProjectionMode(1);
+    }
+    // Il trascinamento gira il mondo attorno al centro: distanza uguale, posizione nuova.
+    {
+        const S3::Vec4 before = camera();
+        const double d0 = distance();
+        gl->orbitCurvedCamera(30.0f, 20.0f);
+        check(std::abs(distance() - d0) < 1e-12 && S3::distance(before, camera()) > 0.1,
+              QStringLiteral("trascinamento: la camera gira attorno al centro (spostata di %1)")
+                  .arg(S3::distance(before, camera())));
+    }
+    // Tasti del dock 3D: avanti oltre il centro e oltre l'antipodo, lo
+    // spazio e' finito: dopo 2 pi raggi la camera torna dov'era (il passo dei
+    // tasti e' un float: 100 passi sbagliano di ~1e-6 raggi).
+    {
+        const S3::Vec4 before = camera();
+        const float step = float(2.0 * M_PI * gl->curvatureRadius() / 100.0);
+        for (int i = 0; i < 100; ++i) gl->virtualMove(GLWidget::MoveForward, step, 0.0f);
+        check(S3::distance(before, camera()) < 1e-5,
+              QStringLiteral("avanti per 2 pi raggi: la camera torna dov'era (scarto %1)").arg(S3::distance(before, camera())));
+    }
+    // RESET View: la camera d'apertura.
+    {
+        m_mw->resetView();
+        check(S3::distance(camera(), start * S3::origin()) < 1e-12,
+              QStringLiteral("RESET View: la camera d'apertura"));
+    }
+    // Il raggio di curvatura: la camera resta a 4 unita' dal centro.
+    {
+        m_mw->m_h3CurvatureSlider->setValue(MainWindow::h3CurvatureSliderFromRadius(8.0));
+        const double radius = gl->curvatureRadius();
+        check(std::abs(radius - 8.0) < 0.1 && std::abs(distance() * radius - 4.0) < 1e-9,
+              QStringLiteral("raggio %1: la camera resta a 4 unita' (%2 raggi)").arg(radius).arg(distance()));
+        drawn(QStringLiteral("scene-s3-torus-radius-8.png"));
+        // LA CURVATURA FORTE: col raggio minimo il toro, al suo limite di
+        // grandezza, avvolge la camera. Da guardare. L'utente ha visto buchi
+        // nella superficie (triangoli mancanti, lo sfondo dentro) col raggio
+        // quasi al minimo e la camera vicino alla fascia del toro: non ancora
+        // riprodotti qui (camera lungo l'asse, sfondo a tinta unita), il
+        // problema e' accantonato (2026-11-30).
+        m_mw->m_h3CurvatureSlider->setValue(0);
+        drawn(QStringLiteral("scene-s3-torus-radius-min.png"));
+        m_mw->m_h3CurvatureSlider->setValue(MainWindow::h3CurvatureSliderFromRadius(8.0));
+    }
+    // Il ray marching in S3 non c'e' ancora: Add to Scene lo rifiuta.
+    {
+        const int before = m_popupsClosed;
+        m_mw->addShapeToScene(rmPath);
+        wait(500);
+        check(gl->objectCount() == 2 && m_popupsClosed == before + 1,
+              QStringLiteral("Add to Scene di un ray marching: un avviso, non entra"));
+    }
+    // IL SAVE: lo spazio, il raggio e la camera; riaperta, la scena e' la stessa.
+    {
+        gl->orbitCurvedCamera(-20.0f, 10.0f);
+        const S3::Matrix cam = gl->curvedCamera();
+        const double radius = gl->curvatureRadius();
+        PresetSerializer::MotionRunState run;
+        const QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("S3 Scene"), run, false);
+        const QJsonObject s3 = json.value(QStringLiteral("s3")).toObject();
+        check(json.value(QStringLiteral("space")).toString() == QStringLiteral("S3")
+                  && s3.value(QStringLiteral("camera")).toArray().size() == 16
+                  && std::abs(s3.value(QStringLiteral("curvatureRadius")).toDouble() - radius) < 1e-12,
+              QStringLiteral("Save: space S3, raggio e camera nel blocco s3"));
+        const QString path = m_outDir + QStringLiteral("/scene-s3.json");
+        {
+            QFile f(path);
+            if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(json).toJson());
+        }
+        newScene();
+        check(!gl->sphericalSpace() && !m_mw->sceneStarted(), QStringLiteral("NEW: la scena S3 finisce"));
+        double worst = 1.0;
+        if (m_mw->loadSceneFile(path)) {
+            worst = 0.0;
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j) worst = std::max(worst, std::abs(gl->curvedCamera().m[i][j] - cam.m[i][j]));
+        }
+        check(gl->sphericalSpace() && gl->objectCount() == 2 && std::abs(gl->curvatureRadius() - radius) < 1e-12
+                  && worst < 1e-12,
+              QStringLiteral("la scena S3 riaperta: spazio, oggetto, raggio e camera (scarto %1)").arg(worst));
+        drawn(QStringLiteral("scene-s3-reopened.png"));
+    }
+    newScene();
 }
 
 void ScenarioTest::runSceneH3Scenarios()

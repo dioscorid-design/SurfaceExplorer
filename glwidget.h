@@ -4,7 +4,7 @@
 #include "surfaceengine.h"
 #include "geometrybuilder.h"   // WireframeRange (intervalli per parte di mesh)
 #include "surfaceobject.h"     // i dati di un oggetto della scena
-#include "hyperbolicspace.h"   // la camera delle scene in H3
+#include "curvedspace.h"      // la camera delle scene in H3 e in S3
 
 #include <QWidget>
 #include <QRhiWidget>
@@ -360,7 +360,8 @@ public:
     // La posa di un oggetto come e' disegnato, senza la scala: rotazione della
     // scena, posizione (path compreso), rotazione propria. Euclidea e in H3.
     QMatrix4x4 objectPlacement(int index);
-    H3::Matrix hyperbolicObjectPlacement(int index);
+    Space4::Matrix curvedObjectPlacement(int index);
+    H3::Matrix hyperbolicObjectPlacement(int index) { return curvedObjectPlacement(index); }   // il nome di H3
     // IL RIFERIMENTO DI UN OGGETTO (SurfaceObject::frame): un altro oggetto,
     // fisso o mobile, anche con un riferimento suo (catene: la luna attorno alla
     // terra attorno al sole), purche' non si chiuda un ciclo.
@@ -1300,6 +1301,32 @@ public:
     void setHyperbolicSpace(bool on);
     bool hyperbolicSpace() const { return m_hyperbolic; }
     const H3::Matrix &hyperbolicCamera() const { return m_h3Camera; }
+    // SCENA SFERICA: lo spazio della scena e' S3 (sphericalspace.h), visto da
+    // dentro come H3, e la camera e' una sua isometria. La accende e la spegne
+    // MainWindow col tasto Scene. Vale tutto cio' che e' scritto qui per H3
+    // (rotella, pinch, tasti, trascinamento, path, raggio di curvatura): e' la
+    // SCENA CURVA, una sola costruzione per i due spazi (curvedspace.h). Di S3
+    // sono la doppia immagine (ogni oggetto si vede nei due versi del cerchio
+    // massimo: due istanze per draw, ramo SPHERICAL degli shader, vedi
+    // objectImageCount) e lo spazio finito: la camera non ha una distanza
+    // massima dal centro, e un raggio torna alla camera dopo 2 pi raggi.
+    void setSphericalSpace(bool on);
+    bool sphericalSpace() const { return m_spherical; }
+    // La scena e' H3 o S3.
+    bool curvedSpace() const { return m_hyperbolic || m_spherical; }
+    // LA SCENA CURVA ACCESA (H3 o S3; fuori da tutte e due, H3): la camera, la
+    // camera d'apertura, il raggio di curvatura, coi significati scritti qui
+    // sotto per H3. Le funzioni col nome di H3 restano di H3 (la 2.1 e i test
+    // le usano nelle scene H3).
+    const Space4::Matrix &curvedCamera() const { return m_spherical ? m_s3Camera : m_h3Camera; }
+    bool setCurvedCamera(const Space4::Matrix &camera);
+    Space4::Matrix curvedStartCamera() const;
+    void setCurvatureRadius(double radius);
+    double curvatureRadius() const { return 1.0 / curvedK(); }
+    // Il raggio di partenza di ogni scena S3: la camera d'avvio, a 4 unita'
+    // dal centro, sta a 1 raggio (57 gradi). Col 2 di H3 starebbe a 2 raggi,
+    // oltre l'equatore (pi / 2), dove gli oggetti tornano a ingrandirsi.
+    static constexpr double kS3DefaultCurvatureRadius = 4.0;
     // La camera di una scena H3 riaperta da file (MainWindow::applyHyperbolicSceneJson),
     // dopo il raggio di curvatura, che la riscalerebbe. Rifiuta (false) cio' che
     // non e' un'isometria o sta oltre la distanza massima dal centro. E' anche
@@ -1315,13 +1342,15 @@ public:
     // (camera -> mondo: colonne lato, alto, indietro e la posizione), in unita'
     // della scena. In H3 la posizione e' quella della carta esponenziale nel
     // centro, come per gli oggetti, e l'orientamento quello portato dal centro
-    // lungo la geodetica (hyperbolicCameraRotation): una camera che guarda il
+    // lungo la geodetica (curvedCameraRotation): una camera che guarda il
     // centro lo guarda anche nell'altro spazio, e andata e ritorno torna quella
     // di prima. In H3 la camera sta entro la distanza massima dal centro.
     // cameraPlacement: la camera di adesso, nello spazio di adesso (in R3 libera
     // o del path); hyperbolicPlacement: una camera di H3 col raggio di adesso.
     QMatrix4x4 cameraPlacement() const;
-    QMatrix4x4 hyperbolicPlacement(const H3::Matrix &camera) const;
+    QMatrix4x4 hyperbolicPlacement(const H3::Matrix &camera) const { return curvedPlacement(camera); }
+    // Lo stesso nella scena curva accesa (H3 o S3).
+    QMatrix4x4 curvedPlacement(const Space4::Matrix &camera) const;
     // IL RIFERIMENTO DELLA CAMERA DEL PATH 3D NELLE COORDINATE DELLE SUE
     // EQUAZIONI: la posa grezza (X, Y, Z, R al tempo dell'ultimo tick), prima
     // del riferimento di un oggetto (cameraPathFrame) e della scivolata
@@ -1374,8 +1403,9 @@ public:
     // R3 setEuclideanCameraPlacement); con un path della camera in corsa la sua
     // posa, riapplicata nello spazio nuovo (applyCameraPathPose), e il path continua.
     void carryCameraTo(const QMatrix4x4 &camera);
-    // In H3: la camera d'apertura del RESET View, da un riferimento.
-    void setHyperbolicStartPlacement(const QMatrix4x4 &start);
+    // In H3 (e in S3): la camera d'apertura del RESET View, da un riferimento.
+    void setHyperbolicStartPlacement(const QMatrix4x4 &start) { setCurvedStartPlacement(start); }
+    void setCurvedStartPlacement(const QMatrix4x4 &start);
     // IL RAGGIO DI CURVATURA della scena H3, in unita' della scena: le
     // lunghezze di H3 sono in raggi di curvatura, e un'unita' della scena
     // (passi della camera, posizioni e grandezze degli oggetti) ne vale
@@ -1401,7 +1431,8 @@ public:
     void setSceneLattice(bool on);
     bool sceneLattice() const { return m_sceneLattice; }
     // Si vede: acceso, in H3 o in una scena 3D (fuori dalle scene e nel 4D no).
-    bool sceneLatticeShown() const { return m_sceneLattice && (m_hyperbolic || m_scene3D); }
+    // (In S3 ancora no: il suo reticolo, il {4,3,3}, verra' dopo.)
+    bool sceneLatticeShown() const { return m_sceneLattice && (m_hyperbolic || (m_scene3D && !m_spherical)); }
     // I default di una scena nuova: spento, densita' 1, colore e spessore di
     // default, il lato di R3 come il cubo centrale col raggio di default. Da
     // MainWindow::setSceneSpace a ogni scena che comincia o finisce.
@@ -1476,18 +1507,38 @@ public:
     // parte della camera iperbolica (drag, zoom e path la muovono come in
     // prospettiva). La luce e' euclidea, sul modello.
     bool hyperbolicOutsideView() const { return m_hyperbolic && projectionMode == Ortho4D; }
+    // La vista da fuori di una scena curva: in S3 il modello e' la proiezione
+    // stereografica dall'antipodo del centro della scena (Curved::Space::
+    // toOutsideChart), tutto lo spazio tranne quel punto, con la stessa camera
+    // ortogonale. Li' ogni punto si vede una volta: niente doppia immagine.
+    bool curvedOutsideView() const { return curvedSpace() && projectionMode == Ortho4D; }
     // L'oggetto e' disegnato in H3 (shader con HYPERBOLIC, posa di
     // hyperbolicObjectMatrices): le mesh nel vertex shader, il ray marching nel
     // suo fragment (raymarch_template.txt, h3RayAt), con le stesse matrici.
     bool hyperbolicObject(const SurfaceObject &o) const {
         return m_hyperbolic && (o.engineMode == ModeParametric || o.engineMode == ModeImplicit);
     }
+    // L'oggetto e' disegnato in S3 (shader con SPHERICAL, posa di
+    // sphericalObjectMatrices): le mesh; il ray marching in S3 non c'e' ancora
+    // (MainWindow non lo fa entrare).
+    bool sphericalObject(const SurfaceObject &o) const {
+        return m_spherical && o.engineMode == ModeParametric;
+    }
+    // LA DOPPIA IMMAGINE DI S3: quante istanze ha ogni draw dell'oggetto, 2 in
+    // prospettiva (l'istanza 1 e' la luce che fa l'altro arco del cerchio
+    // massimo, surface.vert, sphericalImage), 1 altrove.
+    quint32 objectImageCount(const SurfaceObject &o) const {
+        return (sphericalObject(o) && !m_isFlatView && !curvedOutsideView()) ? 2u : 1u;
+    }
     // Il trascinamento col mouse o col dito gira il mondo (non un oggetto).
     // Anche con un oggetto fisso selezionato: ai gesti risponde come l'ambiente.
-    bool dragOrbitsHyperbolicCamera() const {
-        return m_hyperbolic && (isEnvironment(*m_obj) || m_obj->fixed);
+    bool dragOrbitsCurvedCamera() const {
+        return curvedSpace() && (isEnvironment(*m_obj) || m_obj->fixed);
     }
-    void orbitHyperbolicCamera(float dYawDeg, float dPitchDeg);
+    void orbitCurvedCamera(float dYawDeg, float dPitchDeg);
+    // I nomi di H3 (i test e la 2.1 li usano nelle scene H3).
+    bool dragOrbitsHyperbolicCamera() const { return dragOrbitsCurvedCamera(); }
+    void orbitHyperbolicCamera(float dYawDeg, float dPitchDeg) { orbitCurvedCamera(dYawDeg, dPitchDeg); }
 
     QVector3D getCameraPos() const { return m_cameraPos; }
     float getCameraYaw() const { return m_cameraYaw; }
@@ -1580,7 +1631,7 @@ public:
     SurfaceObject &gestureTarget() { return m_obj->fixed ? *m_objects.front() : *m_obj; }
     void addObjectRotation(float dPrecession, float dNutation, float dSpin) {
         addObjectRotation(gestureTarget(), dPrecession, dNutation, dSpin,
-                          m_hyperbolic ? hyperbolicCameraRotation() : QMatrix4x4());
+                          curvedSpace() ? curvedCameraRotation() : QMatrix4x4());
     }
     // `screenAxes`: le colonne sono gli assi x, y, z dello schermo nel mondo
     // (identita' = quelli del mondo, la scena euclidea e il timer delle rotazioni).
@@ -2312,6 +2363,23 @@ private:
     // La camera d'apertura col raggio di allora (hyperbolicStartCamera).
     H3::Matrix m_h3StartCamera = H3::Matrix::identity();
     double m_h3StartRadiiPerSceneUnit = 1.0 / kH3DefaultCurvatureRadius;
+    // La camera in S3 (setSphericalSpace), con gli stessi significati di
+    // quelle di H3 qui sopra: dal riferimento della camera al mondo, raggi
+    // per unita' della scena, camera d'apertura col raggio di allora.
+    bool m_spherical = false;
+    S3::Matrix m_s3Camera = S3::Matrix::identity();
+    double m_s3RadiiPerSceneUnit = 1.0 / kS3DefaultCurvatureRadius;
+    S3::Matrix m_s3StartCamera = S3::Matrix::identity();
+    double m_s3StartRadiiPerSceneUnit = 1.0 / kS3DefaultCurvatureRadius;
+    // LA SCENA CURVA ACCESA (vedi curvedCamera): lo spazio, i raggi per unita'
+    // della scena, la camera da scrivere.
+    Curved::Space curvedGeometry() const {
+        return Curved::Space(m_spherical ? Curved::Geometry::Spherical : Curved::Geometry::Hyperbolic);
+    }
+    double curvedK() const { return m_spherical ? m_s3RadiiPerSceneUnit : m_h3RadiiPerSceneUnit; }
+    Space4::Matrix &curvedCameraRef() { return m_spherical ? m_s3Camera : m_h3Camera; }
+    // La camera d'apertura della scena curva accesa, col raggio di adesso.
+    void setCurvedStart(const Space4::Matrix &start);
     // Il reticolo (setSceneLattice): gli spigoli del pezzo attorno
     // all'origine come riferimenti (H3::frameTowards, generati alla prima
     // accensione), la cella che contiene la camera (si cammina dal fotogramma
@@ -2395,45 +2463,51 @@ private:
     void drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize);
     bool createLatticePipeline();
     void releaseSceneLattice();
+    // LA SCENA CURVA (H3 o S3, la camera di curvedCamera): le costruzioni
+    // sono quelle di curvedspace.h, una volta per i due spazi.
     // Un passo nel riferimento della camera (traslazione o rotazione), a
     // destra della matrice; rifiutato se la porterebbe oltre la distanza massima.
-    void moveHyperbolicCamera(const H3::Matrix &localStep);
+    void moveCurvedCamera(const Space4::Matrix &localStep);
     // L'orientamento della camera trasportato nell'origine (la matrice che
-    // resta togliendo la traslazione), e la sua posizione nella palla di Poincare'.
-    QMatrix4x4 hyperbolicCameraRotation() const;
+    // resta togliendo la traslazione).
+    QMatrix4x4 curvedCameraRotation() const;
     // IL MONDO GIRATO DALL'AMBIENTE: le rotazioni dell'ambiente (GO)
     // girano tutta la scena attorno al centro (m_sceneRotation): in H3 anche il
     // reticolo e il cielo, che e' il bordo del mondo. Per loro la camera e' quella
     // vista dal mondo girato: rotazione della scena^-1 * camera. Gli oggetti la
-    // ricevono gia' nella loro posa (hyperbolicObjectMatrices).
-    H3::Matrix hyperbolicSceneRotation() const;
-    H3::Matrix hyperbolicWorldCamera() const;
+    // ricevono gia' nella loro posa (hyperbolicObjectMatrices, sphericalObjectMatrices).
+    Space4::Matrix curvedSceneRotation() const;
+    Space4::Matrix curvedWorldCamera() const;
     // Per il cielo: l'orientamento della camera del mondo girato, trasportato
-    // nel centro, e la sua posizione nella palla di Poincare'.
-    QMatrix4x4 hyperbolicSkyRotation() const;
+    // nel centro; in H3 la sua posizione nella palla di Poincare'.
+    QMatrix4x4 curvedSkyRotation() const;
     QVector3D hyperbolicCameraInBall() const;
-    // ORTOGONALE IN H3 (vista da fuori): la mezza altezza della finestra in
-    // coordinate della palla di Poincare' (poco piu' di 1: tutta la palla), e
-    // lo spostamento laterale della camera euclidea (x, y della camera
-    // iperbolica nella palla, nel riferimento della vista: zero se guarda il
+    // ORTOGONALE (vista da fuori): la mezza altezza della finestra in
+    // coordinate della carta di fuori (in H3 poco piu' di 1: tutta la palla di
+    // Poincare'), e lo spostamento laterale della camera euclidea (x, y della
+    // camera nella carta, nel riferimento della vista: zero se guarda il
     // centro). Una sede sola per la proiezione e il cielo.
-    float hyperbolicOrthoHalfHeight() const;
-    QVector2D hyperbolicOutsideOffset() const;
+    float curvedOrthoHalfHeight() const;
+    float hyperbolicOrthoHalfHeight() const { return curvedOrthoHalfHeight(); }   // il nome dei test di H3
+    QVector2D curvedOutsideOffset() const;
     // Il riferimento da cui si guarda: in prospettiva la camera stessa; nella
     // vista da fuori il suo orientamento trasportato nel centro della scena
-    // (la palla e' centrata li'). camera e' m_h3Camera per gli oggetti,
-    // hyperbolicWorldCamera() per reticolo e cielo.
-    H3::Matrix hyperbolicViewer(const H3::Matrix &camera) const;
-    // I PATH DELLA CAMERA in H3: la posa che il path consegna (posizione,
-    // bersaglio, alto e rollio, in unita' della scena, come per la camera
-    // euclidea) diventa la camera iperbolica. La posizione e il bersaglio sono
-    // vettori dal centro della scena, come le posizioni degli oggetti (mappa
-    // esponenziale nell'origine); la camera guarda verso il bersaglio lungo la
-    // geodetica, l'alto e' nel riferimento portato dall'origine. Entro la
-    // distanza massima dal centro.
-    void setHyperbolicCameraLookAt(const QVector3D &pos, const QVector3D &target, const QVector3D &up, float rollDeg);
+    // (la carta e' centrata li'). camera e' curvedCamera() per gli oggetti,
+    // curvedWorldCamera() per reticolo e cielo.
+    Space4::Matrix curvedViewer(const Space4::Matrix &camera) const;
+    // I PATH DELLA CAMERA nella scena curva: la posa che il path consegna
+    // (posizione, bersaglio, alto e rollio, in unita' della scena, come per la
+    // camera euclidea) diventa la camera dello spazio. La posizione e il
+    // bersaglio sono vettori dal centro della scena, come le posizioni degli
+    // oggetti (mappa esponenziale nell'origine); la camera guarda verso il
+    // bersaglio lungo la geodetica, l'alto e' nel riferimento portato
+    // dall'origine. Entro la distanza massima dal centro (Curved::lookAtCamera).
+    void setCurvedCameraLookAt(const QVector3D &pos, const QVector3D &target, const QVector3D &up, float rollDeg);
+    void setHyperbolicCameraLookAt(const QVector3D &pos, const QVector3D &target, const QVector3D &up, float rollDeg) {
+        setCurvedCameraLookAt(pos, target, up, rollDeg);
+    }
     // La stessa camera, senza scriverla (framePathPose).
-    H3::Matrix hyperbolicLookAtMatrix(const QVector3D &pos, const QVector3D &target, const QVector3D &up,
+    Space4::Matrix curvedLookAtMatrix(const QVector3D &pos, const QVector3D &target, const QVector3D &up,
                                       float rollDeg) const;
     // La posa di un oggetto in H3 per l'UBO. L'isometria che porta il suo
     // centro nel riferimento della camera (camera^-1 * rotazione della scena *
@@ -2443,6 +2517,13 @@ private:
     // dello spessore dei tubi (va in u_mvMatrix).
     // Il vertex shader (HYPERBOLIC, hyperbolicPoint) fa il resto.
     void hyperbolicObjectMatrices(SurfaceObject &o, QMatrix4x4 &local, QMatrix4x4 &lorentz);
+    // La posa di un oggetto in S3 per l'UBO. Niente scomposizione: in S3 le
+    // coordinate non superano 1 e il prodotto in float non perde cifre.
+    // `local` = rotazione e scala dell'oggetto in raggi di curvatura (va in
+    // u_mMatrix), `view` = l'isometria che porta il suo centro nel riferimento
+    // di chi guarda, intera (va in u_mvMatrix; l'immagine 1 la cambia di segno
+    // nello shader). Il vertex shader (SPHERICAL, sphericalPoint) fa il resto.
+    void sphericalObjectMatrices(SurfaceObject &o, QMatrix4x4 &local, QMatrix4x4 &view);
     QVector4D m_cameraPos4D = QVector4D(0.0f, 0.0f, 4.0f, 4.0f);
     QVector4D m_observerPos = QVector4D(0.0f, 0.0f, 0.0f, 4.0f);
     // QUOTA DEL PIANO DI SEZIONE (sotto-tab Cross Section): il valore di p a cui
@@ -2497,7 +2578,7 @@ private:
     float m_rawPathRoll = 0.0f;
     QVector3D m_framedSetPos, m_framedSetTarget, m_framedSetUp;
     float m_framedSetRoll = 0.0f;
-    H3::Matrix m_framedSetH3 = H3::Matrix::identity();
+    Space4::Matrix m_framedSetCurved = Space4::Matrix::identity();
     // La posa del path 3D in camera (vista e, in H3, camera iperbolica), nel
     // riferimento se c'e'. fromTick: dal tick del path (avanza la scivolata
     // d'avvio); false dalla ripresa al render.
@@ -2518,14 +2599,14 @@ private:
     std::function<bool()> m_pathReshapeGate;
     // Un riferimento della camera (cameraPlacement) come camera di H3, col
     // raggio di adesso, entro la distanza massima dal centro.
-    H3::Matrix hyperbolicCameraFromPlacement(const QMatrix4x4 &placement) const;
+    Space4::Matrix curvedCameraFromPlacement(const QMatrix4x4 &placement) const;
     // CIO' CHE PRECEDE LA POSA DI UN OGGETTO nel suo modello: la rotazione della
     // scena data dall'ambiente, poi le pose dei suoi riferimenti (SurfaceObject::
     // frame), dal piu' lontano, come sono ORA (path e GO compresi). Euclideo, in
     // H3, e la sola rotazione (per riportare uno spostamento visto a schermo
     // nelle coordinate dell'oggetto).
     QMatrix4x4 placementPrefix(SurfaceObject &o);
-    H3::Matrix hyperbolicPlacementPrefix(SurfaceObject &o);
+    Space4::Matrix curvedPlacementPrefix(SurfaceObject &o);
     QQuaternion placementRotation(const SurfaceObject &o) const;
     // I riferimenti di o, dal piu' lontano al piu' vicino (vuota senza).
     std::vector<SurfaceObject *> frameChain(const SurfaceObject &o) const;
@@ -2558,7 +2639,7 @@ private:
     // IL CENTRO DI UN OGGETTO NEL RIFERIMENTO DI CHI GUARDA, come lo disegna
     // il vertex shader: in euclideo il punto della vista (m_view per la posa,
     // objectPlacement) con w = 1; in H3 il punto dell'iperboloide nel
-    // riferimento di hyperbolicViewer (la camera, o la palla nella vista da
+    // riferimento di curvedViewer (la camera, o la palla nella vista da
     // fuori), in double: vicino all'infinito il float perde la profondita'.
     // Una sede per lo spostamento col mouse e per la sua verifica (scenario
     // object-drag).
@@ -2571,13 +2652,13 @@ private:
     // Un punto del riferimento di chi guarda a schermo: la carta del vertex
     // shader e la proiezione. Falso dietro la camera.
     bool viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const;
-    // I due casi di H3 di dragSceneOnScreen, con lo spostamento in NDC.
-    bool panHyperbolicCamera(double ndcX, double ndcY);
-    bool panHyperbolicOutsideView(double ndcX, double ndcY);
-    // In H3 la scena segue l'ambiente anche senza oggetti: la scena e' il
-    // mondo, col reticolo e il cielo (hyperbolicWorldCamera).
+    // I due casi della scena curva (H3, S3) di dragSceneOnScreen, con lo spostamento in NDC.
+    bool panCurvedCamera(double ndcX, double ndcY);
+    bool panCurvedOutsideView(double ndcX, double ndcY);
+    // In H3 e in S3 la scena segue l'ambiente anche senza oggetti: la scena
+    // e' il mondo, col reticolo e il cielo (curvedWorldCamera).
     bool sceneFollowsEnvironment(const SurfaceObject &o) const {
-        return (m_objects.size() > 1 || m_hyperbolic) && isEnvironment(o);
+        return (m_objects.size() > 1 || curvedSpace()) && isEnvironment(o);
     }
     bool isObjectRotating(const SurfaceObject &o) const {
         return o.rotating && rotationTimer && rotationTimer->isActive();

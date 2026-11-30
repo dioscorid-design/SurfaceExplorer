@@ -1551,7 +1551,7 @@ void MainWindow::setupStatusBar()
     m_btnScene->setFont(fontBold);
     connect(m_btnScene, &QPushButton::clicked, this, &MainWindow::showSceneSpaceMenu);
     ui->statusbar->addWidget(m_btnScene);
-    // A scena avviata lo spazio (3D, 4D, H³): un tasto piatto come Scene, il
+    // A scena avviata lo spazio (3D, 4D, H³, S³): un tasto piatto come Scene, il
     // clic apre il menu del cambio di spazio (switchSceneSpace).
     m_btnSceneSpace = new QPushButton(QString(), this);
     m_btnSceneSpace->setFlat(true);

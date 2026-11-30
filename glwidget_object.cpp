@@ -103,9 +103,14 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // Lorentz verso la camera, u_mvpMatrix = la sola proiezione. Le legge il
     // vertex shader compilato con HYPERBOLIC (stessa condizione, hyperbolicObject);
     // o.model resta quello euclideo per chi lo usa sulla CPU.
+    // IN S3 lo stesso, con la vista intera (sphericalObjectMatrices) e lo
+    // shader compilato con SPHERICAL (sphericalObject).
     QMatrix4x4 m = o.model;
     if (!m_isFlatView && hyperbolicObject(o)) {
         hyperbolicObjectMatrices(o, m, mv);
+        mvp = rhi()->clipSpaceCorrMatrix() * m_projection;
+    } else if (!m_isFlatView && sphericalObject(o)) {
+        sphericalObjectMatrices(o, m, mv);
         mvp = rhi()->clipSpaceCorrMatrix() * m_projection;
     }
 
@@ -152,8 +157,8 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     m_uboData.dummyZero.setW(rigid ? 0.0f : pathOffset(o).w());
     m_uboData.projMode = projectionMode;
     m_uboData.renderMode = o.renderMode;
-    // In H3 niente luce 4D: la luce e' quella iperbolica (MainWindow::selectedRotates4D).
-    m_uboData.lightingMode = (is4DActive(o) && !hyperbolicObject(o)) ? m_lightingMode4D : 0;
+    // In H3 e in S3 niente luce 4D: la luce e' quella dello spazio (MainWindow::selectedRotates4D).
+    m_uboData.lightingMode = (is4DActive(o) && !hyperbolicObject(o) && !sphericalObject(o)) ? m_lightingMode4D : 0;
     m_uboData.useSpecular = o.isSpecularEnabled ? 1 : 0;
 
     m_uboData.isFlat = m_isFlatView ? 1 : 0;
@@ -1021,6 +1026,10 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
     // (dominio + u_meshIndex) selezionato via dynamic offset. Con una
     // parte sola il loop fa un solo giro sul blocco 0: identico a prima.
     QRhiShaderResourceBindings *srb = o.bindingsDyn ? o.bindingsDyn : o.bindings;
+    // LA DOPPIA IMMAGINE DI S3: ogni draw della mesh (superficie, bordo,
+    // wireframe) con due istanze, la seconda e' l'altro arco del cerchio
+    // massimo (surface.vert, sphericalImage). Altrove una, come sempre.
+    const quint32 images = objectImageCount(o);
     const std::vector<MeshPart> &parts = o.engine->getMeshParts();
 
     // Una parte e' in wireframe se la sua modalita' EFFICACE e' 2.
@@ -1062,7 +1071,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
             cb->setVertexInput(0, 1, &borderBinding, o.borderIbo,
                                r.indexOffset * sizeof(unsigned int),
                                QRhiCommandBuffer::IndexUInt32);
-            cb->drawIndexed(r.indexCount, 1, 0, r.vertexOffset);
+            cb->drawIndexed(r.indexCount, images, 0, r.vertexOffset);
         }
     }
 
@@ -1094,7 +1103,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
                 cb->setVertexInput(0, 1, &vbufBinding, o.ibo,
                                    p.indexOffset * sizeof(unsigned int),
                                    QRhiCommandBuffer::IndexUInt32);
-                cb->drawIndexed(p.indexCount, 1, 0, p.vertexOffset);
+                cb->drawIndexed(p.indexCount, images, 0, p.vertexOffset);
             };
 
             // Mesh singola (o mesh custom senza parti): percorso storico,
@@ -1103,7 +1112,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
                 const QRhiCommandBuffer::DynamicOffset ofs(0, 0);
                 cb->setShaderResources(o.bindingsDyn ? o.bindingsDyn : o.bindings, 1, &ofs);
                 cb->setVertexInput(0, 1, &vbufBinding, o.ibo, 0, QRhiCommandBuffer::IndexUInt32);
-                cb->drawIndexed(o.indexCount);
+                cb->drawIndexed(o.indexCount, images);
             };
 
             const bool multi = (parts.size() > 1);
@@ -1267,7 +1276,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
                 const QRhiCommandBuffer::DynamicOffset ofs(0, 0);
                 cb->setShaderResources(srb, 1, &ofs);
                 cb->setVertexInput(0, 1, &vbufBinding, o.wireframeIbo, 0, QRhiCommandBuffer::IndexUInt32);
-                cb->drawIndexed(o.wireframeIndexCount);
+                cb->drawIndexed(o.wireframeIndexCount, images);
             } else {
                 for (const WireframeRange &r : o.wireframeRanges) {
                     if (r.indexCount <= 0) continue;
@@ -1285,7 +1294,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
                     cb->setVertexInput(0, 1, &vbufBinding, o.wireframeIbo,
                                        r.indexOffset * sizeof(unsigned int),
                                        QRhiCommandBuffer::IndexUInt32);
-                    cb->drawIndexed(r.indexCount);
+                    cb->drawIndexed(r.indexCount, images);
                 }
             }
             }
@@ -1310,7 +1319,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
             cb->setVertexInput(0, 1, &borderBinding, o.borderWireIbo,
                                r.wireIndexOffset * sizeof(unsigned int),
                                QRhiCommandBuffer::IndexUInt32);
-            cb->drawIndexed(r.wireIndexCount, 1, 0, r.vertexOffset);
+            cb->drawIndexed(r.wireIndexCount, images, 0, r.vertexOffset);
         }
         }
     }

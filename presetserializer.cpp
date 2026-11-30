@@ -973,10 +973,13 @@ QJsonObject PresetSerializer::buildSceneJson(const QString &name, const MotionRu
     // MainWindow::loadSceneFile. Prima H3 non c'era: una scena H3 si scriveva
     // "3D" (sceneIs4D falso) e si riapriva euclidea (segnalato dall'utente, 11-11).
     const bool h3 = m_mainWindow->m_sceneSpace == MainWindow::SceneSpace::SpaceH3;
-    scene["space"] = h3 ? "H3" : m_mainWindow->sceneIs4D() ? "4D" : "3D";
+    const bool s3 = m_mainWindow->m_sceneSpace == MainWindow::SceneSpace::SpaceS3;
+    scene["space"] = h3 ? "H3" : s3 ? "S3" : m_mainWindow->sceneIs4D() ? "4D" : "3D";
     // LO STATO DI H3, della scena e non dell'ambiente (MainWindow::hyperbolicSceneJson).
-    // Lo rimette MainWindow::applyHyperbolicSceneJson.
+    // Lo rimette MainWindow::applyHyperbolicSceneJson. Quello di S3 allo
+    // stesso modo (sphericalSceneJson, applySphericalSceneJson).
     if (h3) scene["h3"] = m_mainWindow->hyperbolicSceneJson();
+    if (s3) scene["s3"] = m_mainWindow->sphericalSceneJson();
     // IL RETICOLO DI UNA SCENA 3D ({4,3,4}, MainWindow::flatSceneJson): solo
     // acceso, cosi' una scena 3D senza reticolo resta scritta come prima. Lo
     // rimette MainWindow::applyFlatSceneJson.

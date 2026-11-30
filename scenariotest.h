@@ -332,6 +332,9 @@ private:
     void runSceneH3Scenarios();
     // In coda a scene-h3: la profondita' lontano dalla camera (z-fighting).
     void runSceneH3DepthScenario();
+    // La scena in S3 (avvio, camera, doppia immagine, antipodo, vista da
+    // fuori, rifiuti, Save). Da sola: --scenario-only scene-s3.
+    void runSceneS3Scenarios();
     // 2.0: il cambio di spazio di una scena avviata, 3D <-> H3 (oggetti,
     // shader, camera, stato di H3, rifiuti, path, Save). Da sola:
     // --scenario-only scene-switch.
