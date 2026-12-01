@@ -2,7 +2,7 @@
 // un pad come il DualSense muove la vista e l'oggetto come il mouse (vedi
 // InputHandler::handleGamepad). Qui lo stato del pad e il suo passo; il
 // backend della piattaforma sta in gamepad_backend.mm (GameController su
-// macOS, iPadOS e iOS; altrove per ora nessun pad).
+// macOS, iPadOS e iOS; SDL3 su Linux; altrove per ora nessun pad).
 //
 // IL PASSO. Con un pad collegato un timer a ~60 Hz legge il backend, ripulisce
 // lo stato (zona morta, curva) ed emette stepped(dt); senza pad il timer e'

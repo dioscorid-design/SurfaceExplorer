@@ -649,8 +649,9 @@ if(NOT APPLE)
 endif()
 
 # --- IL PAD (gamepad.h) ---
-# Su macOS, iPadOS e iOS il backend e' il framework GameController; altrove il
-# .mm e' il solo ripiego senza pad e va compilato come C++, come sopra.
+# Su macOS, iPadOS e iOS il backend e' il framework GameController. Altrove il
+# .mm va compilato come C++, come sopra: su Linux usa SDL3 se c'e' (Fedora:
+# sudo dnf install SDL3-devel), altrimenti resta il ripiego senza pad.
 target_sources(SurfaceExplorer PRIVATE
     gamepad_backend.mm
 )
@@ -658,4 +659,14 @@ if(APPLE)
     target_link_libraries(SurfaceExplorer PRIVATE "-framework GameController")
 else()
     set_source_files_properties(gamepad_backend.mm PROPERTIES LANGUAGE CXX)
+    if(UNIX AND NOT ANDROID)
+        find_package(SDL3 CONFIG QUIET)
+        if(SDL3_FOUND)
+            target_link_libraries(SurfaceExplorer PRIVATE SDL3::SDL3)
+            target_compile_definitions(SurfaceExplorer PRIVATE SE_GAMEPAD_SDL3)
+            message(STATUS "Pad: SDL3 ${SDL3_VERSION}")
+        else()
+            message(WARNING "SDL3 non trovato: l'app si compila SENZA il supporto del pad")
+        endif()
+    endif()
 endif()
