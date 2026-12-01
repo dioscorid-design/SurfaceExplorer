@@ -1525,6 +1525,12 @@ void MainWindow::setupStatusBar()
     m_btnProjection->setFont(fontBold);
     connect(m_btnProjection, &QPushButton::clicked, this, &MainWindow::toggleProjection);
 
+    // 2.1: LA GUIDA LIBERA, accanto a Perspective (setupDrive la collega):
+    // tastiera e mouse, e sui dispositivi a tocco gli stick sulla vista.
+    m_btnDrive = new QPushButton("DRIVE", this);
+    m_btnDrive->setFlat(true);
+    m_btnDrive->setFont(fontBold);
+
     m_btnRec = new QPushButton("REC", this);
     m_btnRec->setFlat(true);
     m_btnRec->setFont(fontBold);
@@ -1544,6 +1550,7 @@ void MainWindow::setupStatusBar()
     ui->statusbar->addWidget(m_btnNew);
     ui->statusbar->addWidget(m_btnResetView);
     ui->statusbar->addWidget(m_btnProjection);
+    ui->statusbar->addWidget(m_btnDrive);
     // 2.0: lo spazio della scena, sempre occupato: il tasto Scene o, a scena
     // avviata, 3D/4D e selettore (refreshSceneSlot).
     m_btnScene = new QPushButton("Scene", this);
@@ -1578,7 +1585,7 @@ void MainWindow::setupStatusBar()
     // mostrava a scena avviata: il valore accanto al cursore dice la stessa cosa.
     m_sceneTimeBox = new QWidget(this);
     m_sceneTimeBox->setToolTip(QStringLiteral(
-        "T, the time of the environment's camera motion (its path or its rotations). "
+        "T, the time of the environment's camera motion (its path, its rotations or the recorded DRIVE flight). "
         "Drag to bring the motion to that time."));
     auto *timeRow = new QHBoxLayout(m_sceneTimeBox);
     timeRow->setContentsMargins(6, 0, 6, 0);

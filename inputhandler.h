@@ -4,12 +4,17 @@
 #include <QObject>
 #include <QPoint>
 #include <QPointF>
+#include <QElapsedTimer>
+#include <QHash>
 
 class GLWidget;
 class QMouseEvent;
 class QTouchEvent;
 class QWheelEvent;
 class QEvent;
+class QTouchEvent;
+class QKeyEvent;
+struct DriveControls;
 struct GamepadState;
 
 class InputHandler : public QObject
@@ -28,6 +33,10 @@ public:
     // niente da segnalare con userMovedView().
     bool handleWheel(QWheelEvent* event);
     bool handleTouch(QEvent* event);
+    // I TASTI DELLA GUIDA LIBERA (GLWidget::driveActive): true = il tasto e'
+    // suo (anche la ripetizione automatica, che non cambia nulla), e non va
+    // oltre. Fuori dalla guida la tastiera non tocca la vista.
+    bool handleKey(QKeyEvent* event, bool pressed);
     // true = il gesto del mouse appena concluso ha davvero MOSSO la vista
     // (rotazione oltre la deadzone, rotazione o pan 2D). Gemello di
     // takeTouchMovedView. Vale solo per un gesto INIZIATO sulla vista: un
@@ -59,6 +68,12 @@ public:
     static constexpr float kPadWheelPerSecond = 480.0f;
 
 private:
+    // I comandi della guida, se e' accesa (GLWidget::driveActive).
+    DriveControls* driveControls() const;
+    // IL TOCCO DELLA GUIDA: gli stick, i tastini e il doppio tocco
+    // (DriveControls). Ogni dito ha il suo ruolo dal momento in cui si appoggia.
+    void handleDriveTouch(QTouchEvent* event, DriveControls* c);
+    void releaseDriveTouches(DriveControls* c);
     // IL TRASCINAMENTO, da chiunque venga (mouse, pad): (dx, dy) pixel della
     // vista coi tasti dati, Maiuscole per `towardW`. `clickPending`: per il
     // mouse il sinistro non e' ancora uscito dalla deadzone del clic (in 2D
@@ -72,6 +87,23 @@ private:
     bool wheelView(float delta, bool continuous);
 
     GLWidget* m_glWidget;
+    // La guida: dove sono stati premuti il sinistro (cloche) e il destro (rollio).
+    QPointF m_drivePress;
+    QPointF m_driveRollPress;
+    // Le dita sulla vista a guida accesa: che cosa comanda ciascuna (stick
+    // sinistro, destro, o un tastino), dove si e' appoggiata e quando, e se si
+    // e' mossa (un tocco breve e fermo conta per il doppio tocco).
+    struct DriveTouch {
+        int role = -1;          // kDriveLeft, kDriveRight, o kDriveButton + tastino
+        QPointF pressPos;
+        qint64 pressMs = 0;
+        bool moved = false;
+    };
+    static constexpr int kDriveLeft = 0, kDriveRight = 1, kDriveButton = 10;
+    QHash<int, DriveTouch> m_driveTouches;
+    QElapsedTimer m_driveTouchClock;
+    qint64 m_driveLastTapMs = -1;
+    QPointF m_driveLastTapPos;
 
     // Stato Mouse. In virgola mobile: il trackpad da' posizioni frazionarie, e
     // la differenza troncata dall'ultima posizione arrotondata perdeva i passi

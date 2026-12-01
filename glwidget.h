@@ -24,6 +24,10 @@
 #include <QPointer>
 
 class InputHandler;
+struct DriveControls;
+struct DriveProbe;
+struct DrivePlacedCollider;
+struct DriveCollider;
 class Gamepad;
 class SurfaceEngine;
 
@@ -1380,6 +1384,51 @@ public:
     bool pathReshapeActive() const { return m_pathReshapeGate && m_pathReshapeGate(); }
     // dx, dy: pixel del trascinamento; per la rotella dy e' il suo angleDelta.
     void requestPathReshape(PathReshapeGesture gesture, float dx, float dy) { emit pathReshapeRequested(gesture, dx, dy); }
+
+    // LA GUIDA LIBERA (2.1, cameradrive.h). A DRIVE acceso (il cancello, che
+    // decide MainWindow) InputHandler scrive i comandi del mouse e dei tasti in
+    // `controls`, invece di girare la scena; CameraDrive li legge a ogni passo.
+    // Esc chiede di spegnerla (driveExitRequested).
+    void setDriveControls(DriveControls *controls, std::function<bool()> gate)
+    {
+        m_driveControls = controls;
+        m_driveGate = std::move(gate);
+    }
+    bool driveActive() const { return m_driveControls && m_driveGate && m_driveGate(); }
+    DriveControls *driveControls() const { return m_driveControls; }
+    void requestDriveExit() { emit driveExitRequested(); }
+    // GLI URTI DELLA GUIDA (glwidget_drive.cpp, drivecollision.h): dove arriva la
+    // camera, sfera di raggio `radius`, che da `from` vuole spostarsi di `move`,
+    // scivolando sulle superfici lette dalla sonda; *contact = ha toccato. E la
+    // distanza della superficie piu' vicina (scenari).
+    QVector3D slideDriveCamera(const QVector3D &from, const QVector3D &move, float radius,
+                               bool *contact = nullptr) const;
+    float driveSurfaceDistance(const QVector3D &p) const;
+    // In H3: lo spostamento della camera `camera` nel suo riferimento (raggi di
+    // curvatura), scivolando sulle superfici; e la distanza della superficie piu'
+    // vicina dalla camera di adesso, in unita' della scena (scenari).
+    QVector3D slideDriveCameraH3(const H3::Matrix &camera, const QVector3D &step, bool *contact = nullptr);
+    float driveSurfaceDistanceH3();
+    // I TASTINI A TOCCO della guida sulla vista (CameraDrive::touchButtonRect):
+    // quanti ce ne sono (0 = nessuno, 2 su e giu', 4 anche W). Li disegna
+    // MainWindow; il tocco li trova qui (InputHandler), perche' su iOS un widget
+    // figlio della vista il tocco non lo riceve.
+    void setDriveTouchButtons(int count) { m_driveTouchButtons = count; }
+    int driveTouchButtons() const { return m_driveTouchButtons; }
+    // Gli urti ci sono su questo dispositivo: la sonda e' un compute shader.
+    bool driveCollisionsAvailable() const;
+    // La camera e' della guida: i piani near/far non seguono piu' la sola
+    // distanza dal centro della scena (render), che volando vicino al centro
+    // stringeva il far fino a tagliare gli oggetti a qualche unita'.
+    void setDriveCamera(bool on) { if (m_driveCamera != on) { m_driveCamera = on; update(); } }
+    void resetDriveCarry();   // la guida riparte: nessuna posa di prima (driveCarry)
+    // La camera di H3 scritta dalla guida (non e' quella d'apertura, che resta).
+    void setDriveHyperbolicCamera(const H3::Matrix &camera);
+    // Oltre questa distanza dal centro (in raggi) la camera di H3 non va.
+    static double maxHyperbolicCameraDistance();
+    // La W dell'osservatore 4D (e della camera 4D, che fuori dal path 4D
+    // coincide), come i tasti P+/P-: va nell'UBO, la mesh non cambia.
+    void setObserverW(float w) { m_observerPos.setW(w); m_cameraPos4D.setW(w); update(); }
     // La camera libera euclidea (posizione, yaw, pitch, roll) e il suo
     // riferimento, nei due versi. La camera libera non arriva dappertutto: il
     // suo alto e' (-sin roll, cos roll, 0), nel piano xy, quindi guardando in
@@ -1956,6 +2005,8 @@ signals:
     // AUTOMATICO (advanceRotationsBy) e quindi non distingue chi ha mosso cosa.
     // MainWindow lo usa per marcare il lavoro non salvato.
     void userMovedView();
+    // Esc a DRIVE acceso (InputHandler): MainWindow spegne la guida.
+    void driveExitRequested();
     // Un gesto del mouse sulla traiettoria del path (PathReshapeGesture, vedi
     // requestPathReshape).
     void pathReshapeRequested(int gesture, float dx, float dy);
@@ -2005,6 +2056,12 @@ protected:
     void wheelEvent(QWheelEvent *event) override;
     bool event(QEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    // I tasti della guida (InputHandler::handleKey); gli altri proseguono. Il
+    // focus perso li rilascia tutti: un tasto lasciato fuori dalla vista
+    // resterebbe premuto per sempre.
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
 
 public slots:
     void rebuildBackgroundShader(bool isTextureMode, const QString &customCode = "");
@@ -2597,6 +2654,32 @@ private:
                                      float rollDeg);
     // Chi permette di modellare la traiettoria col mouse: vedi setPathReshapeGate.
     std::function<bool()> m_pathReshapeGate;
+    // La guida libera: i comandi, chi li accende, e se la camera e' sua (vedi setDriveControls).
+    DriveControls *m_driveControls = nullptr;
+    std::function<bool()> m_driveGate;
+    bool m_driveCamera = false;
+    int m_driveTouchButtons = 0;
+    bool m_driveNoCompute = false;   // i test: come un dispositivo senza compute shader
+    int m_driveProbeBuildBudget = 1; // sonde da compilare in questo fotogramma (runDriveProbe)
+    // La sonda degli urti (glwidget_drive.cpp): accesa con la camera della guida
+    // e gli urti; nel render, dopo runObjectCompute; liberata con l'oggetto.
+    bool driveCollisionsOn() const;
+    QRhiResourceUpdateBatch *runDriveProbe(SurfaceObject &o, QRhiCommandBuffer *cb,
+                                           QRhiResourceUpdateBatch *resourceUpdates);
+    QRhiResourceUpdateBatch *runDriveFieldProbe(SurfaceObject &o, QRhiCommandBuffer *cb,
+                                                QRhiResourceUpdateBatch *resourceUpdates);   // le implicite
+    bool buildDriveProbePipeline(SurfaceObject &o, DriveProbe &probe);
+    void setDriveProbeBindings(SurfaceObject &o, DriveProbe &probe);
+    void releaseDriveProbe(SurfaceObject &o);
+    std::vector<DrivePlacedCollider> driveColliders() const;   // quelli delle superfici in scena, letti dal vertex di adesso
+    bool driveColliderUsable(const SurfaceObject &o) const;
+    // La camera nello spazio del modello dell'oggetto, e quante unita' della
+    // scena vale un'unita' del modello (R3 e H3).
+    bool driveCameraInModel(SurfaceObject &o, QVector3D *cam, float *unit);
+    float driveH3Radius() const;
+    // `step`: il passo della guida, che legge e aggiorna la posa di prima (driveCarry).
+    std::vector<DrivePlacedCollider> driveKleinColliders(const H3::Matrix &camera, float reach,
+                                                         std::vector<DriveCollider> &store, bool step = false);
     // Un riferimento della camera (cameraPlacement) come camera di H3, col
     // raggio di adesso, entro la distanza massima dal centro.
     Space4::Matrix curvedCameraFromPlacement(const QMatrix4x4 &placement) const;

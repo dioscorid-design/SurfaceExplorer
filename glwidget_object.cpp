@@ -12,6 +12,7 @@
 // Tappa 1b: i blocchi sono quelli di render(), spostati cosi' come erano.
 
 #include "glwidget.h"
+#include "cameradrive.h"   // la guida libera (2.1): il near del ray marching
 
 #include <QColor>
 #include <algorithm>
@@ -230,6 +231,7 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     m_uboData.u_marcherMode = o.hybridMarcher ? 1.0f : 0.0f;
     // Dove comincia la marcia (UboData::u_rayNear).
     m_uboData.u_rayNear = kRayMarchNear;
+    if (m_driveCamera) m_uboData.u_rayNear = CameraDrive::kMarcherNear;   // la guida libera (2.1)
 
     // Raggio del tubo (sotto-tab Tubes): uniform anche lui, lo slider dello
     // spessore e' immediato.

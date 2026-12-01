@@ -18,6 +18,7 @@
 #include "glwidget.h"
 #include "scenestate.h"
 #include "camerapaths.h"
+class CameraDrive;
 #include "pathreshape.h"
 #include "texturecode.h"
 #include "libraryfolders.h"
@@ -1175,6 +1176,46 @@ private:
     // (EXC_BAD_ACCESS in QBindingStorage::registerDependency).
     CameraPaths *m_paths = nullptr;
     bool pathRunning(CameraPaths::Path p) const { return m_paths && m_paths->isRunning(p); }
+
+    // LA GUIDA LIBERA (2.1, cameradrive.h, mainwindow_drive.cpp). Il tasto
+    // DRIVE nella barra di stato, accanto a Perspective, la accende e la
+    // spegne (anche Esc sulla vista, e il master STOP). E' il terzo moto della
+    // camera dell'ambiente, esclusivo col path e con le rotazioni
+    // dell'ambiente: accenderla li ferma (in una scena gli altri oggetti
+    // continuano), e un Departure o un GO dell'ambiente la congedano col suo
+    // volo (releaseDriveCamera), come una scena nuova. Spenta tiene la camera
+    // come un path fermo: il cursore T e il RESET muovono il volo registrato.
+    CameraDrive *m_drive = nullptr;
+    QPushButton *m_btnDrive = nullptr;
+    QLabel *m_driveHud = nullptr;       // l'indicatore sulla vista (non entra nei video)
+    // GLI STICK E I TASTINI A TOCCO sulla vista (iPhone, iPad, Android): li
+    // disegna un pannello trasparente, il tocco lo gestisce InputHandler.
+    QWidget *m_driveTouchOverlay = nullptr;
+    bool m_driveTouchUiForced = false;  // i test li accendono anche sul desktop
+    // Accesa dalla vista esterna di H3: si vola in prospettiva, e spegnendo si torna fuori.
+    bool m_driveLeftOutsideView = false;
+    bool driveTouchUi() const;
+    bool driveRunning() const;
+    bool driveOwnsCamera() const;
+    void setupDrive();
+    void onDriveClicked();
+    void startDrive();
+    void stopDrive();
+    // I PULSANTI A SCATTO del pad nella guida (onGamepadButton li passa qui
+    // per primi): Triangle accende e spegne DRIVE, anche da fuori; a guida
+    // accesa Circle la spegne, la croce su e giu' raddoppia o dimezza le
+    // velocita', gli altri non fanno niente (i tenuti li legge
+    // DriveControls::setPad). true = il pulsante e' della guida.
+    bool handleDrivePadButton(GamepadButton button);
+    void releaseDriveCamera();
+    void refreshDriveButton();
+    void refreshDriveHud();
+    // Verso W si va dove vanno i tasti P+/P- del dock 4D.
+    bool driveMovesW() const;
+    // Il volo di un record o di una scena (LibraryItem::driveFlight): la
+    // camera all'inizio del volo, e col moto "drive" la guida riparte, come
+    // il path di un record.
+    void applyDriveFlight(const LibraryItem &d);
 
     // LA TRAIETTORIA DEI PATH DELLA CAMERA MODELLATA COL MOUSE (pathreshape.h).
     // Col tasto MOUSE: PATH (seconda riga dei dock dei path, accanto a RESET),

@@ -1,9 +1,12 @@
 #include "inputhandler.h"
 #include "glwidget.h"
 #include "surfaceengine.h"
+#include "cameradrive.h"
 #include "gamepad.h"
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
+#include <algorithm>
 #include <cmath>
 
 InputHandler::InputHandler(GLWidget* parentWidget)
@@ -12,9 +15,57 @@ InputHandler::InputHandler(GLWidget* parentWidget)
     m_isClickCandidate = false;
 }
 
+DriveControls* InputHandler::driveControls() const
+{
+    return m_glWidget->driveActive() ? m_glWidget->driveControls() : nullptr;
+}
+
+namespace {
+// LA CLOCHE DELLA GUIDA: lo scostamento in pixel dal punto premuto, in frazioni
+// del raggio (CameraDrive::kStickRadius, o kTouchStickRadius per gli stick a
+// tocco), con una zona morta di 4 pixel al centro (la mano non sta mai ferma
+// del tutto) e il pieno oltre il raggio.
+float stickAxis(qreal pixels, float radius = CameraDrive::kStickRadius)
+{
+    constexpr float kDeadZone = 4.0f;
+    const float d = float(pixels);
+    if (std::abs(d) <= kDeadZone) return 0.0f;
+    const float v = (d - std::copysign(kDeadZone, d)) / (radius - kDeadZone);
+    return std::clamp(v, -1.0f, 1.0f);
+}
+
+// Il comando tenuto da un tastino a tocco (nessuno per quello degli urti, che
+// non si tiene: lo scatta il tocco, handleDriveTouch).
+bool *touchButtonControl(DriveControls *c, int button)
+{
+    switch (button) {
+    case CameraDrive::TouchSpeedUp:   return &c->throttleUp;
+    case CameraDrive::TouchSpeedDown: return &c->throttleDown;
+    case CameraDrive::TouchWPlus:    return &c->wPlus;
+    case CameraDrive::TouchWMinus:   return &c->wMinus;
+    default:                         return nullptr;
+    }
+}
+}
+
 void InputHandler::handleMousePress(QMouseEvent* event)
 {
     m_lastMousePos = event->position();
+
+    // LA GUIDA LIBERA: il sinistro prende la cloche, il destro il rollio, dal
+    // punto premuto. Niente gesto della vista: la camera la muove la guida.
+    if (DriveControls* c = driveControls()) {
+        if (event->button() == Qt::LeftButton) {
+            c->stick = true;
+            c->stickX = c->stickY = 0.0f;
+            m_drivePress = event->position();
+        } else if (event->button() == Qt::RightButton) {
+            c->rollStick = true;
+            c->rollX = 0.0f;
+            m_driveRollPress = event->position();
+        }
+        return;
+    }
 
     // Inizio del gesto: solo il PRIMO tasto premuto lo apre (un secondo tasto
     // durante un trascinamento lo prosegue, non ne azzera l'esito).
@@ -32,6 +83,19 @@ void InputHandler::handleMousePress(QMouseEvent* event)
 
 void InputHandler::handleMouseRelease(QMouseEvent* event)
 {
+    // La guida: la cloche lasciata torna al centro.
+    if (DriveControls* c = driveControls()) {
+        if (event->button() == Qt::LeftButton) {
+            c->stick = false;
+            c->stickX = c->stickY = 0.0f;
+        } else if (event->button() == Qt::RightButton) {
+            c->rollStick = false;
+            c->rollX = 0.0f;
+        }
+        if (event->buttons() == Qt::NoButton) m_mouseGestureActive = false;
+        return;
+    }
+
     // Release ORFANO (il press non e' arrivato qui): non chiude nessun gesto
     // della vista. Senza questa guardia in 2D un m_isClickCandidate rimasto
     // vero dall'ultimo clic ruotava la texture di 90 gradi.
@@ -53,6 +117,18 @@ void InputHandler::handleMouseRelease(QMouseEvent* event)
 
 void InputHandler::handleMouseMove(QMouseEvent* event)
 {
+    // La guida: la cloche (sinistro) e il rollio (destro) seguono lo
+    // scostamento dal punto premuto.
+    if (DriveControls* c = driveControls()) {
+        if (c->stick) {
+            c->stickX = stickAxis(event->position().x() - m_drivePress.x());
+            c->stickY = stickAxis(event->position().y() - m_drivePress.y());
+        }
+        if (c->rollStick) c->rollX = stickAxis(event->position().x() - m_driveRollPress.x());
+        m_lastMousePos = event->position();
+        return;
+    }
+
     const float dx = float(event->position().x() - m_lastMousePos.x());
     const float dy = float(event->position().y() - m_lastMousePos.y());
 
@@ -150,6 +226,17 @@ bool InputHandler::dragView(bool left, bool right, float dx, float dy, bool towa
 
 bool InputHandler::handleTouch(QEvent* e)
 {
+    // LA GUIDA A TOCCO: le dita sono stick e tastini, la scena non gira.
+    if (DriveControls* c = driveControls()) {
+        if (e->type() == QEvent::TouchCancel) {
+            releaseDriveTouches(c);
+            return true;
+        }
+        if (e->type() == QEvent::TouchBegin || e->type() == QEvent::TouchUpdate || e->type() == QEvent::TouchEnd) {
+            handleDriveTouch(static_cast<QTouchEvent*>(e), c);
+            return true;
+        }
+    }
     if (e->type() != QEvent::TouchBegin &&
         e->type() != QEvent::TouchUpdate &&
         e->type() != QEvent::TouchEnd) {
@@ -273,7 +360,18 @@ bool InputHandler::handleTouch(QEvent* e)
 
 bool InputHandler::handleWheel(QWheelEvent* event)
 {
-    return wheelView(float(event->angleDelta().y()), false);
+    const float delta = float(event->angleDelta().y());
+    if (delta == 0) return false;
+
+    // La guida: la rotella e' l'acceleratore (uno scatto = 120). Non e' uno
+    // zoom: la vista mossa la segnala la guida (CameraDrive::userDrove). La
+    // coda d'inerzia del trackpad (ScrollMomentum, dopo aver alzato le dita)
+    // non conta: continuava ad accelerare da sola.
+    if (DriveControls* c = driveControls()) {
+        if (event->phase() != Qt::ScrollMomentum) c->wheelSteps += delta / 120.0f;
+        return false;
+    }
+    return wheelView(delta, false);
 }
 
 bool InputHandler::wheelView(float delta, bool continuous)
@@ -308,8 +406,146 @@ bool InputHandler::wheelView(float delta, bool continuous)
     return false;
 }
 
+bool InputHandler::handleKey(QKeyEvent* event, bool pressed)
+{
+    DriveControls* c = driveControls();
+    if (!c) return false;
+    bool* key = nullptr;
+    switch (event->key()) {
+    case Qt::Key_W:     key = &c->throttleUp; break;
+    case Qt::Key_S:     key = &c->throttleDown; break;
+    case Qt::Key_A:
+    case Qt::Key_Left:  key = &c->yawLeft; break;
+    case Qt::Key_D:
+    case Qt::Key_Right: key = &c->yawRight; break;
+    case Qt::Key_Up:    key = &c->pitchUp; break;
+    case Qt::Key_Down:  key = &c->pitchDown; break;
+    case Qt::Key_Q:     key = &c->rollLeft; break;
+    case Qt::Key_E:     key = &c->rollRight; break;
+    case Qt::Key_R:     key = &c->liftUp; break;
+    case Qt::Key_F:     key = &c->liftDown; break;
+    case Qt::Key_X:     key = &c->wPlus; break;
+    case Qt::Key_Z:     key = &c->wMinus; break;
+    case Qt::Key_Space: key = &c->brake; break;
+    case Qt::Key_Shift: key = &c->boost; break;
+    case Qt::Key_Escape:
+        if (pressed && !event->isAutoRepeat()) m_glWidget->requestDriveExit();
+        return true;
+    // C: gli urti con le superfici accesi o spenti (DriveControls::collisions).
+    case Qt::Key_C:
+        if (pressed && !event->isAutoRepeat()) c->toggleCollisions();
+        return true;
+    // + e -: tutte le velocita' per due o a meta' (anche = per il + senza
+    // Maiuscole delle tastiere americane, e il tastierino).
+    case Qt::Key_Plus:
+    case Qt::Key_Equal:
+    case Qt::Key_Minus:
+        if (pressed && !event->isAutoRepeat()) {
+            c->scaleSpeeds(event->key() != Qt::Key_Minus);
+        }
+        return true;
+    default:
+        return false;
+    }
+    // La ripetizione automatica (premuto/rilasciato a raffica, su macOS) non
+    // cambia lo stato: il tasto e' premuto finche' non si rilascia davvero.
+    if (!event->isAutoRepeat()) *key = pressed;
+    return true;
+}
+
+void InputHandler::releaseDriveTouches(DriveControls* c)
+{
+    for (auto it = m_driveTouches.constBegin(); it != m_driveTouches.constEnd(); ++it)
+        if (bool* held = touchButtonControl(c, it->role - kDriveButton)) *held = false;
+    m_driveTouches.clear();
+    c->touchLeft = c->touchRight = false;
+    c->touchLeftX = c->touchLeftY = c->touchRightX = c->touchRightY = 0.0f;
+}
+
+void InputHandler::handleDriveTouch(QTouchEvent* event, DriveControls* c)
+{
+    if (!m_driveTouchClock.isValid()) m_driveTouchClock.start();
+    const qint64 now = m_driveTouchClock.elapsed();
+    const QSizeF view = m_glWidget->size();
+    // Un tocco breve e fermo; due a poca distanza di tempo e di spazio sono il
+    // doppio tocco che frena.
+    constexpr qint64 kTapMs = 250, kDoubleTapMs = 350;
+    constexpr qreal kTapMove = 12.0, kDoubleTapDistance = 50.0;
+    for (const QEventPoint &p : event->points()) {
+        const int id = p.id();
+        const QPointF pos = p.position();
+        if (p.state() == QEventPoint::Pressed) {
+            DriveTouch t;
+            t.pressPos = pos;
+            t.pressMs = now;
+            const int button = CameraDrive::touchButtonAt(pos, view, m_glWidget->driveTouchButtons());
+            bool taken = false;
+            for (const DriveTouch &other : std::as_const(m_driveTouches)) {
+                if (other.role == (pos.x() < view.width() / 2.0 ? kDriveLeft : kDriveRight)) taken = true;
+            }
+            if (button >= 0) {
+                t.role = kDriveButton + button;
+                if (bool* held = touchButtonControl(c, button)) *held = true;
+                if (button == CameraDrive::TouchCollisions) c->toggleCollisions();
+            } else if (!taken && pos.x() < view.width() / 2.0) {
+                t.role = kDriveLeft;
+                c->touchLeft = true;
+                c->touchLeftOrigin = pos;
+                c->touchLeftX = c->touchLeftY = 0.0f;
+            } else if (!taken) {
+                t.role = kDriveRight;
+                c->touchRight = true;
+                c->touchRightOrigin = pos;
+                c->touchRightX = c->touchRightY = 0.0f;
+            }
+            // Il secondo tocco di un doppio tocco (sugli stick, non sui tastini).
+            if (button < 0 && m_driveLastTapMs >= 0 && now - m_driveLastTapMs < kDoubleTapMs
+                && QLineF(pos, m_driveLastTapPos).length() < kDoubleTapDistance) {
+                c->brakeTap = true;
+                m_driveLastTapMs = -1;
+            }
+            m_driveTouches.insert(id, t);
+            continue;
+        }
+        auto it = m_driveTouches.find(id);
+        if (it == m_driveTouches.end()) continue;
+        DriveTouch &t = it.value();
+        if (QLineF(pos, t.pressPos).length() > kTapMove) t.moved = true;
+        if (p.state() == QEventPoint::Released) {
+            if (t.role == kDriveLeft) {
+                c->touchLeft = false;
+                c->touchLeftX = c->touchLeftY = 0.0f;
+            } else if (t.role == kDriveRight) {
+                c->touchRight = false;
+                c->touchRightX = c->touchRightY = 0.0f;
+            } else if (bool* held = touchButtonControl(c, t.role - kDriveButton)) {
+                *held = false;
+            }
+            if ((t.role == kDriveLeft || t.role == kDriveRight) && !t.moved && now - t.pressMs < kTapMs) {
+                m_driveLastTapMs = now;
+                m_driveLastTapPos = pos;
+            }
+            m_driveTouches.erase(it);
+            continue;
+        }
+        // Il dito si muove: lo stick segue lo scostamento dal punto d'appoggio.
+        if (t.role == kDriveLeft) {
+            c->touchLeftX = stickAxis(pos.x() - t.pressPos.x(), CameraDrive::kTouchStickRadius);
+            c->touchLeftY = stickAxis(pos.y() - t.pressPos.y(), CameraDrive::kTouchStickRadius);
+        } else if (t.role == kDriveRight) {
+            c->touchRightX = stickAxis(pos.x() - t.pressPos.x(), CameraDrive::kTouchStickRadius);
+            c->touchRightY = stickAxis(pos.y() - t.pressPos.y(), CameraDrive::kTouchStickRadius);
+        }
+    }
+    // Fine del tocco: nessun dito resta, qualunque cosa abbia perso l'evento.
+    if (event->type() == QEvent::TouchEnd) releaseDriveTouches(c);
+}
+
 bool InputHandler::handleGamepad(const GamepadState& pad, float dt)
 {
+    // LA GUIDA LIBERA: il pad e' un suo comando (DriveControls::setPad), non gira la vista.
+    if (DriveControls* c = driveControls()) { c->setPad(pad); return false; }
+
     // Gli stick come trascinamenti di (dx, dy) pixel in questo passo: y del
     // pad verso l'alto, dello schermo verso il basso. Uno stick fermo non
     // trascina niente (la zona morta l'ha gia' azzerato).

@@ -167,6 +167,7 @@ qt_add_executable(SurfaceExplorer
     mainwindow_equations.cpp
     mainwindow_run.cpp
     mainwindow_motion.cpp
+    mainwindow_drive.cpp
     mainwindow_texture.cpp
     mainwindow_render.cpp
     mainwindow_script.cpp
@@ -179,6 +180,10 @@ qt_add_executable(SurfaceExplorer
     docsearch.h
     camerapaths.cpp
     camerapaths.h
+    cameradrive.cpp
+    cameradrive.h
+    drivecollision.cpp
+    drivecollision.h
     pathreshape.cpp
     pathreshape.h
     texturecode.cpp
@@ -199,6 +204,7 @@ qt_add_executable(SurfaceExplorer
     # --- RENDERING & GL ---
     glwidget.cpp
     glwidget_object.cpp
+    glwidget_drive.cpp
     glwidget.h
     surfaceobject.h
     geometrybuilder.cpp
@@ -610,6 +616,7 @@ if((CMAKE_BUILD_TYPE STREQUAL "Debug" OR SE_SELF_TESTS) AND NOT ANDROID AND NOT 
         clocktest.cpp
         scenariotest.h
         scenariotest.cpp
+        scenariotest_drive.cpp
         imagetest.h
         imagetest.cpp
         testactivity.h
@@ -640,6 +647,10 @@ target_sources(SurfaceExplorer PRIVATE
 if(NOT APPLE)
     set_source_files_properties(securitybookmark.mm PROPERTIES LANGUAGE CXX)
 endif()
+
+# 2.1: la guida libera. I test condivisi con la 2.0 la riconoscono da qui (il
+# triangolo del pad e' DRIVE, non la proiezione).
+target_compile_definitions(SurfaceExplorer PRIVATE SE_DRIVE)
 
 # --- IL PAD (gamepad.h) ---
 # Su macOS, iPadOS e iOS il backend e' il framework GameController; altrove il

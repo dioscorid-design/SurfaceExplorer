@@ -342,6 +342,9 @@ void MainWindow::advanceSceneBy(double dt, bool selectedGeoFlow)
         m_paths->advance(p, float(dt * 1000.0 / std::max(1, m_paths->interval(p))));
         break;   // uno solo: i due path sono esclusivi
     }
+    // La guida libera, esclusiva coi path: lo stesso passo del tick dal vivo
+    // (CameraDrive::advance), senza comandi.
+    if (driveRunning()) m_drive->advance(dt, /*live=*/false);
     // Rotazioni: lo stesso predicato del tick live (rotationTimer in corsa e
     // almeno un GO acceso) e la stessa cinematica (advanceRotationsBy, ogni
     // oggetto col suo GO). FUORI dalla catena dei path: in una scena gli
@@ -362,6 +365,13 @@ void MainWindow::seekSceneTime(float target)
     std::optional<CameraPaths::Path> path = cameraPath();
     if (!gl || m_isRecording) return;
     target = std::max(0.0f, target);
+    // La camera della guida libera: il volo registrato al tempo T.
+    if (driveOwnsCamera()) {
+        m_drive->seekTo(target);
+        m_sceneTimeReached = std::max(m_sceneTimeReached, target);
+        refreshSceneTime();
+        return;
+    }
     // Path e rotazioni dell'ambiente si escludono: il cursore muove quello che ha
     // la camera. Un path scritto e fermo con il GO acceso (cameraPath() lo
     // restituisce lo stesso, e' l'ultimo moto avviato) non conta: muove la rotazione.
@@ -428,10 +438,11 @@ void MainWindow::refreshSceneTimeSlider()
     const float t = gl->sceneTime();
     m_sceneTimeReached = std::max(m_sceneTimeReached, t);
     // Il cursore muove il moto della camera dell'ambiente: un path, o le sue
-    // rotazioni, ANCHE A MOTO FERMO: dopo STOP serve a riavvolgere (decisione
-    // dell'utente, 2026-11-22; per un giro era stato spento a moto fermo, ed
-    // era sbagliato). Spento solo senza un moto da muovere e durante il REC.
-    m_sceneTimeSlider->setEnabled((cameraPath().has_value() || gl->objectHasRotationSpeed(0))
+    // rotazioni, o il volo della guida libera, ANCHE A MOTO FERMO: dopo STOP
+    // serve a riavvolgere (decisione dell'utente, 2026-11-22; per un giro era
+    // stato spento a moto fermo, ed era sbagliato). Spento solo senza un moto
+    // da muovere e durante il REC.
+    m_sceneTimeSlider->setEnabled((cameraPath().has_value() || gl->objectHasRotationSpeed(0) || driveOwnsCamera())
                                   && !m_isRecording);
     // Le finestre contano su T: senza un moto della camera T non corre.
     // Un oggetto fisso e' sempre in scena: niente finestra.
@@ -821,6 +832,9 @@ void MainWindow::switchSceneSpace(SceneSpace space)
         }
         stopEnvironment4DMotions();
     }
+    // Il volo della guida libera e' scritto nello spazio di prima: la camera
+    // resta dov'e' (la porta carryCameraTo), il volo no.
+    releaseDriveCamera();
     // La camera di adesso e quella d'apertura, nello spazio di partenza (in R3
     // quella esatta, se la Framing libera non la sapeva dire).
     const QMatrix4x4 camera = gl->cameraPlacement();
@@ -1321,6 +1335,8 @@ bool MainWindow::loadSceneFile(const QString &path)
         // Il reticolo di una scena 3D, se il file lo ha (solo acceso).
         if (!scene4D) applyFlatSceneJson(root.value(QStringLiteral("r3")).toObject());
     }
+    // 2.1: il volo della guida libera dell'ambiente, nello spazio della scena.
+    applyDriveFlight(env);
     refreshObjectsUi();
     // Il messaggio della scena: ambiente e oggetti, ciascuno col suo nome.
     showComposedObjectsHint();
@@ -1348,6 +1364,8 @@ void MainWindow::resetToSingleObject()
 {
     GLWidget *gl = ui->glWidget;
     if (m_loadingAsObject) return;
+    // Una scena nuova: il volo della guida libera era di quella di prima.
+    releaseDriveCamera();
     setSceneSpace(SceneSpace::None);
     if (gl->objectCount() <= 1) return;
     selectSceneObject(0);
@@ -2602,7 +2620,7 @@ void MainWindow::refreshPathControls()
 bool MainWindow::sceneTimeCanRun() const
 {
     return hasPath4DInput() || hasPath3DInput()
-           || (ui->glWidget && ui->glWidget->objectHasRotationSpeed(0));
+           || (ui->glWidget && ui->glWidget->objectHasRotationSpeed(0)) || driveOwnsCamera();
 }
 
 void MainWindow::refreshSceneSlot()
