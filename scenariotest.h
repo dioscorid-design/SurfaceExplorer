@@ -343,7 +343,7 @@ private:
     void runDisabledLookScenarios();
     void runScenePathScenarios();
     void runSceneSeekScenarios();
-    // La guida libera (2.1, scenariotest_drive.cpp).
+    // La guida libera (scenariotest_drive.cpp).
     void runDriveScenarios();
     void runDriveFlightFileScenarios();
     void runDriveTouchScenarios();

@@ -1,4 +1,4 @@
-// drivecollision.h - GLI URTI DELLA GUIDA LIBERA (2.1): la camera non
+// drivecollision.h - GLI URTI DELLA GUIDA LIBERA: la camera non
 // attraversa le superfici, ci scivola sopra.
 //
 // LA SUPERFICIE COME LA VEDE L'URTO. La CPU non sa dove sta una superficie

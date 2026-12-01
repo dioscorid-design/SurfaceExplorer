@@ -1,4 +1,4 @@
-// mainwindow_drive.cpp - MainWindow: la guida libera (2.1). Il tasto DRIVE
+// mainwindow_drive.cpp - MainWindow: la guida libera. Il tasto DRIVE
 // della barra di stato, l'esclusivita' con gli altri moti della camera e
 // l'indicatore sulla vista. Il volo e' CameraDrive (cameradrive.h); i suoi
 // ganci nel resto di MainWindow (master, RESET, cursore T, passo del REC,
@@ -105,6 +105,11 @@ private:
 };
 } // namespace
 
+bool MainWindow::driveAvailable() const
+{
+    return m_drive && ui->glWidget && !ui->glWidget->isFlatView() && m_sceneSpace != SceneSpace::SpaceS3;
+}
+
 bool MainWindow::driveRunning() const { return m_drive && m_drive->isOn(); }
 
 bool MainWindow::driveOwnsCamera() const { return m_drive && m_drive->ownsCamera(); }
@@ -175,7 +180,7 @@ void MainWindow::onDriveClicked()
 void MainWindow::startDrive()
 {
     GLWidget *gl = ui->glWidget;
-    if (!m_drive || !gl || gl->isFlatView() || driveRunning()) return;
+    if (!driveAvailable() || driveRunning()) return;
     // Il moto della camera dell'ambiente e' uno: si fermano il path e le
     // rotazioni dell'ambiente (con una superficie sola, le sue). In una scena
     // gli altri oggetti continuano coi loro moti.
@@ -266,8 +271,8 @@ void MainWindow::refreshDriveButton()
     if (!m_btnDrive) return;
     const bool on = driveRunning();
     m_btnDrive->setText(on ? QStringLiteral("STOP DRIVE") : QStringLiteral("DRIVE"));
-    // In vista 2D la scena non c'e': si guida la texture.
-    m_btnDrive->setEnabled(ui->glWidget && !ui->glWidget->isFlatView());
+    // In vista 2D la scena non c'e': si guida la texture. In S3 il volo non c'e' ancora.
+    m_btnDrive->setEnabled(driveAvailable());
 }
 
 void MainWindow::refreshDriveHud()
@@ -367,7 +372,8 @@ void MainWindow::refreshDriveHud()
 
 void MainWindow::applyDriveFlight(const LibraryItem &d)
 {
-    if (!m_drive || d.driveFlight.isEmpty() || !ui->glWidget) return;
+    // In S3 nessun volo (driveAvailable); in vista 2D si', la camera e' pronta per il 3D.
+    if (!m_drive || d.driveFlight.isEmpty() || !ui->glWidget || m_sceneSpace == SceneSpace::SpaceS3) return;
     // Di un altro spazio (un volo di H3 in un record fuori da una scena) o un
     // file guasto: nessun volo, la camera e' quella salvata.
     if (!m_drive->loadJson(d.driveFlight)) return;

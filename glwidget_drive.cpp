@@ -1,4 +1,4 @@
-// glwidget_drive.cpp - GLWidget: gli urti della guida libera (2.1). La sonda
+// glwidget_drive.cpp - GLWidget: gli urti della guida libera. La sonda
 // che rilegge dalla GPU le superfici come le disegna, e lo scivolamento della
 // camera fra loro. La geometria dell'urto e' in drivecollision.h; il passo
 // della guida che la usa e' CameraDrive::appendStep.

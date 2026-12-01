@@ -1177,7 +1177,7 @@ private:
     CameraPaths *m_paths = nullptr;
     bool pathRunning(CameraPaths::Path p) const { return m_paths && m_paths->isRunning(p); }
 
-    // LA GUIDA LIBERA (2.1, cameradrive.h, mainwindow_drive.cpp). Il tasto
+    // LA GUIDA LIBERA (cameradrive.h, mainwindow_drive.cpp). Il tasto
     // DRIVE nella barra di stato, accanto a Perspective, la accende e la
     // spegne (anche Esc sulla vista, e il master STOP). E' il terzo moto della
     // camera dell'ambiente, esclusivo col path e con le rotazioni
@@ -1195,6 +1195,9 @@ private:
     // Accesa dalla vista esterna di H3: si vola in prospettiva, e spegnendo si torna fuori.
     bool m_driveLeftOutsideView = false;
     bool driveTouchUi() const;
+    // Si puo' accendere: non in vista 2D (la texture), non in una scena S3
+    // (il volo conosce R3, 4D e H3; la camera sferica non ancora).
+    bool driveAvailable() const;
     bool driveRunning() const;
     bool driveOwnsCamera() const;
     void setupDrive();

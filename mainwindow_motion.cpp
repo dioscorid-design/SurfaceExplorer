@@ -74,7 +74,7 @@ void MainWindow::setupMotionDocks()
     });
     // Il mouse sulla traiettoria a path in corsa, e i RESET accanto ai Departure.
     setupPathReshape();
-    // La guida libera (2.1, mainwindow_drive.cpp).
+    // La guida libera (mainwindow_drive.cpp).
     setupDrive();
 
     m_scene.pathViewMode4D = ModeTangential;
@@ -327,7 +327,7 @@ void MainWindow::runReset(bool askWhenBoth)
         resetSelectedObject();
         return;
     }
-    // LA CAMERA E' DELLA GUIDA LIBERA (2.1), accesa o spenta: come col path
+    // LA CAMERA E' DELLA GUIDA LIBERA, accesa o spenta: come col path
     // qui sotto, i moti senza domande, e la camera all'inizio del volo
     // (resetMotions). Prima della scena vuota: un volo in una scena senza
     // oggetti ha comunque da dove ripartire.

@@ -19805,34 +19805,7 @@ void ScenarioTest::runGamepadScenarios()
     if (loadSurface(kSphere)) {
         gl->setProjectionMode(1);
         wait(200);
-        // Triangle e' il tasto della proiezione (che gira fra le sue modalita'):
-        // stesso passo di un clic; durante il REC niente. Nella 2.1 (SE_DRIVE)
-        // e' DRIVE: lo prova la sezione drive.
-#ifndef SE_DRIVE
-        const QString proj0 = m_mw->m_btnProjection->text();
-        pressButton(GamepadButton::Triangle);
-        const QString proj1 = m_mw->m_btnProjection->text();
-        m_mw->m_isRecording = true;
-        pressButton(GamepadButton::Triangle);
-        const QString projRec = m_mw->m_btnProjection->text();
-        m_mw->m_isRecording = false;
-        for (int k = 0; k < 4 && m_mw->m_btnProjection->text() != proj0; ++k) {
-            m_mw->m_btnProjection->click();
-            wait(200);
-        }
-        m_mw->m_btnProjection->click();
-        wait(200);
-        const QString byClick = m_mw->m_btnProjection->text();
-        for (int k = 0; k < 4 && m_mw->m_btnProjection->text() != proj0; ++k) {
-            m_mw->m_btnProjection->click();
-            wait(200);
-        }
-        gl->setProjectionMode(1);
-        wait(200);
-        check(proj1 != proj0 && proj1 == byClick && projRec == proj1,
-              QStringLiteral("\u25B3 e' il tasto della proiezione: %1 -> %2, come un clic (%3); durante il REC "
-                             "niente (%4)").arg(proj0, proj1, byClick, projRec));
-#endif
+        // Triangle e' DRIVE: lo prova la sezione drive.
 
         // Square: l'inquadratura d'apertura, dopo uno zoom col pad.
         const QVector3D open = gl->getCameraPos();

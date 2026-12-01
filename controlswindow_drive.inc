@@ -1,4 +1,4 @@
-// controlswindow_drive.inc - Le figure della guida libera (DRIVE, 2.1) per le
+// controlswindow_drive.inc - Le figure della guida libera (DRIVE) per le
 // finestre dei comandi (ControlsWindow). Solo nel ramo drive: la include
 // controlswindow.cpp dentro il suo namespace anonimo, dopo i suoi disegni
 // (mouse, dita, stick, frecce, camera), che qui si riusano; la cerca

@@ -213,7 +213,7 @@ struct UboData {
     // DOVE COMINCIA LA MARCIA DEL RAY MARCHING, in unita' del modello lungo il
     // raggio: piu' vicino alla camera la superficie non si cerca e non si
     // disegna. Fuori dalla guida libera e' il valore storico 0.3
-    // (GLWidget::kRayMarchNear); la guida della 2.1, che porta la camera
+    // (GLWidget::kRayMarchNear); la guida libera, che porta la camera
     // vicino alle superfici, lo accorcia. Uniform, cosi' il cambio non
     // ricompila. Secondo posto di _pad4: il blocco resta di 512 byte.
     // Dichiarato in ENTRAMBI gli shader parametrici (regola Adreno, vedi
@@ -1320,8 +1320,8 @@ public:
     bool curvedSpace() const { return m_hyperbolic || m_spherical; }
     // LA SCENA CURVA ACCESA (H3 o S3; fuori da tutte e due, H3): la camera, la
     // camera d'apertura, il raggio di curvatura, coi significati scritti qui
-    // sotto per H3. Le funzioni col nome di H3 restano di H3 (la 2.1 e i test
-    // le usano nelle scene H3).
+    // sotto per H3. Le funzioni col nome di H3 restano di H3 (la guida libera e i
+    // test le usano nelle scene H3).
     const Space4::Matrix &curvedCamera() const { return m_spherical ? m_s3Camera : m_h3Camera; }
     bool setCurvedCamera(const Space4::Matrix &camera);
     Space4::Matrix curvedStartCamera() const;
@@ -1385,7 +1385,7 @@ public:
     // dx, dy: pixel del trascinamento; per la rotella dy e' il suo angleDelta.
     void requestPathReshape(PathReshapeGesture gesture, float dx, float dy) { emit pathReshapeRequested(gesture, dx, dy); }
 
-    // LA GUIDA LIBERA (2.1, cameradrive.h). A DRIVE acceso (il cancello, che
+    // LA GUIDA LIBERA (cameradrive.h). A DRIVE acceso (il cancello, che
     // decide MainWindow) InputHandler scrive i comandi del mouse e dei tasti in
     // `controls`, invece di girare la scena; CameraDrive li legge a ogni passo.
     // Esc chiede di spegnerla (driveExitRequested).
@@ -1585,7 +1585,7 @@ public:
         return curvedSpace() && (isEnvironment(*m_obj) || m_obj->fixed);
     }
     void orbitCurvedCamera(float dYawDeg, float dPitchDeg);
-    // I nomi di H3 (i test e la 2.1 li usano nelle scene H3).
+    // I nomi di H3 (i test e la guida libera li usano nelle scene H3).
     bool dragOrbitsHyperbolicCamera() const { return dragOrbitsCurvedCamera(); }
     void orbitHyperbolicCamera(float dYawDeg, float dPitchDeg) { orbitCurvedCamera(dYawDeg, dPitchDeg); }
 

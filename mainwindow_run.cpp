@@ -1927,7 +1927,7 @@ MainWindow::MasterActivity MainWindow::masterActivity() const
         a.objectPathAvailable = gl->objectPathCanRun(gl->selectedObject());
         a.objectPathRunning = gl->isObjectPathRunning(gl->selectedObject());
     }
-    // LA GUIDA LIBERA (2.1): quando ha la camera, il moto della camera e' lei.
+    // LA GUIDA LIBERA: quando ha la camera, il moto della camera e' lei.
     if (driveOwnsCamera()) {
         a.cameraAvailable = true;
         a.cameraRunning = driveRunning();

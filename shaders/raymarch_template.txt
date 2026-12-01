@@ -44,7 +44,7 @@ layout(std140, binding=0) uniform SceneUBO {
     float u_globalTexture; float u_wireHalfWidth; float u_wireViewW; float u_wireViewH;
     float u_captureVerticalScale;
     // Dove comincia la marcia, in unita' del modello (0.3 fuori dalla guida
-    // libera della 2.1, che lo accorcia): vedi UboData::u_rayNear.
+    // libera, che lo accorcia): vedi UboData::u_rayNear.
     float u_rayNear;
 } ubuf;
 

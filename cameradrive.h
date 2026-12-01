@@ -1,4 +1,4 @@
-// cameradrive.h - LA GUIDA LIBERA (2.1): la camera vola nella scena a sei gradi
+// cameradrive.h - LA GUIDA LIBERA: la camera vola nella scena a sei gradi
 // di liberta' (avanti, su/giu', beccheggio, imbardata, rollio, e verso W nel
 // 4D), comandata da tastiera e mouse, con l'inerzia di un veicolo. Funziona con
 // una superficie sola e nelle scene, in R3 e in H3.

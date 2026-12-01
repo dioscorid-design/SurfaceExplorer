@@ -574,6 +574,13 @@ void MainWindow::setSceneSpace(SceneSpace space)
         ui->glWidget->setHyperbolicSpace(space == SceneSpace::SpaceH3);
         ui->glWidget->setSphericalSpace(space == SceneSpace::SpaceS3);
     }
+    // In S3 la guida libera non c'e' (driveAvailable): spenta, e il volo dello
+    // spazio di prima congedato.
+    if (space == SceneSpace::SpaceS3) {
+        stopDrive();
+        releaseDriveCamera();
+    }
+    refreshDriveButton();
     if (m_h3CurvatureRow) {
         m_h3CurvatureRow->setVisible(curved(space));
         m_h3CurvatureRow->setToolTip(QStringLiteral(
@@ -1335,7 +1342,7 @@ bool MainWindow::loadSceneFile(const QString &path)
         // Il reticolo di una scena 3D, se il file lo ha (solo acceso).
         if (!scene4D) applyFlatSceneJson(root.value(QStringLiteral("r3")).toObject());
     }
-    // 2.1: il volo della guida libera dell'ambiente, nello spazio della scena.
+    // Il volo della guida libera dell'ambiente, nello spazio della scena.
     applyDriveFlight(env);
     refreshObjectsUi();
     // Il messaggio della scena: ambiente e oggetti, ciascuno col suo nome.

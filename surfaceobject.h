@@ -430,7 +430,7 @@ struct SurfaceObject
     QRhiReadbackResult sharedEdgeSamplesResult;
     int sharedEdgeReadbacks = 0;
 
-    // La sonda degli urti della guida libera (2.1, drivecollision.h), e il
+    // La sonda degli urti della guida libera (drivecollision.h), e il
     // vertex da cui nasce: quello della superficie senza il bordo (anche per i
     // tubi e le mesh custom, a differenza di sharedEdgeSource).
     std::shared_ptr<DriveProbe> driveProbe;

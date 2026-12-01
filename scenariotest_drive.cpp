@@ -1,6 +1,5 @@
-// scenariotest_drive.cpp - Gli scenari della guida libera (2.1): sezione
-// "drive" di ScenarioTest. In un file suo: la 2.1 differisce dalla 2.0 solo
-// per la guida, e cosi' la fusione da v2 di scenariotest.cpp resta pulita.
+// scenariotest_drive.cpp - Gli scenari della guida libera: sezione "drive"
+// di ScenarioTest, in un file suo.
 #include "scenariotest.h"
 
 #include "mainwindow.h"
@@ -39,7 +38,7 @@ void ScenarioTest::runDriveScenarios()
     GLWidget *gl = m_mw->ui->glWidget;
     Ui::MainWindow *ui = m_mw->ui;
     m_lines.append(QString());
-    m_lines.append(QStringLiteral("== Guida libera (2.1): DRIVE, comandi, volo registrato (RESET, cursore T, passo del REC), "
+    m_lines.append(QStringLiteral("== Guida libera: DRIVE, comandi, volo registrato (RESET, cursore T, passo del REC), "
                                   "esclusivita' coi moti della camera, scene, H3, 4D =="));
     const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
     const QString kSphere = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json");
@@ -402,8 +401,35 @@ void ScenarioTest::runDriveScenarios()
         // Di nuovo la prospettiva, come le prove che seguono si aspettano.
         for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Perspective4D; ++k) m_mw->toggleProjection();
     }
+
+    // --- S3: la guida non c'e' (ancora, driveAvailable) -----------------------
+    // Accesa sulla scena vuota, una scena S3 la spegne e ne congeda il volo; li'
+    // ne' il tasto ne' il triangolo del pad la riaccendono.
+    {
+        pressNew();
+        m_mw->m_btnDrive->click();
+        c.throttleUp = true;
+        fly(30);
+        c.throttleUp = false;
+        const bool flew = m_mw->driveRunning() && m_mw->driveOwnsCamera();
+        m_discardOnPrompt = true;
+        m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
+        wait(300);
+        m_discardOnPrompt = false;
+        const bool s3 = gl->sphericalSpace();
+        const bool released = !m_mw->driveRunning() && !m_mw->driveOwnsCamera() && !gl->m_driveCamera;
+        const bool buttonOff = !m_mw->m_btnDrive->isEnabled();
+        m_mw->m_btnDrive->click();
+        m_mw->handleDrivePadButton(GamepadButton::Triangle);
+        const bool stillOff = !m_mw->driveRunning();
+        check(flew && s3 && released && buttonOff && stillOff,
+              QStringLiteral("S3: la scena spegne la guida e ne congeda il volo (volato %1, S3 %2, congedato %3), "
+                             "il tasto DRIVE e' spento (%4) e ne' lui ne' il triangolo la accendono (%5)")
+                  .arg(flew ? 1 : 0).arg(s3 ? 1 : 0).arg(released ? 1 : 0).arg(buttonOff ? 1 : 0).arg(stillOff ? 1 : 0));
+    }
     pressNew();
     check(!m_mw->driveOwnsCamera() && !gl->m_driveCamera, QStringLiteral("NEW: il volo non c'e' piu'"));
+    check(m_mw->m_btnDrive->isEnabled(), QStringLiteral("NEW dopo S3: il tasto DRIVE si riaccende"));
 
     runDriveFlightFileScenarios();
     runDriveTouchScenarios();
@@ -425,7 +451,7 @@ void ScenarioTest::runDriveCollisionScenarios()
 {
     GLWidget *gl = m_mw->ui->glWidget;
     m_lines.append(QString());
-    m_lines.append(QStringLiteral("== Guida libera (2.1): urti con le superfici, la camera ci scivola sopra =="));
+    m_lines.append(QStringLiteral("== Guida libera: urti con le superfici, la camera ci scivola sopra =="));
     const float r = CameraDrive::kCollisionRadius;
     const float tol = 0.002f;
     // UN PAD VERO COLLEGATO (un DualSense in Bluetooth) scrive i suoi assi nei
@@ -1470,7 +1496,7 @@ void ScenarioTest::runDriveCollisionAuditScenarios()
 {
     GLWidget *gl = m_mw->ui->glWidget;
     m_lines.append(QString());
-    m_lines.append(QStringLiteral("== Guida libera (2.1): la sonda degli urti su tutte le superfici (parametriche e "
+    m_lines.append(QStringLiteral("== Guida libera: la sonda degli urti su tutte le superfici (parametriche e "
                                   "implicite) =="));
     QStringList files;
     for (const QString &dir : { QStringLiteral("/surfaces/Parametric"), QStringLiteral("/surfaces/Implicit") }) {
@@ -1556,7 +1582,7 @@ void ScenarioTest::runDriveCollisionAuditScenarios()
     pressNew();
 }
 
-// LE FINESTRE DEI COMANDI NELLA 2.1 (Help, ControlsWindow): tutte e due hanno
+// LE FINESTRE DEI COMANDI (Help, ControlsWindow): tutte e due hanno
 // la sezione della guida libera, con le sue figure (controlswindow_drive.inc);
 // nel Game Controller il triangolo accende DRIVE invece della proiezione. Che
 // ogni figura delle pagine si disegni lo controlla gia' la sezione comune

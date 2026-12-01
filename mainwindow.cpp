@@ -1525,7 +1525,7 @@ void MainWindow::setupStatusBar()
     m_btnProjection->setFont(fontBold);
     connect(m_btnProjection, &QPushButton::clicked, this, &MainWindow::toggleProjection);
 
-    // 2.1: LA GUIDA LIBERA, accanto a Perspective (setupDrive la collega):
+    // LA GUIDA LIBERA, accanto a Perspective (setupDrive la collega):
     // tastiera e mouse, e sui dispositivi a tocco gli stick sulla vista.
     m_btnDrive = new QPushButton("DRIVE", this);
     m_btnDrive->setFlat(true);

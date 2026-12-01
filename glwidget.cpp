@@ -2497,7 +2497,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         if (!resourceUpdates) resourceUpdates = rhi()->nextResourceUpdateBatch();
         prepareObjectGeometry(o, resourceUpdates);
         resourceUpdates = runObjectCompute(o, cb, resourceUpdates);
-        resourceUpdates = runDriveProbe(o, cb, resourceUpdates);   // gli urti della guida (2.1)
+        resourceUpdates = runDriveProbe(o, cb, resourceUpdates);   // gli urti della guida libera
     }
 
     // IL RETICOLO DELLA SCENA (H3 o R3): cella della camera, istanze e
@@ -5956,7 +5956,7 @@ void GLWidget::setCameraFrom4DVectors(const QVector4D &pos4D, const QVector4D &t
 // (setCurvatureRadius). Le costruzioni della camera sono quelle di
 // curvedspace.h, una volta per i due spazi; qui la camera accesa.
 // Oltre questa distanza dal centro (in raggi) la camera di H3 non va
-// (Curved::Space::maxCameraDistance). La usa anche il volo della 2.1.
+// (Curved::Space::maxCameraDistance). La usa anche il volo della guida libera.
 [[maybe_unused]] static constexpr double kH3MaxCameraDistance = Curved::kH3MaxCameraDistance;
 static Space4::Vec4 curvedOrigin() { return Curved::Space::origin(); }
 
@@ -10794,7 +10794,7 @@ void GLWidget::buildPipeline(SurfaceObject &o) {
         o.borderProbeWatch = false;
         ++o.borderProbeSerial;
     }
-    // La sonda degli urti della guida (2.1): lo stesso vertex, tubi e mesh custom compresi.
+    // La sonda degli urti della guida libera: lo stesso vertex, tubi e mesh custom compresi.
     if (QString s = QString(vsSource).remove(kBorderDefineLine); s != o.driveVertexSource) o.driveVertexSource = s;
 
     QRhiGraphicsPipeline::TargetBlend blend;
