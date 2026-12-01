@@ -26,7 +26,7 @@ set -euo pipefail
 # ============================ CONFIGURAZIONE ================================
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"       # lo script vive in ExC/Linux/
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"    # root del progetto = due cartelle sopra (ExC/Linux -> root)
-QT_DIR="${QT_DIR:-$HOME/Qt/6.10.2/gcc_64}"      # override: QT_DIR=... ./release_linux.sh
+QT_DIR="${QT_DIR:-$HOME/Qt/6.12.0/gcc_64}"      # override: QT_DIR=... ./release_linux.sh
 REPO="dioscorid-design/SurfaceExplorer"
 APP_BIN="surface-explorer"                       # OUTPUT_NAME Linux (vedi CMakeLists.txt)
 
