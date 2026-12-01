@@ -23,6 +23,10 @@
 
 set -euo pipefail
 
+# Mai uscire in silenzio: con set -e un comando fallito chiudeva lo script
+# senza una parola (visto durante un caricamento).
+trap 'rc=$?; [ "$rc" -eq 0 ] || printf "\n\033[1;31mLo script si e'"'"' interrotto (codice %s).\033[0m\n" "$rc" >&2' EXIT
+
 # ============================ CONFIGURAZIONE ================================
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"       # lo script vive in ExC/Linux/
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"    # root del progetto = due cartelle sopra (ExC/Linux -> root)
@@ -164,6 +168,28 @@ ensure_modern_patchelf() {
 }
 ensure_modern_patchelf
 
+# --- runtime dell'AppImage --------------------------------------------------
+# appimagetool lo scarica da GitHub a ogni build, con un tentativo solo: se la
+# rete esita, la build fallisce ("Failed to download runtime"). Lo si scarica
+# qui, con piu' tentativi, e lo si conserva (per rinnovarlo: cancellarlo).
+RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
+RUNTIME_FILE_AI="$TOOLS_DIR/runtime-x86_64"
+if [ ! -s "$RUNTIME_FILE_AI" ]; then
+  msg "Scarico il runtime dell'AppImage ..."
+  ok=0
+  for try in 1 2 3 4 5; do
+    if curl -fL -sS --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
+            -o "$RUNTIME_FILE_AI.part" "$RUNTIME_URL" \
+       && [ "$(head -c 4 "$RUNTIME_FILE_AI.part" | tail -c 3)" = "ELF" ]; then
+      mv "$RUNTIME_FILE_AI.part" "$RUNTIME_FILE_AI"; ok=1; break
+    fi
+    msg "  download non riuscito (tentativo $try/5)"
+    sleep 5
+  done
+  rm -f "$RUNTIME_FILE_AI.part"
+  [ "$ok" -eq 1 ] || err "Impossibile scaricare il runtime da $RUNTIME_URL (controlla la rete e rilancia)."
+fi
+
 mkdir -p "$DIST_DIR"
 rm -f "$DIST_DIR/$OUTPUT"
 
@@ -205,6 +231,7 @@ set +e
 # ogni libreria. Saltiamo lo stripping: AppImage un filo piu' grande ma corretta.
 ( cd "$DIST_DIR" && env APPIMAGE_EXTRACT_AND_RUN=1 \
     NO_STRIP=1 \
+    LDAI_RUNTIME_FILE="$RUNTIME_FILE_AI" \
     QMAKE="$QT_DIR/bin/qmake" \
     PATH="$TOOLS_DIR/linuxdeploy-plugin-qt.dir/usr/bin:$PATH" \
     LD_LIBRARY_PATH="$QT_DIR/lib${EXTRA_LIBS}:${LD_LIBRARY_PATH:-}" \
@@ -238,7 +265,7 @@ TOKEN="${GH_TOKEN:-$(grep 'github.com' "$HOME/.git-credentials" 2>/dev/null | se
 API="https://api.github.com/repos/$REPO"; UPL="https://uploads.github.com/repos/$REPO"
 # NB: helper per le chiamate REST via curl. Si chiama gh_api (NON gh) per non
 # oscurare la vera CLI 'gh', che usiamo per l'upload robusto degli asset.
-gh_api() { curl -s -H "Authorization: token $TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+gh_api() { curl -s --connect-timeout 20 --max-time 60 -H "Authorization: token $TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
 
 # 4a-pre. PRE-RELEASE APERTA: se esiste gia' su GitHub una release marcata
 # pre-release il cui tag COMINCIA col tag di questa versione (es. "v1.3-beta",
@@ -360,11 +387,37 @@ done
 do_upload() {  # $1=file $2=ctype -> stampa "body<newline>httpcode"
   # URL corretto: .../repos/OWNER/REPO/releases/RID/assets  (il '/releases/' era
   # MANCANTE: senza, GitHub risponde 400 "Multipart form data required").
-  curl -s -X POST --max-time 900 \
+  # Fermo (meno di 1 KB/s per un minuto) = fallito: prima si restava appesi
+  # fino a 15 minuti. La barra (su stderr) mostra che sta avanzando.
+  curl --progress-bar -X POST --connect-timeout 30 --speed-limit 1024 --speed-time 60 --max-time 3600 \
     -H "Authorization: token $TOKEN" \
     -H "Content-Type: $2" \
     -H "Expect:" \
     --data-binary @"$1" -w $'\n%{http_code}' "$UPL/releases/$RID/assets?name=$(basename "$1")"
+}
+# "id stato" dell'asset con quel nome nella release, o niente.
+asset_info() {
+  { gh_api "$API/releases/$RID/assets?per_page=100" || true; } | python3 -c '
+import json, sys
+try:
+    for a in json.load(sys.stdin):
+        if a.get("name") == sys.argv[1]:
+            print(a["id"], a.get("state", ""))
+            break
+except Exception:
+    pass
+' "$1"
+}
+# Aspetta (circa due minuti al massimo) che GitHub torni raggiungibile:
+# ritentare subito, a rete caduta, sprecherebbe i tentativi.
+wait_github() {
+  local i
+  for i in $(seq 1 24); do
+    curl -s -o /dev/null --connect-timeout 5 --max-time 10 https://uploads.github.com/ && return 0
+    [ "$i" -ne 1 ] || msg "  GitHub non raggiungibile: aspetto che torni la rete ..."
+    sleep 5
+  done
+  return 1
 }
 upload_asset() {
   local file="$1" ctype="$2" name resp code existing
@@ -380,16 +433,35 @@ upload_asset() {
     err "gh release upload di $name fallito (vedi output sopra)."
   fi
 
-  # Fallback: REST API via curl. Carica; solo se 422 (nome gia' presente) rimuove il
-  # vecchio e riprova, cosi' un upload fallito non lascia la release senza binario.
-  resp="$(do_upload "$file" "$ctype")"; code="${resp##*$'\n'}"
-  if [ "$code" = "422" ]; then
-    existing="$(gh_api "$API/releases/$RID/assets" | python3 -c "import json,sys;print(next((a['id'] for a in json.load(sys.stdin) if a['name']=='$name'),''))")"
-    [ -n "$existing" ] && { msg "  asset omonimo presente: lo sostituisco"; gh_api -X DELETE "$API/releases/assets/$existing" >/dev/null; }
-    resp="$(do_upload "$file" "$ctype")"; code="${resp##*$'\n'}"
-  fi
-  [ "$code" = "201" ] || err "upload di $name fallito (HTTP $code). Risposta GitHub: ${resp%$'\n'*}"
-  msg "  -> OK ($name)"
+  # Fallback: REST API via curl, fino a tre tentativi. Un asset omonimo si
+  # cancella solo se e' un resto incompleto (stato diverso da "uploaded") o se
+  # GitHub risponde 422 perche' occupa il nome: un errore di rete da solo non
+  # tocca mai un file completo gia' pubblicato.
+  local attempt rc info state
+  for attempt in 1 2 3; do
+    if resp="$(do_upload "$file" "$ctype")"; then rc=0; else rc=$?; fi
+    code="${resp##*$'\n'}"
+    if [ "$rc" -eq 0 ] && [ "$code" = "201" ]; then
+      msg "  -> OK ($name)"; return 0
+    fi
+    msg "  caricamento di $name non riuscito (tentativo $attempt/3: curl $rc, HTTP ${code:-nessuno})"
+    if [ "$code" != "422" ] && [ -n "${resp%$'\n'*}" ]; then
+      printf '  Risposta GitHub: %s\n' "${resp%$'\n'*}"
+    fi
+    [ "$attempt" -lt 3 ] || break
+    sleep 5
+    wait_github || err "GitHub non raggiungibile: controlla la rete e rilancia con --upload --skip-build."
+    info="$(asset_info "$name")"          # "id stato", vuoto se non c'e'
+    if [ "$code" = "422" ] && [ -z "$info" ]; then
+      msg "  non riesco a leggere l'asset omonimo nell'elenco della release"
+    fi
+    existing="${info%% *}"; state="${info#* }"
+    if [ -n "$existing" ] && { [ "$code" = "422" ] || [ "$state" != "uploaded" ]; }; then
+      msg "  rimuovo l'asset omonimo (stato: $state) prima di riprovare"
+      gh_api -X DELETE "$API/releases/assets/$existing" >/dev/null || true
+    fi
+  done
+  err "upload di $name fallito dopo 3 tentativi: controlla la rete e rilancia con --upload --skip-build."
 }
 upload_asset "$DIST_DIR/$OUTPUT"        "application/octet-stream"
 [ -f "$SCRIPT_DIR/install-linux.sh" ] && upload_asset "$SCRIPT_DIR/install-linux.sh" "application/x-shellscript"
