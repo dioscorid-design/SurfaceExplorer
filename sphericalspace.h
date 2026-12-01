@@ -112,6 +112,37 @@ Matrix honeycomb433Reflection(int face);
 // Tutto il reticolo: le otto celle, i loro sedici vertici e trentadue spigoli.
 Honeycomb honeycomb433();
 
+// I QUATTRO RETICOLI REGOLARI DI S3 (richiesta dell'utente, 2026-12-01: il
+// {4,3,3} da solo e' scarno, e una densita' serve): le tassellazioni di S3 coi
+// politopi regolari di R4, ognuna con una cella centrata nell'origine (il
+// centro della scena).
+//   Cubes8          {4,3,3}  8 cubi,          16 vertici,   32 spigoli (pi / 3)
+//   Octahedra24     {3,4,3}  24 ottaedri,     24 vertici,   96 spigoli (pi / 3)
+//   Dodecahedra120  {5,3,3}  120 dodecaedri,  600 vertici,  1200 spigoli (0.27)
+//   Tetrahedra600   {3,3,5}  600 tetraedri,   120 vertici,  720 spigoli (pi / 5)
+// Il {3,3,5} e il {5,3,3} sono duali: i centri delle celle dell'uno sono i
+// vertici dell'altro. Il 600-cell ha l'origine in un vertice: e' girato
+// perche' ci stia il centro di una cella, come negli altri.
+// LA SUDDIVISIONE (Density): ogni cella divisa in n parti per spigolo, con
+// spigoli geodetici (le superfici che la dividono sono sfere massime, piani
+// nella carta gnomonica della cella). I cubi in n^3 cubi, ad angoli uguali
+// visti dal centro della cella; tetraedri e ottaedri coi piani paralleli alle
+// facce, equidistanti nella carta: tetraedri e ottaedri piu' piccoli. I
+// dodecaedri non si dividono in dodecaedri: per loro n e' sempre 1. Le celle
+// vicine si dividono allo stesso modo sulla faccia in comune: punti e spigoli
+// ripetuti si contano una volta.
+enum class Tiling { Cubes8, Octahedra24, Dodecahedra120, Tetrahedra600 };
+struct Lattice {
+    std::vector<Vec4> vertices;                // senza ripetizioni
+    std::vector<std::pair<int, int>> edges;    // indici in vertices, senza ripetizioni
+    int cells = 0;                             // le celle del reticolo regolare (prima della suddivisione)
+};
+Lattice regularLattice(Tiling tiling, int subdivisions = 1);
+// Le celle del reticolo regolare: 8, 24, 120, 600.
+int tilingCells(Tiling tiling);
+// Si puo' suddividere (tutti tranne i dodecaedri).
+bool tilingSubdivides(Tiling tiling);
+
 // Il riferimento di un segmento geodetico: l'isometria che porta l'origine in a
 // e la direzione +z dell'origine verso b (b = frame * expAtOrigin(0, 0, d(a,b))).
 // b non nell'antipodo di a.

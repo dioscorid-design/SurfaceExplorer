@@ -463,6 +463,108 @@ void testHoneycomb()
                                      frameError));
 }
 
+// I QUATTRO RETICOLI REGOLARI (regularLattice): conteggi, spigoli uguali,
+// gradi dei vertici, la cella centrale nell'origine; le suddivisioni coi
+// conteggi delle formule (punti e spigoli sulle facce in comune contati una
+// volta: un errore li' li conterebbe due volte).
+void testRegularLattices()
+{
+    struct Expect { Tiling t; const char *name; int vertices, edges, cells, degree, perCell; };
+    const Expect all[] = {{Tiling::Cubes8, "{4,3,3}", 16, 32, 8, 4, 8},
+                          {Tiling::Octahedra24, "{3,4,3}", 24, 96, 24, 8, 6},
+                          {Tiling::Dodecahedra120, "{5,3,3}", 600, 1200, 120, 4, 20},
+                          {Tiling::Tetrahedra600, "{3,3,5}", 120, 720, 600, 12, 4}};
+    for (const Expect &e : all) {
+        const Lattice l = regularLattice(e.t);
+        double shortest = 10.0, longest = 0.0, onSphere = 0.0;
+        std::vector<int> degree(l.vertices.size(), 0);
+        for (const auto &[a, b] : l.edges) {
+            const double d = distance(l.vertices[size_t(a)], l.vertices[size_t(b)]);
+            shortest = std::min(shortest, d);
+            longest = std::max(longest, d);
+            ++degree[size_t(a)];
+            ++degree[size_t(b)];
+        }
+        for (const Vec4 &v : l.vertices) onSphere = std::max(onSphere, std::abs(dot(v, v) - 1.0));
+        const bool regular = std::all_of(degree.begin(), degree.end(), [&](int d) { return d == e.degree; });
+        // La cella centrale: i vertici piu' vicini all'origine, tutti alla
+        // stessa distanza, sono quelli di una cella.
+        double nearest = 10.0;
+        for (const Vec4 &v : l.vertices) nearest = std::min(nearest, distance(origin(), v));
+        int around = 0;
+        for (const Vec4 &v : l.vertices)
+            if (distance(origin(), v) < nearest + 1e-9) ++around;
+        check(int(l.vertices.size()) == e.vertices && int(l.edges.size()) == e.edges && l.cells == e.cells && regular
+                  && longest - shortest < 1e-12 && onSphere < 1e-15 && around == e.perCell,
+              format("%s: %d vertici, %d spigoli lunghi %.6f, %d celle, %d spigoli per vertice, la cella centrale "
+                     "attorno all'origine (%d vertici a %.6f)",
+                     e.name, int(l.vertices.size()), int(l.edges.size()), shortest, l.cells, e.degree, around, nearest));
+    }
+    check(std::abs(distance(regularLattice(Tiling::Cubes8).vertices[0], regularLattice(Tiling::Cubes8).vertices[1])
+                   - honeycomb433EdgeLength()) < 1e-15
+              && regularLattice(Tiling::Cubes8).vertices.size() == honeycomb433().vertices.size(),
+          "il {4,3,3} di regularLattice e' quello di honeycomb433");
+
+    // Le suddivisioni: n parti per spigolo.
+    const auto choose = [](int n, int k) {
+        double r = 1.0;
+        for (int i = 0; i < k; ++i) r = r * double(n - i) / double(i + 1);
+        return n < k ? 0 : int(std::lround(r));
+    };
+    const auto ratio = [](const Lattice &l) {
+        double shortest = 10.0, longest = 0.0;
+        for (const auto &[a, b] : l.edges) {
+            const double d = distance(l.vertices[size_t(a)], l.vertices[size_t(b)]);
+            shortest = std::min(shortest, d);
+            longest = std::max(longest, d);
+        }
+        return shortest > 1e-6 ? longest / shortest : 1e9;
+    };
+    bool cubes = true, tetrahedra = true, octahedra = true;
+    double cubeRatio = 0.0, tetraRatio = 0.0, octaRatio = 0.0;
+    for (int n = 2; n <= 6; ++n) {
+        // Cubi: i punti sui vertici, dentro gli spigoli, le facce, le celle; gli
+        // spigoli sui 32 spigoli, nelle 24 facce (2n(n-1)), negli 8 cubi (3n(n-1)^2).
+        const Lattice c = regularLattice(Tiling::Cubes8, n);
+        const int cv = 16 + 32 * (n - 1) + 24 * (n - 1) * (n - 1) + 8 * (n - 1) * (n - 1) * (n - 1);
+        const int ce = 32 * n + 24 * 2 * n * (n - 1) + 8 * 3 * n * (n - 1) * (n - 1);
+        cubes = cubes && int(c.vertices.size()) == cv && int(c.edges.size()) == ce;
+        cubeRatio = std::max(cubeRatio, ratio(c));
+        if (n > 4) continue;
+        // Tetraedri (600-cell): 720 spigoli, 1200 triangoli, 600 tetraedri.
+        // Spigoli: n per spigolo, 3 n (n-1) / 2 dentro ogni triangolo, e dentro
+        // ogni tetraedro i 6 C(n+2, 3) del tetraedro diviso meno quelli sul bordo.
+        const Lattice t = regularLattice(Tiling::Tetrahedra600, n);
+        const int tv = 120 + 720 * (n - 1) + 1200 * choose(n - 1, 2) + 600 * choose(n - 1, 3);
+        const int faceEdges = 3 * n * (n - 1) / 2;
+        const int te = 720 * n + 1200 * faceEdges + 600 * (6 * choose(n + 2, 3) - 6 * n - 4 * faceEdges);
+        tetrahedra = tetrahedra && int(t.vertices.size()) == tv && int(t.edges.size()) == te;
+        tetraRatio = std::max(tetraRatio, ratio(t));
+        // Ottaedri (24-cell): 96 spigoli, 96 triangoli, 24 ottaedri; dentro
+        // l'ottaedro i punti con |x|+|y|+|z| = k < n della parita' di n (4 k^2 + 2
+        // per k > 0, 1 per k = 0).
+        const Lattice o = regularLattice(Tiling::Octahedra24, n);
+        int inside = 0;
+        for (int k = n - 2; k >= 0; k -= 2) inside += k == 0 ? 1 : 4 * k * k + 2;
+        const int ov = 24 + 96 * (n - 1) + 96 * choose(n - 1, 2) + 24 * inside;
+        octahedra = octahedra && int(o.vertices.size()) == ov;
+        octaRatio = std::max(octaRatio, ratio(o));
+        info(format("n = %d: cubi %d spigoli, ottaedri %d, tetraedri %d", n, int(c.edges.size()), int(o.edges.size()),
+                    int(t.edges.size())));
+    }
+    check(cubes && cubeRatio < 2.5,
+          format("cubi divisi (n = 2..6): punti e spigoli delle formule, spigoli fra 1 e %.2f volte il piu' corto",
+                 cubeRatio));
+    check(tetrahedra && tetraRatio < 2.5,
+          format("tetraedri divisi (n = 2..4): punti e spigoli delle formule, spigoli fra 1 e %.2f volte il piu' corto",
+                 tetraRatio));
+    check(octahedra && octaRatio < 2.5,
+          format("ottaedri divisi (n = 2..4): punti della formula, spigoli fra 1 e %.2f volte il piu' corto", octaRatio));
+    const Lattice d = regularLattice(Tiling::Dodecahedra120, 4);
+    check(!tilingSubdivides(Tiling::Dodecahedra120) && d.edges.size() == 1200,
+          "i dodecaedri non si dividono: con n = 4 restano i 1200 spigoli del {5,3,3}");
+}
+
 // LE FORMULE DEGLI SHADER (surface.vert e surface.frag, ramo SPHERICAL),
 // rifatte qui in double con gli stessi passi: chi cambia lo shader cambia
 // anche questa copia. Il punto: mappa esponenziale
@@ -541,6 +643,7 @@ void testShaderFormulas()
     // Un toro nelle coordinate dell'oggetto (raggi 1 e 0.4), scala 0.5 raggi
     // per unita', ruotato e portato a 1.2 raggi dalla camera: le pose a caso.
     double normalOff = 0.0, normalLen = 0.0, tubeDistance = 0.0, tubeNormal = 0.0, light = 0.0;
+    double stereoNormal = 0.0, chartNormal = 0.0;
     for (int trial = 0; trial < 20; ++trial) {
         ShaderPose pose;
         const Matrix rot = rotation(randomDir(), uniform(-kPi, kPi));
@@ -570,6 +673,32 @@ void testShaderFormulas()
             const Vec4 toEye = add4(origin(), scale4(P, -P.w));
             const double cosEye = dot(N, toEye) / std::sqrt(dot(toEye, toEye));
             light = std::max(light, std::abs(N.w / len3(spatial(P)) - cosEye));
+            // LE VISTE DA FUORI: la normale del modello in R3, che il vertex
+            // passa al fragment (sceneViewNormal), perpendicolare alle
+            // tangenti della superficie portate nella carta.
+            // Stereografica (Projection Stereographic): x / (1 + w), conforme,
+            // N.xyz - P.xyz N.w / (1 + P.w).
+            // Carta ortogonale (Projection Orthogonal, le due palle): x.xyz,
+            // non conforme; N.w P.xyz - P.w N.xyz (da <P,T> = <N,T> = 0 per
+            // ogni tangente T: le parti xyz delle tangenti sono perpendicolari).
+            {
+                const auto stereo = [](const Vec4 &q) { return mul(spatial(q), 1.0 / (1.0 + q.w)); };
+                const auto chartOf = [&](double uu, double vv) { return spatial(shaderPoint(pose, torus(uu, vv))); };
+                const auto stereoOf = [&](double uu, double vv) { return stereo(shaderPoint(pose, torus(uu, vv))); };
+                const Vec3 ns = sub(spatial(N), mul(spatial(P), N.w / (1.0 + P.w)));
+                const Vec3 nc = sub(mul(spatial(P), N.w), mul(spatial(N), P.w));
+                const auto off = [](const Vec3 &n, const Vec3 &a, const Vec3 &b) {
+                    return std::max(std::abs(dot3(n, a)) / (len3(n) * len3(a)), std::abs(dot3(n, b)) / (len3(n) * len3(b)));
+                };
+                const Vec3 su = mul(sub(stereoOf(u + h, v), stereoOf(u - h, v)), 0.5 / h);
+                const Vec3 sv = mul(sub(stereoOf(u, v + h), stereoOf(u, v - h)), 0.5 / h);
+                const Vec3 cu = mul(sub(chartOf(u + h, v), chartOf(u - h, v)), 0.5 / h);
+                const Vec3 cv = mul(sub(chartOf(u, v + h), chartOf(u, v - h)), 0.5 / h);
+                stereoNormal = std::max(stereoNormal, off(ns, su, sv));
+                // Sul bordo della palla (w = 0) la carta ortogonale si piega:
+                // le tangenti si schiacciano, e il confronto perde senso.
+                if (std::abs(P.w) > 0.05) chartNormal = std::max(chartNormal, off(nc, cu, cv));
+            }
             // Il tubo attorno al cerchio dell'asse del toro (raggio 1 nel
             // piano xy), di raggio 0.4 unita': il punto sta a 0.4 * 0.5 raggi
             // dall'asse (una distanza vera: non e' il toro della mesh, che e'
@@ -594,6 +723,9 @@ void testShaderFormulas()
                  "tangente e unitaria (scarto %.1e)", normalOff, normalLen));
     check(light < 1e-12, format("luce del fragment: N.w / |P.xyz| e' il coseno col raggio verso la camera, anche "
                                 "nell'immagine 1 (errore %.1e)", light));
+    check(stereoNormal < 1e-7 && chartNormal < 1e-7,
+          format("viste da fuori: la normale del modello e' perpendicolare alla superficie nella stereografica "
+                 "(coseno %.1e) e nella carta ortogonale (coseno %.1e)", stereoNormal, chartNormal));
     check(tubeDistance < 1e-12 && tubeNormal < 1e-8,
           format("tubo dello shader: a distanza vera dall'asse (errore %.1e), direzione unitaria e perpendicolare "
                  "all'asse su S3, normale tangente (scarto %.1e)", tubeDistance, tubeNormal));
@@ -653,6 +785,7 @@ int main()
     testDoubleImage();
     testApparentSize();
     testHoneycomb();
+    testRegularLattices();
     testShaderFormulas();
     testRenormalization();
     std::printf("\nesito: %s\n", g_failures == 0 ? "tutte le verifiche passate"

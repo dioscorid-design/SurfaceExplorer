@@ -1642,6 +1642,17 @@ void MainWindow::updateProjectionButtonText()
 
     // Aggiorna il NUOVO tasto sulla status bar
     if (m_btnProjection) { m_btnProjection->setText(txt); }
+    // IN UNA SCENA S3 le tre proiezioni sono tre viste dello spazio
+    // (GLWidget::curvedOutsideView, sphericalChartView): il tooltip le dice.
+    // Altrove nessun tooltip, come prima.
+    if (m_btnProjection) {
+        m_btnProjection->setToolTip(m_sceneSpace != SceneSpace::SpaceS3 ? QString() : QStringLiteral(
+            "Projection of the spherical scene. Perspective: from inside S³, where light travels along great "
+            "circles and each object is also seen the other way round, behind the fog. Stereographic: from "
+            "outside, S³ projected from the point opposite the centre of the scene, which goes to infinity. "
+            "Orthogonal: from outside, the two halves of S³, around the centre and around its opposite point, "
+            "each flattened onto a ball, side by side."));
+    }
 
     // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init):
     // in Ortho gli slider FOV si spengono.

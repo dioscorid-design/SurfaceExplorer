@@ -22,19 +22,20 @@
 <hr>
 <p style="font-size: 15px; margin-bottom: 20px;"><a href="doc_library-management.html">&larr; Library, Presets &amp; Saving Your Work</a> &nbsp;&middot;&nbsp; <a href="documentation.html">Contents</a> &nbsp;&middot;&nbsp; <a href="doc_modular-controls.html">Modular Activation &amp; Master Controls &rarr;</a></p>
 <hr>
-<p>A <strong>scene</strong> puts several surfaces together in the same space. Each surface is an <strong>object</strong>: it keeps its equations, colors, textures, motions and sound, and you place it, size it and move it independently of the others. Everything that is not an object belongs to the <strong>environment</strong>: the camera with its paths and rotations, the background, the environment sound and, in 4D, the observer and the 4D light. In a hyperbolic scene the environment is the space itself.</p>
-<p>Version 2.0 offers three kinds of scene:</p>
+<p>A <strong>scene</strong> puts several surfaces together in the same space. Each surface is an <strong>object</strong>: it keeps its equations, colors, textures, motions and sound, and you place it, size it and move it independently of the others. Everything that is not an object belongs to the <strong>environment</strong>: the camera with its paths and rotations, the background, the environment sound and, in 4D, the observer and the 4D light. In a hyperbolic or spherical scene the environment is the space itself.</p>
+<p>Version 2.0 offers four kinds of scene:</p>
             <table cellpadding="6">
                 <tr><th>Scene</th><th>Space</th><th>What it can contain</th></tr>
                 <tr><td><strong>3D</strong></td><td>ordinary space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, Ray Marching Shapes, Cross Sections</td></tr>
                 <tr><td><strong>4D</strong></td><td>four-dimensional space</td><td>parametric Shapes of any geometry, with or without the P coordinate</td></tr>
                 <tr><td><strong>H&sup3;</strong></td><td>hyperbolic space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, 3D Ray Marching Shapes</td></tr>
+                <tr><td><strong>S&sup3;</strong></td><td>spherical space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate (no Ray Marching yet)</td></tr>
             </table>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Starting a Scene</b></p></td></tr></table>
             <ol>
                 <li>Press <strong>NEW</strong>: a scene always starts empty.</li>
-                <li>Press <strong>Scene</strong> on the status bar and choose <strong>3D</strong>, <strong>4D</strong> or <strong>H&sup3;</strong>.</li>
+                <li>Press <strong>Scene</strong> on the status bar and choose <strong>3D</strong>, <strong>4D</strong>, <strong>H&sup3;</strong> or <strong>S&sup3;</strong>.</li>
             </ol>
             <p>If something is still on screen, Scene asks you to press NEW first. The status bar then shows the kind of scene, a selector with the object you are working on (for example <code>2/3 Torus</code>); the <strong>T</strong> slider after REC moves the scene time (see <em>Time</em> below). To leave the scene, press <strong>NEW</strong> again.</p>
 
@@ -44,11 +45,12 @@
             <p>Once a scene has started, a plain click on a Shape or a record replaces nothing: a notice reminds you to use Add to Scene. Records are not added: you add their Shape, then give it textures, motions or sound from the Library and the docks.</p>
             <p>Not every Shape fits every space. When it does not, Add to Scene says why:</p>
             <ul>
-                <li><strong>3D</strong> and <strong>H&sup3;</strong> scenes only accept surfaces of R&sup3;: not objects with the P coordinate, also when it comes from a script that returns a <code>vec4</code> with the P field empty, and not Shapes of another geometry (the Library folders named after a geometry other than R&sup3;: H&sup3;, Nil, Sol, S&sup3;, S&sup2;&times;R, H&sup2;&times;R, SL(2,R), S&sup2;&times;S&sup1; and the products of circles). Non-orientables, Multi Meshes, Tubes, Solid Curves and the black holes of the geodesic flows lie in R&sup3; and are accepted when they have no P coordinate. These objects need a 4D scene;</li>
+                <li><strong>3D</strong>, <strong>H&sup3;</strong> and <strong>S&sup3;</strong> scenes only accept surfaces of R&sup3;: not objects with the P coordinate, also when it comes from a script that returns a <code>vec4</code> with the P field empty, and not Shapes of another geometry (the Library folders named after a geometry other than R&sup3;: H&sup3;, Nil, Sol, S&sup3;, S&sup2;&times;R, H&sup2;&times;R, SL(2,R), S&sup2;&times;S&sup1; and the products of circles). Non-orientables, Multi Meshes, Tubes, Solid Curves and the black holes of the geodesic flows lie in R&sup3; and are accepted when they have no P coordinate. These objects need a 4D scene;</li>
                 <li>an <strong>H&sup3;</strong> scene does not accept Cross Sections either: a slice of a 4D shape has no meaning in hyperbolic space;</li>
+                <li>an <strong>S&sup3;</strong> scene does not accept Ray Marching Shapes yet, Cross Sections included;</li>
                 <li>a <strong>4D</strong> scene does not accept Ray Marching Shapes, Cross Sections included.</li>
             </ul>
-            <p>The rule holds after the object has entered, too: in a 3D or H&sup3; scene a Run that would give it the P coordinate, in the P field or in its script, is refused, and the object stays as it was.</p>
+            <p>The rule holds after the object has entered, too: in a 3D, H&sup3; or S&sup3; scene a Run that would give it the P coordinate, in the P field or in its script, is refused, and the object stays as it was.</p>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Selecting: the Environment or an Object</b></p></td></tr></table>
             <p>The <strong>Objects</strong> dock lists the environment first, then the objects; the selector on the status bar opens the same list. What is selected decides what the commands act on.</p>
@@ -120,14 +122,15 @@
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Saving and Opening Scenes</b></p></td></tr></table>
             <p>Scenes live in the <strong>Scenes</strong> tab of the Library. Right-click there and choose <strong>Save New Scene&hellip;</strong>, <strong>Save Scene Here&hellip;</strong> on a folder, or <strong>Save Scene As&hellip;</strong> on an existing scene. The file keeps the whole scene: its kind, the environment, every object complete with its placement, and the lattice. A click on a scene in the Scenes tab opens it.</p>
 
-            <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Switching Space: 3D and H&sup3;</b></p></td></tr></table>
-            <p>A started scene can move between flat and hyperbolic space with its objects inside. Click the button that shows the kind of scene on the status bar (3D, 4D or H&sup3;) and choose the other space:</p>
+            <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Switching Space: 3D, H&sup3; and S&sup3;</b></p></td></tr></table>
+            <p>A started scene can move between flat, hyperbolic and spherical space with its objects inside. Click the button that shows the kind of scene on the status bar (3D, 4D, H&sup3; or S&sup3;) and choose another space:</p>
             <ul>
                 <li>positions, sizes and paths of the objects stay the same in scene units;</li>
                 <li>the camera keeps its point of view, and so does the opening view that RESET View brings back; a running camera path goes on;</li>
-                <li>the curvature radius is kept for when you return to H&sup3;.</li>
+                <li>the lattice goes with the scene: it stays on, with its settings, as the lattice of the new space;</li>
+                <li>the curvature radius is kept for when you return to H&sup3; or S&sup3; (in S&sup3; the fog too).</li>
             </ul>
-            <p>The switch to H&sup3; is refused, with the reason, when the scene holds a Cross Section, or an object that a hyperbolic scene would not accept (for example from a scene file). A 4D scene stays 4D.</p>
+            <p>The switch to H&sup3; or S&sup3; is refused, with the reason, when the scene holds an object that the new space would not accept: a Cross Section, a Ray Marching Shape in S&sup3;, or an object from a scene file that does not follow the rules above. A 4D scene stays 4D.</p>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Hyperbolic Scenes (H&sup3;)</b></p></td></tr></table>
             <p>An H&sup3; scene shows hyperbolic space as someone living inside it would see it.</p>
@@ -138,7 +141,20 @@
                 <li><strong>The sky</strong> is always the boundary at infinity of H&sup3;, drawn as a Poincar&eacute; ball: the choice of background shape is off.</li>
                 <li><strong>Lattice {4,3,5}</strong>: the walls of hyperbolic space, a regular tiling by cubes, five of them around every edge (four in ordinary space). In its panel of the Objects dock the checkbox turns it on, <strong>Density</strong> says how far it reaches, <strong>Thickness</strong> and <strong>Color</strong> set its tubes.</li>
                 <li><strong>Projection</strong>: Perspective is the view from inside. <strong>Orthogonal</strong> is the view from outside: the Poincar&eacute; ball model in front of you, with the lattice almost up to the boundary.</li>
+                <li><strong>Looking around</strong>: with <strong>Shift</strong> held, dragging turns the camera on the spot instead of turning the world around the centre.</li>
                 <li>The 4D dock is off: a hyperbolic scene is a three-dimensional space.</li>
+            </ul>
+
+            <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Spherical Scenes (S&sup3;)</b></p></td></tr></table>
+            <p>An S&sup3; scene shows the three-dimensional sphere, a finite space without a boundary, as someone living inside it would see it. Light travels along great circles, and a ray that sets off in any direction comes back to the camera after going all the way round.</p>
+            <ul>
+                <li><strong>The camera</strong> is a point of the space, and moves as in H&sup3;: zooming and the 3D dock move it along the great circle it looks along, rotating by hand turns the world around the centre of the scene, and with <strong>Shift</strong> held dragging turns the camera on the spot, to look behind you. Going straight ahead, the camera passes the point opposite the centre and comes back where it started.</li>
+                <li><strong>Objects</strong> are their usual 3D drawing carried into the sphere from their centre, as in H&sup3;. <strong>Each object is seen twice</strong>: the light from it reaches the camera along the short arc of a great circle and along the long one, so it also appears in the opposite direction, turned over, showing its other side. Near the point opposite the camera an object looks larger, not smaller.</li>
+                <li><strong>Curvature radius</strong> (Objects dock, 4 by default): the radius of the sphere in scene units. The smaller it is, the stronger the effects; objects and camera stay where they are and as large as they are in scene units.</li>
+                <li><strong>Fog</strong> (Objects dock): the sphere has no sky, every ray comes back to the camera, so the background is a fog in the background colour. Light fades into it along the way, by the amount set here per radius of curvature: what is far away is veiled, and the second image of each object, which has the longer way to come, more than the first. At 0 there is no fog. The background image or script is not drawn in S&sup3;, and the choice of its shape is off.</li>
+                <li><strong>Lattice {4,3,3}</strong>: the walls of spherical space, the hypercube: eight cubes, three of them around every edge, which fill the whole sphere. Like the objects, each edge is seen twice. Its panel has <strong>Thickness</strong> and <strong>Color</strong>; there is no Density, since the whole lattice is always drawn.</li>
+                <li><strong>Projection</strong>: <strong>Perspective</strong> is the view from inside. <strong>Stereographic</strong> is a view from outside: the sphere projected into ordinary space from the point opposite the centre of the scene, which goes to infinity; every object is seen once. <strong>Orthogonal</strong> is another view from outside: the two halves of the sphere, around the centre of the scene and around its opposite point, each flattened onto a ball, side by side, like the two discs of a globe seen from above and from below.</li>
+                <li>The 4D dock is off, and so is <strong>DRIVE</strong>: free flight does not have a spherical camera yet.</li>
             </ul>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>The Lattice in 3D Scenes</b></p></td></tr></table>

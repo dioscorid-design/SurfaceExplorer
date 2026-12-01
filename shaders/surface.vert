@@ -40,6 +40,13 @@ layout(location = 8) out vec3 v_objNormal;
 // del tetto invece di starci sopra (surface.frag). Zero fuori dalla
 // stereografica e nei rami che non la usano.
 layout(location = 10) out vec2 v_stereoChord;
+// SCENA S3 (sphericalClip). x, LA NEBBIA: la distanza lungo il raggio di luce
+// dalla camera al vertice, in raggi di curvatura (da 0 a pi l'immagine
+// diretta, da pi a 2 pi l'altra); il fragment ne fa la nebbia (sphericalFog).
+// Zero fuori da S3 e nelle viste da fuori. y, LA CARTA ORTOGONALE: dalla
+// parte giusta della palla (>= 0) o no; il fragment scarta la meta' di un
+// triangolo che passa nell'altra semisfera. 1 altrove.
+layout(location = 12) out vec2 v_spherical;
 #ifdef HAS_WIRE_QUAD
 // Posizione del pixel nel riferimento del segmento, in pixel: (distanza di lato
 // dall'asse, distanza lungo l'asse da A, lunghezza del segmento, meta' spessore).
@@ -165,10 +172,20 @@ layout(std140, binding = 0) uniform SceneUBO {
     // il ray marching in stereografica), dichiarato per la regola Adreno.
     float u_captureVerticalScale;
     // Dove comincia la marcia del ray marching: NON USATO QUI (lo legge
-    // raymarch_template.txt), dichiarato per la regola Adreno. Ultimo campo
-    // di UboData.
+    // raymarch_template.txt), dichiarato per la regola Adreno.
     float u_rayNear;
+    // La nebbia della scena S3 (colore, densita'): NON USATO QUI (la applica
+    // il fragment, sphericalFog; il vertex passa solo la distanza lungo il
+    // raggio, v_spherical), dichiarato per la regola Adreno. Ultimo campo di
+    // UboData.
+    vec4 u_fog;
 } ubuf;
+
+// SCENA S3: v_spherical dell'ultimo sphericalClip (nebbia e lato della carta
+// ortogonale; (0, 1) fuori da S3). Ogni ramo che emette un vertice lo copia
+// in v_spherical subito dopo il suo clip: le strisce del wireframe ne
+// chiedono poi un secondo, per l'altro estremo, che non deve contare.
+vec2 g_spherical = vec2(0.0, 1.0);
 
 // LA SCENA CURVA: H3 (HYPERBOLIC) o S3 (SPHERICAL). I punti che i due spazi
 // fanno allo stesso modo (tubi, bordo, spareggio di profondita') chiedono CURVED.
@@ -322,9 +339,16 @@ void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
 // dell'oggetto, come deve.
 // Sullo schermo la carta gnomonica (xyz / w: i cerchi massimi sono rette, i
 // triangoli della mesh restano geodetici), scritta come la sola direzione di
-// xyz, che vale anche oltre l'equatore (w < 0). Nella vista da fuori
-// (ortogonale) la proiezione stereografica dall'antipodo del centro della
-// scena, xyz / (1 + w), con la sola immagine diretta.
+// xyz, che vale anche oltre l'equatore (w < 0).
+// LE TRE VISTE DI S3, il tasto Projection (decisioni dell'utente, 2026-11-30
+// e 2026-12-01). Perspective (u_projMode 1): da dentro, con le due immagini.
+// Stereographic (2): da fuori, la proiezione stereografica dall'antipodo del
+// centro della scena, xyz / (1 + w), un'immagine sola. Orthogonal (0): da
+// fuori, la carta ortogonale: le due semisfere, w >= 0 (attorno al centro
+// della scena) e w <= 0, proiettate sulla palla unitaria (xyz) e affiancate,
+// a sinistra e a destra (S3_CHART_BALL_CENTRE). Le due istanze di ogni draw
+// sono li' le due palle; il fragment scarta la meta' di un triangolo che
+// passa nell'altra semisfera (v_spherical.y). Il ray marching in S3 non c'e'.
 float sphericalImage() {
 #ifdef HAS_WIRE_QUAD
     // Le strisce del wireframe delle catture usano le istanze per i segmenti:
@@ -334,8 +358,16 @@ float sphericalImage() {
     return float(gl_InstanceIndex & 1);
 #endif
 }
+bool sphericalInside() { return ubuf.u_projMode == 1; }
+bool sphericalChart() { return ubuf.u_projMode == 0; }
+// Il centro delle due palle della carta ortogonale, a sinistra e a destra del
+// centro della vista: GLWidget::kS3ChartBallCentre.
+const float S3_CHART_BALL_CENTRE = 1.1;
+vec3 sphericalChartShift() {
+    return vec3((sphericalImage() > 0.5 ? 1.0 : -1.0) * S3_CHART_BALL_CENTRE, 0.0, 0.0);
+}
 mat4 sphericalView() {
-    return (sphericalImage() > 0.5) ? -ubuf.u_mvMatrix : ubuf.u_mvMatrix;
+    return (sphericalInside() && sphericalImage() > 0.5) ? -ubuf.u_mvMatrix : ubuf.u_mvMatrix;
 }
 void sphericalLocal(vec3 p, out vec3 w, out float r) {
     vec3 v = mat3(ubuf.u_mMatrix) * p;
@@ -348,17 +380,26 @@ vec4 sphericalPoint(vec3 p) {
     sphericalLocal(p, w, r);
     return sphericalView() * vec4(sin(r) * w, cos(r));
 }
-// LA VISTA DA FUORI: la luce e' euclidea sul modello, come in H3, ma qui la
+// PUNTO E NORMALE PER LA LUCE (v_pos, v_normal). Da dentro il punto di S3 e
+// la sua normale: il fragment ne fa il coseno col raggio verso la camera.
+// LE VISTE DA FUORI: la luce e' euclidea sul modello, come in H3, ma qui la
 // carta la fa il vertex shader (dalla sola parte xyz il fragment non sa il
 // segno di w): v_pos e' il punto della carta, v_normal la normale del
-// modello, l'immagine di N col differenziale di x / (1 + w), conforme:
-// N.xyz - P.xyz N.w / (1 + P.w).
-vec3 sphericalOutsidePosition(vec4 P) { return P.xyz / (1.0 + P.w); }
-vec4 sphericalOutsideNormal(vec4 P, vec4 N) { return vec4(N.xyz - P.xyz * (N.w / (1.0 + P.w)), 0.0); }
-vec3 sceneViewPosition(vec3 p) {
-    vec4 P = sphericalPoint(p);
-    return (ubuf.u_projMode == 0) ? sphericalOutsidePosition(P) : P.xyz;
+// modello, perpendicolare alle tangenti portate nella carta (spherical-test).
+// Stereografica, conforme: N.xyz - P.xyz N.w / (1 + P.w). Carta ortogonale,
+// non conforme: N.w P.xyz - P.w N.xyz (le tangenti T hanno <P,T> = <N,T> = 0,
+// e la loro parte xyz e' perpendicolare a questa combinazione).
+vec3 sphericalViewPositionOf(vec4 P) {
+    if (sphericalInside()) return P.xyz;
+    if (sphericalChart()) return P.xyz + sphericalChartShift();
+    return P.xyz / (1.0 + P.w);
 }
+vec4 sphericalViewNormalOf(vec4 P, vec4 N) {
+    if (sphericalInside()) return N;
+    if (sphericalChart()) return vec4(N.w * P.xyz - P.w * N.xyz, 0.0);
+    return vec4(N.xyz - P.xyz * (N.w / (1.0 + P.w)), 0.0);
+}
+vec3 sceneViewPosition(vec3 p) { return sphericalViewPositionOf(sphericalPoint(p)); }
 // La normale e' un covettore: la mappa esponenziale accorcia di sin(r)/r le
 // direzioni perpendicolari al raggio e lascia quella radiale, quindi la parte
 // perpendicolare della normale si allunga di r / sin(r) (in H3 r / sinh r).
@@ -378,9 +419,7 @@ vec4 sceneViewNormal(vec3 p, vec3 n) {
     vec4 t = nr * vec4(cos(r) * w, -sr) + k * vec4(nt, 0.0);
     float len = sqrt(max(nr * nr + k * k * dot(nt, nt), 1.0e-24));
     mat4 V = sphericalView();
-    vec4 N = V * (t / len);
-    if (ubuf.u_projMode == 0) return sphericalOutsideNormal(V * vec4(sr * w, cos(r)), N);
-    return N;
+    return sphericalViewNormalOf(V * vec4(sr * w, cos(r)), V * (t / len));
 }
 // Sullo schermo, dal punto di S3 (x, y, z, w) nel riferimento di chi guarda
 // allo spazio di clip. Prospettiva: x e y dalla direzione (la divisione per -z
@@ -388,10 +427,19 @@ vec4 sceneViewNormal(vec3 p, vec3 n) {
 // per l'immagine diretta e da pi a 2 pi per l'altra, data alla proiezione
 // come un punto a quella distanza davanti alla camera (near e far di
 // GLWidget::render): il near taglia cio' che e' troppo vicino, come sempre.
+// Da fuori la camera euclidea ortogonale guarda il modello: la stereografica
+// (la divisione la fa la proiezione ortogonale, che lascia w com'e'), o la
+// palla della carta ortogonale di questa istanza, col lato per il fragment.
 vec4 sphericalClip(vec4 P) {
-    if (ubuf.u_projMode == 0) return ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w);
+    g_spherical = vec2(0.0, 1.0);
+    if (sphericalChart()) {
+        g_spherical.y = (sphericalImage() > 0.5) ? -P.w : P.w;
+        return ubuf.u_mvpMatrix * vec4(P.xyz + sphericalChartShift(), 1.0);
+    }
+    if (!sphericalInside()) return ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w);
     vec4 clip = ubuf.u_mvpMatrix * vec4(P.xyz, 1.0);
     float along = atan(length(P.xyz), P.w) + 3.14159265 * sphericalImage();
+    g_spherical.x = along;
     vec4 f = ubuf.u_mvpMatrix * vec4(0.0, 0.0, -max(along, 1.0e-6), 1.0);
     clip.z = f.z / f.w * clip.w;
     return clip;
@@ -435,13 +483,8 @@ void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
     vec4 p = cos(rho) * y + sin(rho) * d;
     vec4 n = -sin(rho) * y + cos(rho) * d;
     clip = sphericalClip(p);
-    if (ubuf.u_projMode == 0) {
-        viewPos = sphericalOutsidePosition(p);
-        viewNormal = sphericalOutsideNormal(p, n);
-    } else {
-        viewPos = p.xyz;
-        viewNormal = n;
-    }
+    viewPos = sphericalViewPositionOf(p);
+    viewNormal = sphericalViewNormalOf(p, n);
 }
 #else
 vec3 sceneViewPosition(vec3 p) { return vec3(ubuf.u_mvMatrix * vec4(p, 1.0)); }
@@ -1020,6 +1063,7 @@ void emitTubeVertex() {
 #ifndef CURVED
     vec4 clip = sceneClip(pos);
 #endif
+    v_spherical = g_spherical;
     // Stesso spareggio di profondita' 4D di main().
 #ifdef CURVED
     clip = curvedDepthTieBreak(clip, C4.w);
@@ -1346,6 +1390,7 @@ void emitBorderCorner() {
     v_light4D = 1.0;
     v_spec4D = 0.0;
 #ifdef CURVED
+    v_spherical = g_spherical;
     gl_Position = borderClip(clip, uv);
 #else
     gl_Position = borderClip(pos, uv);
@@ -1458,6 +1503,7 @@ void emitBorderVertex() {
     v_light4D = 1.0;
     v_spec4D = 0.0;
 #ifdef CURVED
+    v_spherical = g_spherical;
     gl_Position = borderClip(clip, uv);
 #else
     gl_Position = borderClip(pos, uv);
@@ -1505,6 +1551,7 @@ void main() {
     v_objPos = vec3(0.0);
     v_objNormal = vec3(0.0, 0.0, 1.0);
     v_stereoChord = vec2(0.0);
+    v_spherical = vec2(0.0, 1.0);
     // --- BYPASS PER FLAT VIEW (TEXTURE PREVIEW) ---
     if (ubuf.u_isFlat != 0) {
         gl_Position = ubuf.u_mvpMatrix * vec4(vertex.xyz, 1.0);
@@ -1643,6 +1690,7 @@ void main() {
     v_objNormal = finalNormal3D;
 
     vec4 pos = sceneClip(finalPos3D);
+    v_spherical = g_spherical;
 
     // >>> FIX SFARFALLIO (Z-Fighting 4D Tie-Breaker) <<<
 #ifdef CURVED

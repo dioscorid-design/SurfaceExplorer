@@ -16,6 +16,10 @@ layout(location = 8) in vec3 v_objNormal;
 // Stereografica: flag "oltre il tetto" e distanza dall'origine del vertice
 // (surface.vert, stereoS3), per scartare le corde.
 layout(location = 10) in vec2 v_stereoChord;
+// Scena S3 (surface.vert, sphericalClip): x la distanza lungo il raggio di
+// luce, in raggi di curvatura, per la nebbia (sphericalFog); y, nella carta
+// ortogonale, il lato della palla (< 0: l'altra semisfera, si scarta).
+layout(location = 12) in vec2 v_spherical;
 #ifdef HAS_WIRE_QUAD
 // Posizione del pixel nel riferimento del segmento e meta' spessore, moltiplicati
 // per il w del vertice; v_wireW e' quel w. Il quoziente e' l'interpolazione
@@ -133,9 +137,12 @@ layout(std140, binding = 0) uniform SceneUBO {
     // il ray marching in stereografica), dichiarato per la regola Adreno.
     float u_captureVerticalScale;
     // Dove comincia la marcia del ray marching: NON USATO QUI (lo legge
-    // raymarch_template.txt), dichiarato per la regola Adreno. Ultimo campo
-    // di UboData.
+    // raymarch_template.txt), dichiarato per la regola Adreno.
     float u_rayNear;
+    // LA NEBBIA DELLA SCENA S3 (sphericalFog): rgb il colore, quello di fondo
+    // della scena; a la densita' per raggio di curvatura (0 = niente). Ultimo
+    // campo di UboData.
+    vec4 u_fog;
 } ubuf;
 
 // --- PLACEHOLDER PER CODICE TEXTURE CUSTOM ---
@@ -207,6 +214,24 @@ bool borderFragmentCovered() {
 }
 #endif
 
+// LA NEBBIA DI S3 (richiesta dell'utente, 2026-12-01: lo sfondo dipinto in
+// fondo al raggio non andava). In S3 non c'e' un infinito: ogni raggio di luce
+// torna alla camera dopo 2 pi, e lo spazio e' pieno di una nebbia uniforme
+// del colore di fondo della scena. La luce che arriva da un punto a distanza
+// d lungo il raggio (v_spherical.x, da 0 a 2 pi in raggi: l'altra immagine sta
+// oltre pi) ne passa la frazione exp(-densita' d), il resto e' nebbia: dice
+// quanto e' lontano un oggetto, e vela l'altra immagine piu' della diretta.
+// Un raggio che non incontra niente non finisce mai: e' tutto nebbia, cioe'
+// il colore di fondo (GLWidget::render non dipinge lo sfondo in S3).
+// Fuori da S3 e nelle viste da fuori (v_spherical.x = 0) niente.
+vec3 sphericalFog(vec3 c) {
+#ifdef SPHERICAL
+    return mix(ubuf.u_fog.rgb, c, exp(-ubuf.u_fog.a * max(v_spherical.x, 0.0)));
+#else
+    return c;
+#endif
+}
+
 // --- MAIN (LOGICA DI ILLUMINAZIONE CALIBRATA) ---
 void main() {
     // STEREOGRAFICA, LE CORDE OLTRE IL TETTO (surface.vert, stereoS3). In un
@@ -217,6 +242,11 @@ void main() {
     // all'origine il flag e' zero e non si scarta niente (li' un triangolo puo'
     // avere i vertici da parti opposte senza essere una corda).
     if (ubuf.u_projMode == 2 && v_stereoChord.x > 0.0 && length(v_objPos) < 0.92 * v_stereoChord.y) discard;
+#ifdef SPHERICAL
+    // S3, la carta ortogonale (surface.vert, sphericalClip): la parte di un
+    // triangolo che sta nell'altra semisfera la disegna l'altra palla.
+    if (v_spherical.y < 0.0) discard;
+#endif
 #ifdef PEEL
     {
         const float stored = 1.0 - gl_FragCoord.z;
@@ -272,9 +302,9 @@ void main() {
         // il bordo sfumato, che coprirebbe le linee vicine.
         if (coverage < 0.5) discard;
 #endif
-        FragColor = vec4(ubuf.color, ubuf.alpha * coverage);
+        FragColor = vec4(sphericalFog(ubuf.color), ubuf.alpha * coverage);
 #else
-        FragColor = vec4(ubuf.color, ubuf.alpha);
+        FragColor = vec4(sphericalFog(ubuf.color), ubuf.alpha);
 #endif
         return;
     }
@@ -340,9 +370,10 @@ void main() {
     // con N (tangente, <N,P> = 0) e' N.w / |P.xyz| (in H3 -N.w, Minkowski).
     // Nell'immagine 1 (l'altro arco del cerchio massimo) P e N sono cambiati
     // di segno, e il coseno con loro: si vede l'altro lato dell'oggetto.
-    // Vista da fuori: v_pos e v_normal sono gia' il modello nella carta
-    // stereografica (surface.vert, sphericalOutsideNormal), luce frontale.
-    if (ubuf.u_projMode == 0) {
+    // Viste da fuori (Stereographic e Orthogonal): v_pos e v_normal sono gia'
+    // il modello nella carta (surface.vert, sphericalViewNormalOf), luce
+    // frontale.
+    if (ubuf.u_projMode != 1) {
         nDotL = v_normal.z / max(length(v_normal.xyz), 1.0e-12);
     } else {
         nDotL = v_normal.w / max(length(v_pos), 1.0e-6);
@@ -402,5 +433,5 @@ void main() {
         finalRGB = vec3(1.0) - exp(-finalRGB * 1.5); // Portato a 1.5 per mantenere un po' più di luminosità
     }
 
-    FragColor = vec4(finalRGB, ubuf.alpha);
+    FragColor = vec4(sphericalFog(finalRGB), ubuf.alpha);
 }

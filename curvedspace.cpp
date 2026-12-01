@@ -116,6 +116,14 @@ Matrix orbitedCamera(const Space &s, const Matrix &camera, double yaw, double pi
     return s.renormalized(s.inverse(world) * camera);
 }
 
+Matrix turnedCamera(const Space &s, const Matrix &camera, double yaw, double pitch)
+{
+    // Il mondo gira di r attorno alla camera, nel suo riferimento: la camera
+    // di r^-1.
+    const Matrix r = s.rotation({0.0, 1.0, 0.0}, yaw) * s.rotation({1.0, 0.0, 0.0}, pitch);
+    return s.renormalized(camera * s.inverse(r));
+}
+
 Matrix lookAtCamera(const Space &s, double k, const Vec3 &pos, const Vec3 &target, const Vec3 &up,
                     double rollRadians)
 {

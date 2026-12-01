@@ -2402,7 +2402,10 @@ void MainWindow::updateBackgroundControlsGate()
             for (int i = 0; i < radios.size(); ++i) radios[i]->blockSignals(old[i]);
         }
     }
-    const bool usable = onBackground && bgTexture && !hyperbolic;
+    // SCENA S3: lo sfondo non si dipinge (ogni raggio finisce nella nebbia del
+    // colore di fondo, GLWidget::render): niente forma da scegliere.
+    const bool spherical = m_sceneSpace == SceneSpace::SpaceS3;
+    const bool usable = onBackground && bgTexture && !hyperbolic && !spherical;
     ui->panelBgLock->setEnabled(usable);
 
     // Stesso ordine di bgSkyRadios / GLWidget::BgSkyMode.
@@ -2415,6 +2418,9 @@ void MainWindow::updateBackgroundControlsGate()
     };
     const QString why = hyperbolic    ? tr("In a hyperbolic scene the background is the sky of H³: the boundary at "
                                          "infinity, seen from the camera.")
+                      : spherical     ? tr("In a spherical scene there is no sky: every ray of light comes back to "
+                                         "the camera, and what is far away fades into the fog, in the background "
+                                         "colour (Fog, in the Objects dock).")
                       : !onBackground ? tr("Select Background to change it.")
                                       : tr("Turn on the Background Texture to choose its shape.");
     for (int i = 0; i < radios.size(); ++i)

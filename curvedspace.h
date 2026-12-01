@@ -91,6 +91,11 @@ bool steppedCamera(const Space &s, const Matrix &camera, const Matrix &localStep
 // e il centro segue il mouse. Gli assi della camera trasportati nel centro;
 // girare il mondo di W e' muovere la camera di W^-1.
 Matrix orbitedCamera(const Space &s, const Matrix &camera, double yaw, double pitch);
+// LA CAMERA GIRA SU SE STESSA (Maiuscole + trascinamento, richiesta
+// dell'utente 2026-12-01): lo stesso giro di orbitedCamera, sugli assi dello
+// schermo e nello stesso verso (cio' che si vede segue il mouse), ma attorno
+// alla camera invece che al centro: la posizione resta, cambia dove guarda.
+Matrix turnedCamera(const Space &s, const Matrix &camera, double yaw, double pitch);
 
 // LA CAMERA DA POSIZIONE, BERSAGLIO E ALTO, in unita' della scena (k raggi per
 // unita'), come QMatrix4x4::lookAt: la posizione e' un vettore dal centro

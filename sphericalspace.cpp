@@ -3,7 +3,10 @@
 #include "sphericalspace.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <map>
 #include <set>
 
 namespace S3 {
@@ -266,6 +269,305 @@ Honeycomb honeycomb433()
     }
     h.edges.assign(edges.begin(), edges.end());
     return h;
+}
+
+namespace {
+
+Vec4 normalized4(const Vec4 &v) { return scaled(v, 1.0 / len4(v)); }
+
+// Un politopo regolare sulla sfera: i vertici e i centri delle celle.
+struct Polytope {
+    std::vector<Vec4> vertices;
+    std::vector<Vec4> centres;
+};
+
+// I punti di una lista a distanza angolare minima fra loro (gli spigoli):
+// il prodotto scalare piu' grande fra punti diversi, con la sua tolleranza.
+std::vector<std::pair<int, int>> nearestPairs(const std::vector<Vec4> &v)
+{
+    double best = -2.0;
+    for (size_t i = 0; i < v.size(); ++i)
+        for (size_t j = i + 1; j < v.size(); ++j) best = std::max(best, dot(v[i], v[j]));
+    std::vector<std::pair<int, int>> pairs;
+    for (size_t i = 0; i < v.size(); ++i)
+        for (size_t j = i + 1; j < v.size(); ++j)
+            if (dot(v[i], v[j]) > best - 1e-9) pairs.emplace_back(int(i), int(j));
+    return pairs;
+}
+
+// I 120 vertici del 600-cell: (+-1, 0, 0, 0) e permutazioni, (+-1/2)^4, e
+// (+-phi, +-1, +-1/phi, 0) / 2 nelle permutazioni pari delle coordinate.
+std::vector<Vec4> vertices600()
+{
+    std::vector<Vec4> v;
+    for (int i = 0; i < 4; ++i)
+        for (double s : {1.0, -1.0}) {
+            double c[4] = {0.0, 0.0, 0.0, 0.0};
+            c[i] = s;
+            v.push_back({c[0], c[1], c[2], c[3]});
+        }
+    for (int bits = 0; bits < 16; ++bits)
+        v.push_back({(bits & 1) ? 0.5 : -0.5, (bits & 2) ? 0.5 : -0.5, (bits & 4) ? 0.5 : -0.5,
+                     (bits & 8) ? 0.5 : -0.5});
+    const double phi = (1.0 + std::sqrt(5.0)) / 2.0;
+    const double base[4] = {phi, 1.0, 1.0 / phi, 0.0};
+    std::array<int, 4> perm = {0, 1, 2, 3};
+    do {
+        int inversions = 0;
+        for (int i = 0; i < 4; ++i)
+            for (int j = i + 1; j < 4; ++j)
+                if (perm[i] > perm[j]) ++inversions;
+        if (inversions % 2) continue;
+        for (int signs = 0; signs < 8; ++signs) {
+            double c[4];
+            for (int k = 0; k < 4; ++k) c[perm[k]] = 0.5 * base[k] * ((k < 3 && (signs >> k) & 1) ? -1.0 : 1.0);
+            v.push_back({c[0], c[1], c[2], c[3]});
+        }
+    } while (std::next_permutation(perm.begin(), perm.end()));
+    return v;
+}
+
+// Le celle del 600-cell: i tetraedri, quattro vertici a due a due vicini. I
+// centri: i loro baricentri portati sulla sfera.
+std::vector<Vec4> tetrahedraCentres600(const std::vector<Vec4> &v)
+{
+    std::vector<std::set<int>> near(v.size());
+    for (const auto &[a, b] : nearestPairs(v)) {
+        near[size_t(a)].insert(b);
+        near[size_t(b)].insert(a);
+    }
+    std::vector<Vec4> centres;
+    for (int a = 0; a < int(v.size()); ++a)
+        for (int b : near[size_t(a)]) {
+            if (b <= a) continue;
+            for (int c : near[size_t(b)]) {
+                if (c <= b || !near[size_t(a)].count(c)) continue;
+                for (int d : near[size_t(c)]) {
+                    if (d <= c || !near[size_t(a)].count(d) || !near[size_t(b)].count(d)) continue;
+                    centres.push_back(normalized4(add(add(v[size_t(a)], v[size_t(b)]), add(v[size_t(c)], v[size_t(d)]))));
+                }
+            }
+        }
+    return centres;
+}
+
+Polytope regularPolytope(Tiling tiling)
+{
+    Polytope p;
+    switch (tiling) {
+    case Tiling::Cubes8:
+        // Il {4,3,3} di honeycomb433: vertici (+-1/2)^4, centri +-e_i.
+        for (int bits = 0; bits < 16; ++bits)
+            p.vertices.push_back({(bits & 1) ? 0.5 : -0.5, (bits & 2) ? 0.5 : -0.5, (bits & 4) ? 0.5 : -0.5,
+                                  (bits & 8) ? 0.5 : -0.5});
+        for (int i = 0; i < 4; ++i)
+            for (double s : {1.0, -1.0}) {
+                double c[4] = {0.0, 0.0, 0.0, 0.0};
+                c[i] = s;
+                p.centres.push_back({c[0], c[1], c[2], c[3]});
+            }
+        break;
+    case Tiling::Octahedra24: {
+        // Vertici (+-1, +-1, 0, 0) / sqrt 2 e permutazioni; i centri delle
+        // celle sono il 24-cell duale, (+-1/2)^4 e +-e_i.
+        const double r = 1.0 / std::sqrt(2.0);
+        for (int i = 0; i < 4; ++i)
+            for (int j = i + 1; j < 4; ++j)
+                for (int signs = 0; signs < 4; ++signs) {
+                    double c[4] = {0.0, 0.0, 0.0, 0.0};
+                    c[i] = (signs & 1) ? -r : r;
+                    c[j] = (signs & 2) ? -r : r;
+                    p.vertices.push_back({c[0], c[1], c[2], c[3]});
+                }
+        p.centres = regularPolytope(Tiling::Cubes8).vertices;
+        for (const Vec4 &c : regularPolytope(Tiling::Cubes8).centres) p.centres.push_back(c);
+        break;
+    }
+    case Tiling::Tetrahedra600: {
+        // L'origine e' un vertice del 600-cell: lo si gira perche' il centro
+        // di un tetraedro attorno a lei vada nell'origine.
+        p.vertices = vertices600();
+        p.centres = tetrahedraCentres600(p.vertices);
+        Vec4 nearest = p.centres.front();
+        for (const Vec4 &c : p.centres)
+            if (dot(c, origin()) > dot(nearest, origin())) nearest = c;
+        const Matrix turn = inverse(translationTo(nearest));
+        for (Vec4 &v : p.vertices) v = turn * v;
+        for (Vec4 &c : p.centres) c = turn * c;
+        break;
+    }
+    case Tiling::Dodecahedra120:
+        // Il duale del 600-cell: i suoi vertici sono i centri dei tetraedri, e
+        // i vertici del 600-cell (l'origine fra loro) i centri dei dodecaedri.
+        p.centres = vertices600();
+        p.vertices = tetrahedraCentres600(p.centres);
+        break;
+    }
+    return p;
+}
+
+// I punti e gli spigoli della suddivisione, senza ripetizioni: un punto si
+// riconosce dalle coordinate arrotondate (i punti distinti distano piu' di
+// 1e-3, quelli uguali da due celle meno di 1e-12).
+struct LatticeBuilder {
+    Lattice lattice;
+    std::map<std::array<std::int64_t, 4>, int> index;
+    std::set<std::pair<int, int>> edges;
+    int point(const Vec4 &p)
+    {
+        const std::array<std::int64_t, 4> key = {std::llround(p.x * 1e7), std::llround(p.y * 1e7),
+                                                 std::llround(p.z * 1e7), std::llround(p.w * 1e7)};
+        const auto it = index.find(key);
+        if (it != index.end()) return it->second;
+        lattice.vertices.push_back(p);
+        const int k = int(lattice.vertices.size()) - 1;
+        index.emplace(key, k);
+        return k;
+    }
+    void edge(const Vec4 &a, const Vec4 &b)
+    {
+        const int i = point(a), j = point(b);
+        if (i != j) edges.insert({std::min(i, j), std::max(i, j)});
+    }
+};
+
+// La carta gnomonica attorno al centro c: il vettore tangente in c che va
+// verso v (lungo tan della distanza).
+Vec4 chart(const Vec4 &c, const Vec4 &v) { return add(scaled(v, 1.0 / dot(v, c)), scaled(c, -1.0)); }
+
+// Un cubo (8 vertici): n^3 cubi, i piani ad angoli uguali visti dal centro.
+void subdivideCube(LatticeBuilder &b, const Vec4 &c, const std::vector<Vec4> &cell, int n)
+{
+    const Vec4 g0 = chart(c, cell[0]);
+    // I tre vicini del primo vertice nella cella: gli altri estremi dei suoi spigoli.
+    std::vector<std::pair<double, Vec4>> byDistance;
+    for (size_t k = 1; k < cell.size(); ++k) {
+        const Vec4 d = add(chart(c, cell[k]), scaled(g0, -1.0));
+        byDistance.emplace_back(dot(d, d), d);
+    }
+    std::sort(byDistance.begin(), byDistance.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
+    const double a = 0.5 * std::sqrt(byDistance[0].first);
+    Vec4 e[3];
+    for (int m = 0; m < 3; ++m) e[m] = scaled(byDistance[size_t(m)].second, 1.0 / (2.0 * a));
+    const double alpha = std::atan(a);
+    std::vector<double> x(size_t(n) + 1);
+    for (int i = 0; i <= n; ++i) x[size_t(i)] = std::tan(-alpha + 2.0 * alpha * double(i) / double(n));
+    x[0] = -a;
+    x[size_t(n)] = a;
+    const auto at = [&](int i, int j, int k) {
+        return normalized4(add(c, add(add(scaled(e[0], x[size_t(i)]), scaled(e[1], x[size_t(j)])),
+                                      scaled(e[2], x[size_t(k)]))));
+    };
+    for (int i = 0; i <= n; ++i)
+        for (int j = 0; j <= n; ++j)
+            for (int k = 0; k <= n; ++k) {
+                if (i < n) b.edge(at(i, j, k), at(i + 1, j, k));
+                if (j < n) b.edge(at(i, j, k), at(i, j + 1, k));
+                if (k < n) b.edge(at(i, j, k), at(i, j, k + 1));
+            }
+}
+
+// Un tetraedro: i punti di peso (i, j, k, l) / n sui quattro vertici, e gli
+// spigoli fra i punti che differiscono di un passo lungo uno spigolo.
+void subdivideTetrahedron(LatticeBuilder &b, const std::vector<Vec4> &cell, int n)
+{
+    const auto at = [&](const int w[4]) {
+        Vec4 p{0.0, 0.0, 0.0, 0.0};
+        for (int m = 0; m < 4; ++m) p = add(p, scaled(cell[size_t(m)], double(w[m]) / double(n)));
+        return normalized4(p);
+    };
+    for (int i = 0; i <= n; ++i)
+        for (int j = 0; i + j <= n; ++j)
+            for (int k = 0; i + j + k <= n; ++k) {
+                const int w[4] = {i, j, k, n - i - j - k};
+                for (int from = 0; from < 4; ++from)
+                    for (int to = 0; to < 4; ++to) {
+                        if (from == to || w[from] == 0 || from > to) continue;
+                        int v[4] = {w[0], w[1], w[2], w[3]};
+                        --v[from];
+                        ++v[to];
+                        b.edge(at(w), at(v));
+                    }
+            }
+}
+
+// Un ottaedro: nella carta i vertici sono +-h f_m (tre assi); i punti della
+// suddivisione sono h / n (x, y, z) con |x| + |y| + |z| <= n e x + y + z della
+// parita' di n, e gli spigoli quelli fra punti vicini, (+-1, +-1, 0) e
+// permutazioni: piani paralleli alle facce, ottaedri e tetraedri piu' piccoli.
+void subdivideOctahedron(LatticeBuilder &b, const Vec4 &c, const std::vector<Vec4> &cell, int n)
+{
+    Vec4 f[3];
+    int axes = 0;
+    double h = 0.0;
+    std::vector<bool> used(cell.size(), false);
+    for (size_t i = 0; i < cell.size() && axes < 3; ++i) {
+        if (used[i]) continue;
+        const Vec4 gi = chart(c, cell[i]);
+        for (size_t j = i + 1; j < cell.size(); ++j) {
+            const Vec4 s = add(gi, chart(c, cell[j]));
+            if (dot(s, s) < 1e-18) used[j] = true;   // l'opposto
+        }
+        h = len4(gi);
+        f[axes++] = scaled(gi, 1.0 / h);
+    }
+    const auto at = [&](int x, int y, int z) {
+        const double s = h / double(n);
+        return normalized4(add(c, add(add(scaled(f[0], s * x), scaled(f[1], s * y)), scaled(f[2], s * z))));
+    };
+    const auto inside = [&](int x, int y, int z) {
+        return std::abs(x) + std::abs(y) + std::abs(z) <= n && ((x + y + z + n) % 2 + 2) % 2 == 0;
+    };
+    const int steps[6][3] = {{1, 1, 0}, {1, -1, 0}, {1, 0, 1}, {1, 0, -1}, {0, 1, 1}, {0, 1, -1}};
+    for (int x = -n; x <= n; ++x)
+        for (int y = -n; y <= n; ++y)
+            for (int z = -n; z <= n; ++z) {
+                if (!inside(x, y, z)) continue;
+                for (const auto &d : steps)
+                    if (inside(x + d[0], y + d[1], z + d[2])) b.edge(at(x, y, z), at(x + d[0], y + d[1], z + d[2]));
+            }
+}
+
+} // namespace
+
+int tilingCells(Tiling tiling)
+{
+    switch (tiling) {
+    case Tiling::Cubes8: return 8;
+    case Tiling::Octahedra24: return 24;
+    case Tiling::Dodecahedra120: return 120;
+    case Tiling::Tetrahedra600: return 600;
+    }
+    return 0;
+}
+
+bool tilingSubdivides(Tiling tiling) { return tiling != Tiling::Dodecahedra120; }
+
+Lattice regularLattice(Tiling tiling, int subdivisions)
+{
+    const Polytope p = regularPolytope(tiling);
+    const int n = tilingSubdivides(tiling) ? std::max(1, subdivisions) : 1;
+    LatticeBuilder b;
+    b.lattice.cells = int(p.centres.size());
+    if (n == 1) {
+        b.lattice.vertices = p.vertices;
+        for (const auto &e : nearestPairs(p.vertices)) b.edges.insert(e);
+    } else {
+        // Le celle: i vertici piu' vicini al centro (tutti alla stessa
+        // distanza, il politopo e' regolare).
+        double nearest = -2.0;
+        for (const Vec4 &v : p.vertices) nearest = std::max(nearest, dot(v, p.centres.front()));
+        for (const Vec4 &c : p.centres) {
+            std::vector<Vec4> cell;
+            for (const Vec4 &v : p.vertices)
+                if (dot(v, c) > nearest - 1e-9) cell.push_back(v);
+            if (cell.size() == 8) subdivideCube(b, c, cell, n);
+            else if (cell.size() == 4) subdivideTetrahedron(b, cell, n);
+            else if (cell.size() == 6) subdivideOctahedron(b, c, cell, n);
+        }
+    }
+    b.lattice.edges.assign(b.edges.begin(), b.edges.end());
+    return b.lattice;
 }
 
 Vec3 toGnomonic(const Vec4 &p) { return {p.x / p.w, p.y / p.w, p.z / p.w}; }

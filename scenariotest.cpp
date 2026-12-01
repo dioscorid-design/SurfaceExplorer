@@ -11921,7 +11921,7 @@ void ScenarioTest::runSceneSwitchScenarios()
     GLWidget *gl = m_mw->ui->glWidget;
     using Space = MainWindow::SceneSpace;
     m_lines.append(QString());
-    m_lines.append(QStringLiteral("== Cambio di spazio di una scena avviata, 3D <-> H3: oggetti, shader, camera, stato di H3, rifiuti, path, Save =="));
+    m_lines.append(QStringLiteral("== Cambio di spazio di una scena avviata, 3D <-> H3 <-> S3: oggetti, shader, camera, stato di H3 e S3, rifiuti, path, Save =="));
     const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
     const QString kRM = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
     const QString kCrossSection = QStringLiteral("surfaces/Implicit/Cross Sections/Duocylinder.json");
@@ -12486,6 +12486,105 @@ void ScenarioTest::runSceneSwitchScenarios()
         m_discardOnPrompt = false;
         check(m_mw->m_latticePanel->isHidden() && !gl->sceneLatticeShown(), QStringLiteral("scena 4D: niente reticolo"));
     }
+
+    // 10. S3 (la scena dal 2026-11-30, il cambio dal 2026-12-01): 3D -> S3 ->
+    // H3 -> S3 -> 3D col toro, con le regole di H3 e in piu' niente ray
+    // marching. La camera resta dov'era in unita' della scena; raggio e
+    // nebbia di S3 restano da parte uscendo e tornano rientrando; il reticolo
+    // passa, e tornando in R3 il suo lato tiene fermi gli angoli del cubo
+    // centrale del {4,3,3}.
+    {
+        if (!buildScene(false, { kTorus, kRM })) return;
+        const QVector3D torusAt(1.0f, 0.5f, 0.0f);
+        m_mw->selectSceneObject(1);
+        gl->setObjectPosition(torusAt);
+        m_mw->selectSceneObject(0);
+        gl->m_cameraPos = QVector3D(0.5f, 0.3f, 5.0f);
+        gl->m_cameraYaw = 8.0f;
+        gl->m_cameraPitch = -4.0f;
+        gl->m_cameraRoll = 3.0f;
+        gl->update();
+        const QMatrix4x4 camera3D = gl->cameraPlacement();
+        const QImage flat = shot(QStringLiteral("s3-from-r3"));
+        const auto sphericalShader = [this, gl]() {
+            m_mw->selectSceneObject(1);
+            const SurfaceObject &torus = *gl->m_obj;
+            const bool on = gl->createVertexShaderSource(torus.eqX, torus.eqY, torus.eqZ, torus.eqW)
+                                .contains(QLatin1String("#define SPHERICAL"));
+            m_mw->selectSceneObject(0);
+            return on;
+        };
+        int popups = m_popupsClosed;
+        m_lastPopup.clear();
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        check(!gl->sphericalSpace() && m_mw->m_sceneSpace == Space::Space3D && gl->objectCount() == 3
+                  && m_popupsClosed == popups + 1 && m_lastPopup.contains(QLatin1String("ray marching")),
+              QStringLiteral("3D -> S3 con un ray marching: un avviso, la scena resta 3D (%1)").arg(m_lastPopup.simplified()));
+        m_mw->removeSceneObject(2);
+        wait(300);
+        popups = m_popupsClosed;
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        {
+            const QVector3D t = positionOf(1);
+            m_mw->selectSceneObject(0);
+            const double g = gap(gl->cameraPlacement(), camera3D);
+            const double d = S3::distance(S3::origin(), gl->curvedCamera() * S3::origin());
+            const double expect = double(camera3D.column(3).toVector3D().length()) / gl->curvatureRadius();
+            check(gl->sphericalSpace() && m_mw->m_sceneSpace == Space::SpaceS3 && spaceShown(QStringLiteral("S³"))
+                      && gl->objectCount() == 2 && m_popupsClosed == popups && sphericalShader()
+                      && (t - torusAt).length() < 1e-6f && !m_mw->m_s3FogRow->isHidden(),
+                  QStringLiteral("3D -> S3: la scena e' S3, nella barra S³, il toro resta dov'era e ha lo shader "
+                                 "SPHERICAL, la riga Fog c'e'"));
+            check(g < 1e-4 && std::abs(d - expect) < 1e-5,
+                  QStringLiteral("la camera in S3: stesso punto e stessi assi in unita' della scena (scarto %1), a %2 "
+                                 "raggi dal centro (attesi %3)").arg(g, 0, 'g', 3).arg(d, 0, 'f', 5).arg(expect, 0, 'f', 5));
+            const int changed = differing(flat, shot(QStringLiteral("s3")));
+            check(changed > 1000, QStringLiteral("in S3 la scena si vede curva: %1 pixel diversi da R3 "
+                                                 "(scene-switch-s3-from-r3/s3.png)").arg(changed));
+        }
+        // Lo stato di S3: raggio 6, nebbia 0.8, reticolo acceso.
+        m_mw->m_h3CurvatureSlider->setValue(MainWindow::h3CurvatureSliderFromRadius(6.0));
+        m_mw->m_s3FogSlider->setValue(40);
+        m_mw->m_latticeCheck->setChecked(true);
+        const double radiusS3 = gl->curvatureRadius();
+        const double fogS3 = gl->sphericalFogDensity();
+        {
+            m_mw->switchSceneSpace(Space::SpaceH3);
+            wait(300);
+            const double g = gap(gl->cameraPlacement(), camera3D);
+            check(gl->hyperbolicSpace() && !gl->sphericalSpace() && m_mw->m_sceneSpace == Space::SpaceH3
+                      && gl->objectCount() == 2 && !sphericalShader() && g < 1e-4 && m_mw->m_s3FogRow->isHidden()
+                      && gl->sceneLattice() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,5}"),
+                  QStringLiteral("S3 -> H3: la scena e' H3, la camera dov'era (scarto %1), il reticolo ora {4,3,5}, "
+                                 "niente Fog").arg(g, 0, 'g', 3));
+        }
+        {
+            m_mw->switchSceneSpace(Space::SpaceS3);
+            wait(300);
+            const double g = gap(gl->cameraPlacement(), camera3D);
+            check(gl->sphericalSpace() && std::abs(gl->curvatureRadius() - radiusS3) < 1e-9
+                      && std::abs(gl->sphericalFogDensity() - fogS3) < 1e-12 && m_mw->m_s3FogSlider->value() == 40
+                      && gl->sceneLattice() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,3}")
+                      && g < 1e-4,
+                  QStringLiteral("H3 -> S3: tornano il raggio %1 e la nebbia %2 di S3, il reticolo {4,3,3}, la camera "
+                                 "dov'era (scarto %3)").arg(gl->curvatureRadius()).arg(gl->sphericalFogDensity())
+                      .arg(g, 0, 'g', 3));
+            shot(QStringLiteral("s3-lattice"));
+        }
+        {
+            m_mw->switchSceneSpace(Space::Space3D);
+            wait(300);
+            const double side = GLWidget::flatLatticeSideForRadius(radiusS3, true);
+            const double g = gap(gl->cameraPlacement(), camera3D);
+            check(!gl->curvedSpace() && m_mw->m_sceneSpace == Space::Space3D && !sphericalShader()
+                      && gl->sceneLattice() && std::abs(gl->flatLatticeSide() - side) < 1e-9 && g < 1e-3,
+                  QStringLiteral("S3 -> 3D: shader euclidei, il reticolo {4,3,4} col lato %1 (atteso %2: gli angoli del "
+                                 "cubo centrale del {4,3,3}), la camera dov'era (scarto %3)")
+                      .arg(gl->flatLatticeSide()).arg(side).arg(g, 0, 'g', 3));
+        }
+    }
     pressNew();
 }
 
@@ -12518,17 +12617,22 @@ void ScenarioTest::runSceneS3Scenarios()
     const auto distance = [&]() { return S3::distance(S3::origin(), camera()); };
     // Il colore dello sfondo: l'angolo della scena vuota.
     QRgb background = 0;
-    // I punti dell'immagine diversi dallo sfondo, uno ogni 4.
-    const auto drawn = [&](const QString &file) {
+    // I punti dell'immagine diversi dallo sfondo, uno ogni 4; halves: nella
+    // meta' sinistra e nella destra (le due palle della carta ortogonale).
+    const auto halves = [&](const QString &file) {
         wait(300);
         const QImage img = gl->grabFramebuffer();
         img.save(m_outDir + QLatin1Char('/') + file);
-        int different = 0;
+        QPair<int, int> different(0, 0);
         const QRgb corner = background;
         for (int y = 0; y < img.height(); y += 4)
             for (int x = 0; x < img.width(); x += 4)
-                if (img.pixel(x, y) != corner) ++different;
+                if (img.pixel(x, y) != corner) ++(2 * x < img.width() ? different.first : different.second);
         return different;
+    };
+    const auto drawn = [&](const QString &file) {
+        const QPair<int, int> h = halves(file);
+        return h.first + h.second;
     };
 
     newScene();
@@ -12540,8 +12644,8 @@ void ScenarioTest::runSceneS3Scenarios()
               && m_mw->isSceneEmpty() && m_mw->m_btnSceneSpace->text() == QStringLiteral("S³"),
           QStringLiteral("S3 dopo NEW: scena avviata e vuota, nella barra S3"));
     // IL DEFAULT: raggio kS3DefaultCurvatureRadius, la camera d'avvio a 4
-    // unita' (1 raggio), la rotella avanza di un'unita'. Il reticolo in S3 non
-    // c'e' ancora: il pannello no.
+    // unita' (1 raggio), la rotella avanza di un'unita'. Il pannello del
+    // reticolo e' quello del {4,3,3}, senza la densita'.
     {
         const double radius = GLWidget::kS3DefaultCurvatureRadius;
         check(!m_mw->m_h3CurvatureRow->isHidden() && std::abs(gl->curvatureRadius() - radius) < 1e-9,
@@ -12552,7 +12656,96 @@ void ScenarioTest::runSceneS3Scenarios()
         check(std::abs(distance() - 3.0 / radius) < 1e-12,
               QStringLiteral("rotella: un'unita' verso il centro (%1 raggi)").arg(distance()));
         gl->zoomCamera(-1.0f);
-        check(m_mw->m_latticePanel->isHidden(), QStringLiteral("il pannello del reticolo in S3 non c'e'"));
+        check(!m_mw->m_latticePanel->isHidden() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,3}")
+                  && !m_mw->m_latticeCellsRow->isHidden() && !m_mw->m_latticeDensityRow->isHidden()
+                  && m_mw->m_latticeCells->currentData().toInt() == 8 && !gl->sceneLattice(),
+              QStringLiteral("il pannello del reticolo in S3: {4,3,3}, spento, con Cells (8) e Density"));
+        check(m_mw->m_btnProjection->toolTip().contains(QStringLiteral("Stereographic: from outside")),
+              QStringLiteral("il tasto Projection in S3 spiega le tre viste"));
+    }
+    // IL RETICOLO {4,3,3} (richiesta dell'utente, 2026-11-30): l'ipercubo e'
+    // finito e si disegna tutto, 32 spigoli e 16 vertici, ognuno con le due
+    // immagini in prospettiva (64 e 32 istanze), una sola nella vista da
+    // fuori. Le immagini sono da guardare: dalla camera d'avvio, dal centro
+    // della cella centrale, da fuori. Dal centro di una cella gli spigoli
+    // stanno ad almeno 45 gradi dalle direzioni delle facce, fuori dal campo
+    // visivo: la camera li' guarda il punto medio di uno spigolo (girata di
+    // 45 gradi), e il tubo passa per il centro dello schermo.
+    {
+        const S3::Matrix before = gl->curvedCamera();
+        m_mw->m_latticeCheck->setChecked(true);
+        m_mw->m_latticeDensity->setValue(0);   // il reticolo regolare, non diviso
+        const int seen = drawn(QStringLiteral("scene-s3-lattice.png"));
+        check(gl->sceneLattice() && gl->sceneLatticeShown() && gl->m_latticeDrawn == 64
+                  && gl->m_latticeVerticesDrawn == 32 && seen > 1000,
+              QStringLiteral("reticolo acceso: 32 spigoli e 16 vertici con le due immagini (%1 e %2 istanze), "
+                             "si vede (%3 punti, scene-s3-lattice.png)")
+                  .arg(gl->m_latticeDrawn).arg(gl->m_latticeVerticesDrawn).arg(seen));
+        gl->m_s3Camera = S3::rotation({0.0, 1.0, 0.0}, M_PI / 4.0);
+        const int centre = drawn(QStringLiteral("scene-s3-lattice-centre.png"));
+        const QImage centreImage = gl->grabFramebuffer();
+        const bool centreHit = centreImage.pixel(centreImage.width() / 2, centreImage.height() / 2) != background;
+        gl->m_s3Camera = before;
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        const int outside = drawn(QStringLiteral("scene-s3-lattice-outside.png"));
+        const bool outsideOnce = gl->m_latticeDrawn == 32 && gl->m_latticeVerticesDrawn == 16;
+        // La carta ortogonale: le due palle, ognuna con la sua meta' del reticolo.
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        const QPair<int, int> chart = halves(QStringLiteral("scene-s3-lattice-chart.png"));
+        const bool chartTwice = gl->m_latticeDrawn == 64 && gl->m_latticeVerticesDrawn == 32;
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        check(centre > 1000 && centreHit && outside > 1000 && outsideOnce,
+              QStringLiteral("dal centro della cella centrale, verso il punto medio di uno spigolo, il tubo al centro "
+                             "dello schermo (%1 punti), da fuori (Stereographic) una volta sola (%2 punti; "
+                             "scene-s3-lattice-centre.png, scene-s3-lattice-outside.png)").arg(centre).arg(outside));
+        check(chartTwice && chart.first > 1000 && chart.second > 1000,
+              QStringLiteral("carta ortogonale (Orthogonal): due palle, il reticolo in tutte e due (%1 e %2 punti, "
+                             "scene-s3-lattice-chart.png)").arg(chart.first).arg(chart.second));
+        // I QUATTRO RETICOLI E LA DENSITA' (richiesta dell'utente, 2026-12-01):
+        // dal menu Cells, ognuno col suo simbolo nella casella; a densita' 0 gli
+        // spigoli del reticolo regolare, a densita' piena le celle divise
+        // (S3::regularLattice, contato in spherical-test). Due istanze per
+        // spigolo. I dodecaedri non si dividono: la densita' e' spenta.
+        struct Tiling { int cells; const char *symbol; int edges; int densest; };
+        const Tiling tilings[] = {{8, "{4,3,3}", 32, 8288}, {24, "{3,4,3}", 96, 12000},
+                                  {120, "{5,3,3}", 1200, 1200}, {600, "{3,3,5}", 720, 16560}};
+        for (const Tiling &t : tilings) {
+            const int row = m_mw->m_latticeCells->findData(t.cells);
+            m_mw->m_latticeCells->setCurrentIndex(row);
+            emit m_mw->m_latticeCells->activated(row);
+            m_mw->m_latticeDensity->setValue(0);
+            const int sparse = drawn(QStringLiteral("scene-s3-lattice-%1.png").arg(t.cells));
+            const int sparseEdges = gl->m_latticeDrawn / 2;
+            m_mw->m_latticeDensity->setValue(100);
+            const int dense = drawn(QStringLiteral("scene-s3-lattice-%1-dense.png").arg(t.cells));
+            const int denseEdges = gl->m_latticeDrawn / 2;
+            const bool divides = t.cells != 120;
+            const int top = GLWidget::sphericalLatticeMaxSubdivisions(gl->sphericalLatticeTiling());
+            // I cubi solo in parti dispari: a densita' 0.4 (2.4 parti) 3, non 2.
+            bool odd = true;
+            if (t.cells == 8) {
+                m_mw->m_latticeDensity->setValue(40);
+                odd = gl->sphericalLatticeSubdivisions() == 3;
+                m_mw->m_latticeDensity->setValue(100);
+            }
+            check(odd && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice ") + QLatin1String(t.symbol)
+                      && S3::tilingCells(gl->sphericalLatticeTiling()) == t.cells && sparseEdges == t.edges
+                      && denseEdges == t.densest
+                      && m_mw->m_latticeDensityRow->isEnabled() == divides
+                      && m_mw->m_latticeDensityValue->text() == QString::number(top)
+                      && gl->m_latticeVerticesDrawn % 2 == 0 && sparse > 1000 && dense > 1000,
+                  QStringLiteral("%1 celle %2: %3 spigoli, con la densita' piena divisi in %4 parti, %5 spigoli "
+                                 "(scene-s3-lattice-%1.png, -dense.png)")
+                      .arg(t.cells).arg(QLatin1String(t.symbol)).arg(sparseEdges).arg(top).arg(denseEdges));
+        }
+        // Di nuovo il {4,3,3}, non diviso, per il resto della sezione.
+        m_mw->m_latticeCells->setCurrentIndex(0);
+        emit m_mw->m_latticeCells->activated(0);
+        m_mw->m_latticeDensity->setValue(0);
+        m_mw->m_latticeCheck->setChecked(false);
+        const int off = drawn(QStringLiteral("scene-s3-lattice-off.png"));
+        check(!gl->sceneLatticeShown() && off == 0,
+              QStringLiteral("reticolo spento: la scena vuota torna vuota (%1 punti)").arg(off));
     }
 
     // Add to Scene del toro: entra, col ramo sferico degli shader e due immagini per draw.
@@ -12584,6 +12777,80 @@ void ScenarioTest::runSceneS3Scenarios()
                                            "(%1 punti, scene-s3-torus-behind.png)").arg(behind));
         gl->m_s3Camera = start;
     }
+    // LA NEBBIA (richiesta dell'utente, 2026-12-01): del colore di fondo, la
+    // densita' dal cursore Fog, di default kS3DefaultFogDensity. Il toro alle
+    // spalle si vede dall'altro arco a 2 pi - 1 raggi: con la nebbia al
+    // massimo ne passa exp(-2 (2 pi - 1)) = 3e-5, meno di un livello del
+    // colore, e sparisce; senza nebbia si vede. L'immagine diretta, a ~1
+    // raggio, con la nebbia di default si stacca dallo sfondo ~0.74 volte
+    // quanto senza (la somma degli scarti dal colore di fondo).
+    {
+        check(!m_mw->m_s3FogRow->isHidden()
+                  && std::abs(gl->sphericalFogDensity() - GLWidget::kS3DefaultFogDensity) < 1e-12
+                  && m_mw->m_s3FogSlider->value() == MainWindow::s3FogSliderFromDensity(GLWidget::kS3DefaultFogDensity),
+              QStringLiteral("nebbia: la riga Fog c'e', densita' %1 di default").arg(gl->sphericalFogDensity()));
+        const auto contrast = [&](const QString &file) {
+            wait(300);
+            const QImage img = gl->grabFramebuffer();
+            img.save(m_outDir + QLatin1Char('/') + file);
+            double sum = 0.0;
+            for (int y = 0; y < img.height(); y += 4)
+                for (int x = 0; x < img.width(); x += 4) {
+                    const QRgb p = img.pixel(x, y);
+                    sum += std::abs(qRed(p) - qRed(background)) + std::abs(qGreen(p) - qGreen(background))
+                         + std::abs(qBlue(p) - qBlue(background));
+                }
+            return sum;
+        };
+        // Oltre 2 livelli dal colore di fondo: il grigio 0.3 di fondo cade a
+        // 76.5 livelli, e la nebbia quasi piena lo arrotonda a volte dall'altra
+        // parte (90 punti su 65000 a un livello).
+        const auto visible = [&](const QString &file) {
+            wait(300);
+            const QImage img = gl->grabFramebuffer();
+            img.save(m_outDir + QLatin1Char('/') + file);
+            int n = 0;
+            for (int y = 0; y < img.height(); y += 4)
+                for (int x = 0; x < img.width(); x += 4) {
+                    const QRgb p = img.pixel(x, y);
+                    if (std::max({ std::abs(qRed(p) - qRed(background)), std::abs(qGreen(p) - qGreen(background)),
+                                   std::abs(qBlue(p) - qBlue(background)) }) > 2) ++n;
+                }
+            return n;
+        };
+        gl->m_s3Camera = start * S3::rotation({0.0, 1.0, 0.0}, M_PI);
+        m_mw->m_s3FogSlider->setValue(100);
+        const int fogged = visible(QStringLiteral("scene-s3-fog-max-behind.png"));
+        const double maxDensity = gl->sphericalFogDensity();
+        m_mw->m_s3FogSlider->setValue(0);
+        const int clear = visible(QStringLiteral("scene-s3-fog-off-behind.png"));
+        check(std::abs(maxDensity - GLWidget::kS3MaxFogDensity) < 1e-12 && gl->sphericalFogDensity() == 0.0
+                  && fogged < 10 && clear > 100,
+              QStringLiteral("nebbia al massimo: l'altra immagine sparisce (%1 punti), senza nebbia si vede (%2)")
+                  .arg(fogged).arg(clear));
+        gl->m_s3Camera = start;
+        const double off = contrast(QStringLiteral("scene-s3-fog-off.png"));
+        m_mw->m_s3FogSlider->setValue(MainWindow::s3FogSliderFromDensity(GLWidget::kS3DefaultFogDensity));
+        const double on = contrast(QStringLiteral("scene-s3-fog.png"));
+        check(off > 0.0 && on / off > 0.55 && on / off < 0.9,
+              QStringLiteral("nebbia di default: l'immagine diretta a ~1 raggio si stacca dallo sfondo %1 volte "
+                             "quanto senza (scene-s3-fog.png)").arg(off > 0.0 ? on / off : 0.0));
+        // LO SFONDO NON SI DIPINGE: in S3 ogni raggio finisce nella nebbia.
+        // Con lo sfondo a texture acceso l'angolo resta del colore di fondo, e
+        // i radio della forma sono spenti.
+        gl->loadBackgroundScript(QStringLiteral("return vec3(uv.x, uv.y, 0.5);"));
+        gl->setBackgroundTextureEnabled(true);
+        m_mw->updateBackgroundControlsGate();
+        wait(400);
+        const QImage img = gl->grabFramebuffer();
+        const QList<QRadioButton *> radios = m_mw->bgSkyRadios();
+        const bool radiosOff = !radios.isEmpty() && !radios.contains(nullptr) && !m_mw->ui->panelBgLock->isEnabled();
+        gl->setBackgroundTextureEnabled(false);
+        m_mw->updateBackgroundControlsGate();
+        check(img.pixel(2, 2) == background && img.pixel(img.width() - 3, img.height() / 2) == background && radiosOff,
+              QStringLiteral("sfondo a texture acceso: in S3 non si dipinge (l'angolo e' del colore di fondo), "
+                             "la forma non si sceglie"));
+    }
     // L'ANTIPODO: la camera a pi - 0.3 raggi dal centro, che guarda verso di
     // lui. Il toro e' vicino al suo antipodo: si vede molto piu' grande che da
     // vicino (sin(alfa) = sin(raggio) / sin(distanza)).
@@ -12594,14 +12861,25 @@ void ScenarioTest::runSceneS3Scenarios()
                                                    "contro %2, scene-s3-torus-antipode.png)").arg(antipode).arg(seenStart));
         gl->m_s3Camera = start;
     }
-    // LA VISTA DA FUORI: la stereografica, un'immagine sola.
+    // LE VISTE DA FUORI (decisioni dell'utente, 2026-11-30 e 2026-12-01).
+    // Stereographic: la stereografica, un'immagine sola. Orthogonal: la carta
+    // ortogonale, due istanze (le palle); il toro, attorno al centro della
+    // scena, sta nella semisfera w >= 0: solo nella palla di sinistra.
     {
-        gl->setProjectionMode(0);
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
         const int outside = drawn(QStringLiteral("scene-s3-torus-outside.png"));
-        check(outside > 100 && gl->objectImageCount(*gl->m_objects[1]) == 1,
-              QStringLiteral("vista da fuori: il toro si vede, un'immagine sola (%1 punti, scene-s3-torus-outside.png)")
-                  .arg(outside));
-        gl->setProjectionMode(1);
+        check(gl->curvedOutsideView() && !gl->sphericalChartView() && outside > 100
+                  && gl->objectImageCount(*gl->m_objects[1]) == 1,
+              QStringLiteral("Stereographic, la vista da fuori: il toro si vede, un'immagine sola (%1 punti, "
+                             "scene-s3-torus-outside.png)").arg(outside));
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        const QPair<int, int> chart = halves(QStringLiteral("scene-s3-torus-chart.png"));
+        check(gl->curvedOutsideView() && gl->sphericalChartView() && gl->objectImageCount(*gl->m_objects[1]) == 2
+                  && chart.first > 100 && chart.second == 0,
+              QStringLiteral("Orthogonal, la carta ortogonale: due istanze, il toro nella sola palla di sinistra "
+                             "(%1 punti a sinistra, %2 a destra, scene-s3-torus-chart.png)")
+                  .arg(chart.first).arg(chart.second));
+        gl->setProjectionMode(GLWidget::Perspective4D);
     }
     // Il trascinamento gira il mondo attorno al centro: distanza uguale, posizione nuova.
     {
@@ -12611,6 +12889,42 @@ void ScenarioTest::runSceneS3Scenarios()
         check(std::abs(distance() - d0) < 1e-12 && S3::distance(before, camera()) > 0.1,
               QStringLiteral("trascinamento: la camera gira attorno al centro (spostata di %1)")
                   .arg(S3::distance(before, camera())));
+    }
+    // MAIUSCOLE + TRASCINAMENTO (richiesta dell'utente, 2026-12-01), col mouse
+    // vero: la camera gira su se stessa, resta dov'e' e guarda altrove (60 e 25
+    // pixel a 0.3 gradi: ~19.5 gradi). Senza Maiuscole, lo stesso gesto gira il
+    // mondo attorno al centro: la camera si sposta.
+    {
+        const auto drag = [&](Qt::KeyboardModifiers mods) {
+            const QPointF a(gl->width() / 2.0, gl->height() / 2.0), b = a + QPointF(60.0, 25.0);
+            QMouseEvent press(QEvent::MouseButtonPress, a, gl->mapToGlobal(a), Qt::LeftButton, Qt::LeftButton, mods);
+            QCoreApplication::sendEvent(gl, &press);
+            for (int i = 1; i <= 6; ++i) {
+                const QPointF p = a + (b - a) * (i / 6.0);
+                QMouseEvent move(QEvent::MouseMove, p, gl->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, mods);
+                QCoreApplication::sendEvent(gl, &move);
+                wait(20);
+            }
+            QMouseEvent release(QEvent::MouseButtonRelease, b, gl->mapToGlobal(b), Qt::LeftButton, Qt::NoButton, mods);
+            QCoreApplication::sendEvent(gl, &release);
+            wait(200);
+        };
+        const auto forward = [gl]() { return gl->curvedCamera() * S3::Vec4{0.0, 0.0, -1.0, 0.0}; };
+        const auto angle = [](const S3::Vec4 &a, const S3::Vec4 &b) {
+            return std::acos(std::clamp(S3::dot(a, b), -1.0, 1.0));
+        };
+        const S3::Vec4 where = camera();
+        const S3::Vec4 looks = forward();
+        drag(Qt::ShiftModifier);
+        const double moved = S3::distance(where, camera());
+        const double turned = angle(looks, forward());
+        check(moved < 1e-9 && std::abs(turned - qDegreesToRadians(19.5)) < qDegreesToRadians(1.0),
+              QStringLiteral("Maiuscole + trascinamento: la camera gira su se stessa (spostata di %1, girata di %2 gradi)")
+                  .arg(moved).arg(qRadiansToDegrees(turned)));
+        drag(Qt::NoModifier);
+        check(S3::distance(where, camera()) > 0.1,
+              QStringLiteral("senza Maiuscole lo stesso gesto sposta la camera attorno al centro (di %1)")
+                  .arg(S3::distance(where, camera())));
     }
     // Tasti del dock 3D: avanti oltre il centro e oltre l'antipodo, lo
     // spazio e' finito: dopo 2 pi raggi la camera torna dov'era (il passo dei
@@ -12656,6 +12970,16 @@ void ScenarioTest::runSceneS3Scenarios()
     // IL SAVE: lo spazio, il raggio e la camera; riaperta, la scena e' la stessa.
     {
         gl->orbitCurvedCamera(-20.0f, 10.0f);
+        m_mw->m_s3FogSlider->setValue(40);
+        const double fog = gl->sphericalFogDensity();
+        m_mw->m_latticeCheck->setChecked(true);
+        m_mw->m_latticeThickness->setValue(70);
+        const double thickness = gl->sceneLatticeThickness();
+        {
+            const int row = m_mw->m_latticeCells->findData(24);
+            m_mw->m_latticeCells->setCurrentIndex(row);
+            emit m_mw->m_latticeCells->activated(row);
+        }
         const S3::Matrix cam = gl->curvedCamera();
         const double radius = gl->curvatureRadius();
         PresetSerializer::MotionRunState run;
@@ -12663,15 +12987,21 @@ void ScenarioTest::runSceneS3Scenarios()
         const QJsonObject s3 = json.value(QStringLiteral("s3")).toObject();
         check(json.value(QStringLiteral("space")).toString() == QStringLiteral("S3")
                   && s3.value(QStringLiteral("camera")).toArray().size() == 16
-                  && std::abs(s3.value(QStringLiteral("curvatureRadius")).toDouble() - radius) < 1e-12,
-              QStringLiteral("Save: space S3, raggio e camera nel blocco s3"));
+                  && std::abs(s3.value(QStringLiteral("curvatureRadius")).toDouble() - radius) < 1e-12
+                  && std::abs(s3.value(QStringLiteral("fog")).toDouble() - fog) < 1e-12
+                  && s3.value(QStringLiteral("lattice")).toBool()
+                  && std::abs(s3.value(QStringLiteral("latticeThickness")).toDouble() - thickness) < 1e-12
+                  && s3.value(QStringLiteral("latticeCells")).toInt() == 24,
+              QStringLiteral("Save: space S3, raggio, camera, nebbia e reticolo nel blocco s3"));
         const QString path = m_outDir + QStringLiteral("/scene-s3.json");
         {
             QFile f(path);
             if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(json).toJson());
         }
         newScene();
-        check(!gl->sphericalSpace() && !m_mw->sceneStarted(), QStringLiteral("NEW: la scena S3 finisce"));
+        check(!gl->sphericalSpace() && !m_mw->sceneStarted() && m_mw->m_s3FogRow->isHidden()
+                  && m_mw->m_btnProjection->toolTip().isEmpty(),
+              QStringLiteral("NEW: la scena S3 finisce, la riga Fog e il tooltip di Projection spariscono"));
         double worst = 1.0;
         if (m_mw->loadSceneFile(path)) {
             worst = 0.0;
@@ -12679,8 +13009,14 @@ void ScenarioTest::runSceneS3Scenarios()
                 for (int j = 0; j < 4; ++j) worst = std::max(worst, std::abs(gl->curvedCamera().m[i][j] - cam.m[i][j]));
         }
         check(gl->sphericalSpace() && gl->objectCount() == 2 && std::abs(gl->curvatureRadius() - radius) < 1e-12
-                  && worst < 1e-12,
-              QStringLiteral("la scena S3 riaperta: spazio, oggetto, raggio e camera (scarto %1)").arg(worst));
+                  && worst < 1e-12 && std::abs(gl->sphericalFogDensity() - fog) < 1e-12
+                  && m_mw->m_s3FogSlider->value() == 40 && !m_mw->m_s3FogRow->isHidden()
+                  && gl->sceneLattice() && m_mw->m_latticeCheck->isChecked()
+                  && std::abs(gl->sceneLatticeThickness() - thickness) < 1e-12
+                  && gl->sphericalLatticeTiling() == S3::Tiling::Octahedra24
+                  && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {3,4,3}"),
+              QStringLiteral("la scena S3 riaperta: spazio, oggetto, raggio, camera (scarto %1), nebbia (%2) e reticolo")
+                  .arg(worst).arg(gl->sphericalFogDensity()));
         drawn(QStringLiteral("scene-s3-reopened.png"));
     }
     newScene();

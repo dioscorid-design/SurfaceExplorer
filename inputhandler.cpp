@@ -213,7 +213,10 @@ bool InputHandler::dragView(bool left, bool right, float dx, float dy, bool towa
     const float sensitivity = 0.3f;
     if (m_glWidget->dragOrbitsCurvedCamera()) {
         // Scena in H3 o in S3: gira il mondo attorno al centro, cielo compreso.
-        m_glWidget->orbitCurvedCamera(dx * sensitivity, dy * sensitivity);
+        // Con le Maiuscole (towardW) attorno alla camera: si guarda intorno
+        // restando dove si e' (richiesta dell'utente, 2026-12-01).
+        if (towardW) m_glWidget->turnCurvedCamera(dx * sensitivity, dy * sensitivity);
+        else m_glWidget->orbitCurvedCamera(dx * sensitivity, dy * sensitivity);
     } else {
         // Il terzo argomento (Spin) resta 0.
         m_glWidget->markUserRotated();

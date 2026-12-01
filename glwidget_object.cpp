@@ -232,6 +232,9 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // Dove comincia la marcia (UboData::u_rayNear).
     m_uboData.u_rayNear = kRayMarchNear;
     if (m_driveCamera) m_uboData.u_rayNear = CameraDrive::kMarcherNear;   // la guida libera
+    // La nebbia di S3 (sphericalFog): il colore di fondo e la densita'. La
+    // legge solo lo shader compilato con SPHERICAL; altrove resta spenta.
+    m_uboData.u_fog = sphericalObject(o) ? QVector4D(m_bgColor, float(m_s3FogDensity)) : QVector4D();
 
     // Raggio del tubo (sotto-tab Tubes): uniform anche lui, lo slider dello
     // spessore e' immediato.

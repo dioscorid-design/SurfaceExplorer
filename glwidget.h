@@ -220,6 +220,13 @@ struct UboData {
     // CLAUDE.md), che non lo usano.
     float u_rayNear;
     float _pad4[1];
+    // LA NEBBIA DELLA SCENA S3 (surface.frag, sphericalFog): rgb = il colore,
+    // quello di fondo della scena (m_bgColor); a = la densita' per raggio di
+    // curvatura lungo il raggio di luce (0 = niente nebbia). Fuori da S3 vale
+    // zero. In coda: il blocco cresce di una riga (528 byte; std140 allinea il
+    // vec4 a 512, oltre _pad4). Dichiarato in ENTRAMBI gli shader parametrici
+    // (regola Adreno, vedi CLAUDE.md); lo usa solo il fragment.
+    QVector4D u_fog;
 };
 
 class GLWidget : public QRhiWidget
@@ -535,6 +542,10 @@ public:
         for (int k = 1; k < int(m_objects.size()); ++k)
             if (objectUsesCrossSection(k)) return true;
         return false;
+    }
+    // L'oggetto e' in ray marching (Cross Section comprese): in S3 non c'e'.
+    bool objectRayMarching(int index) const {
+        return index >= 0 && index < int(m_objects.size()) && m_objects[index]->engineMode == ModeImplicit;
     }
     bool objectUsesCrossSection(int index) const {
         return index >= 0 && index < int(m_objects.size()) && m_objects[index]->engineMode == ModeImplicit
@@ -1331,6 +1342,18 @@ public:
     // dal centro, sta a 1 raggio (57 gradi). Col 2 di H3 starebbe a 2 raggi,
     // oltre l'equatore (pi / 2), dove gli oggetti tornano a ingrandirsi.
     static constexpr double kS3DefaultCurvatureRadius = 4.0;
+    // LA NEBBIA DI S3 (surface.frag, sphericalFog; richiesta dell'utente,
+    // 2026-12-01): la densita' per raggio di curvatura lungo il raggio di luce.
+    // Del raggio che arriva da distanza d passa exp(-densita' d), il resto e'
+    // il colore di fondo della scena, che in S3 e' tutto il cielo (lo sfondo
+    // non si dipinge). 0 = niente nebbia. Ogni scena S3 parte dal default:
+    // l'oggetto al centro visto dalla camera d'avvio (1 raggio) ne passa
+    // 0.74, la sua altra immagine (2 pi - 1) 0.21. Il cursore Fog del dock
+    // Objects arriva a kS3MaxFogDensity (a pi resta lo 0.2 per mille).
+    static constexpr double kS3DefaultFogDensity = 0.3;
+    static constexpr double kS3MaxFogDensity = 2.0;
+    void setSphericalFogDensity(double density);
+    double sphericalFogDensity() const { return m_s3FogDensity; }
     // La camera di una scena H3 riaperta da file (MainWindow::applyHyperbolicSceneJson),
     // dopo il raggio di curvatura, che la riscalerebbe. Rifiuta (false) cio' che
     // non e' un'isometria o sta oltre la distanza massima dal centro. E' anche
@@ -1479,9 +1502,28 @@ public:
     // disegnati a istanze attorno alla cella che contiene la camera.
     void setSceneLattice(bool on);
     bool sceneLattice() const { return m_sceneLattice; }
-    // Si vede: acceso, in H3 o in una scena 3D (fuori dalle scene e nel 4D no).
-    // (In S3 ancora no: il suo reticolo, il {4,3,3}, verra' dopo.)
-    bool sceneLatticeShown() const { return m_sceneLattice && (m_hyperbolic || (m_scene3D && !m_spherical)); }
+    // Si vede: acceso, in H3, in S3 o in una scena 3D (fuori dalle scene e
+    // nel 4D no). In S3 uno dei quattro reticoli regolari (S3::regularLattice,
+    // di default il {4,3,3}, l'ipercubo: otto cubi con angoli diedri di 120
+    // gradi, tre attorno a ogni spigolo, lato pi / 3 raggi). E' finito: si
+    // disegna tutto, ogni spigolo con le sue due immagini come gli oggetti; la
+    // densita' ne divide le celle (sphericalLatticeSubdivisions).
+    bool sceneLatticeShown() const { return m_sceneLattice && (m_hyperbolic || m_spherical || m_scene3D); }
+    // IL RETICOLO DI S3 (richiesta dell'utente, 2026-12-01): quale dei
+    // quattro regolari (il menu Cells del pannello; chiave "latticeCells" del
+    // blocco s3: 8, 24, 120, 600), e in quante parti la densita' divide gli
+    // spigoli delle celle: da 1, il reticolo regolare, a
+    // sphericalLatticeMaxSubdivisions con la densita' a 1 (i dodecaedri non si
+    // dividono). Ogni scena S3 riparte dal {4,3,3}.
+    void setSphericalLatticeTiling(S3::Tiling tiling);
+    S3::Tiling sphericalLatticeTiling() const { return m_s3Tiling; }
+    int sphericalLatticeSubdivisions() const;
+    // Il massimo, con gli spigoli entro ~16000 (~6000 sui dispositivi), due
+    // immagini ciascuno: cubi 7 (8288 spigoli; solo dispari, 1 3 5 7),
+    // ottaedri 5 (12000), tetraedri 3 (16560); sui dispositivi 5, 4 e 2.
+    static int sphericalLatticeMaxSubdivisions(S3::Tiling tiling);
+    // Gli spigoli disegnati (una immagine), generando il reticolo se serve.
+    int sphericalLatticeEdgeCount();
     // I default di una scena nuova: spento, densita' 1, colore e spessore di
     // default, il lato di R3 come il cubo centrale col raggio di default. Da
     // MainWindow::setSceneSpace a ogni scena che comincia o finisce.
@@ -1498,7 +1540,9 @@ public:
     // la distanza dei vertici dal centro in raggi (1.226): 1.416 * raggio.
     // Il cambio di spazio H3 -> R3 lo usa (decisione dell'utente, 2026-11-16):
     // gli angoli del cubo centrale restano fermi, gli spigoli si raddrizzano.
-    static double flatLatticeSideForRadius(double curvatureRadius);
+    // Da S3 (spherical) lo stesso col cubo centrale del {4,3,3}, i cui
+    // vertici distano pi / 3: 1.209 * raggio.
+    static double flatLatticeSideForRadius(double curvatureRadius, bool spherical = false);
     // Fin dove arriva il {4,3,4} con la densita' di adesso: dal centro della
     // cella della camera, in lati (gli spigoli disegnati) e in unita' della scena.
     double flatLatticeReachSides();
@@ -1547,6 +1591,12 @@ public:
     // stesso in unita' della scena.
     double hyperbolicLatticeTubeRadius() const;
     double hyperbolicLatticeEffectiveThickness() const { return hyperbolicLatticeTubeRadius() / m_h3RadiiPerSceneUnit; }
+    // Lo stesso in S3, con lo stesso tetto: la camera al centro di una cella
+    // dista 0.96 raggi dagli spigoli (atan sqrt 2).
+    // In S3 il tetto e' anche un quinto dello spigolo piu' corto del
+    // reticolo disegnato: con le celle divise i tubi non le chiudono.
+    double sphericalLatticeTubeRadius();
+    double sphericalLatticeEffectiveThickness() { return sphericalLatticeTubeRadius() / m_s3RadiiPerSceneUnit; }
     double hyperbolicLatticeReach();
     int hyperbolicLatticeDrawnEdges();
     // LA VISTA DA FUORI: in H3 la proiezione ortogonale porta fuori
@@ -1556,11 +1606,27 @@ public:
     // parte della camera iperbolica (drag, zoom e path la muovono come in
     // prospettiva). La luce e' euclidea, sul modello.
     bool hyperbolicOutsideView() const { return m_hyperbolic && projectionMode == Ortho4D; }
-    // La vista da fuori di una scena curva: in S3 il modello e' la proiezione
-    // stereografica dall'antipodo del centro della scena (Curved::Space::
-    // toOutsideChart), tutto lo spazio tranne quel punto, con la stessa camera
-    // ortogonale. Li' ogni punto si vede una volta: niente doppia immagine.
-    bool curvedOutsideView() const { return curvedSpace() && projectionMode == Ortho4D; }
+    // La vista da fuori di una scena curva: in H3 l'ortogonale. In S3 due
+    // (decisioni dell'utente, 2026-11-30 e 2026-12-01): Stereographic, la
+    // proiezione stereografica dall'antipodo del centro della scena
+    // (Curved::Space::toOutsideChart), tutto lo spazio tranne quel punto, con
+    // la stessa camera ortogonale, ogni punto una volta sola (niente doppia
+    // immagine); Orthogonal, la carta ortogonale (sphericalChartView).
+    bool curvedOutsideView() const {
+        return curvedSpace() && (m_spherical ? projectionMode != Perspective4D : projectionMode == Ortho4D);
+    }
+    // LA CARTA ORTOGONALE DI S3 (Projection Orthogonal): le due semisfere,
+    // attorno al centro della scena (w >= 0) e attorno al suo antipodo
+    // (w <= 0), proiettate sulla palla unitaria (le prime tre coordinate) e
+    // affiancate nella vista, la prima a sinistra e l'altra a destra, coi
+    // centri a kS3ChartBallCentre dal centro della vista (surface.vert,
+    // sphericalChartShift); come i due dischi di una sfera vista da sopra e
+    // da sotto. Ogni draw ha due istanze: le due palle. La camera euclidea
+    // ortogonale le guarda dalla parte della camera di S3 (curvedViewer),
+    // con la finestra che le contiene (sphericalChartHalfHeight).
+    bool sphericalChartView() const { return m_spherical && projectionMode == Ortho4D; }
+    static constexpr double kS3ChartBallCentre = 1.1;
+    float sphericalChartHalfHeight(float aspect) const;
     // L'oggetto e' disegnato in H3 (shader con HYPERBOLIC, posa di
     // hyperbolicObjectMatrices): le mesh nel vertex shader, il ray marching nel
     // suo fragment (raymarch_template.txt, h3RayAt), con le stesse matrici.
@@ -1575,9 +1641,10 @@ public:
     }
     // LA DOPPIA IMMAGINE DI S3: quante istanze ha ogni draw dell'oggetto, 2 in
     // prospettiva (l'istanza 1 e' la luce che fa l'altro arco del cerchio
-    // massimo, surface.vert, sphericalImage), 1 altrove.
+    // massimo, surface.vert, sphericalImage) e nella carta ortogonale (le due
+    // palle), 1 altrove.
     quint32 objectImageCount(const SurfaceObject &o) const {
-        return (sphericalObject(o) && !m_isFlatView && !curvedOutsideView()) ? 2u : 1u;
+        return (sphericalObject(o) && !m_isFlatView && (!curvedOutsideView() || sphericalChartView())) ? 2u : 1u;
     }
     // Il trascinamento col mouse o col dito gira il mondo (non un oggetto).
     // Anche con un oggetto fisso selezionato: ai gesti risponde come l'ambiente.
@@ -1585,6 +1652,10 @@ public:
         return curvedSpace() && (isEnvironment(*m_obj) || m_obj->fixed);
     }
     void orbitCurvedCamera(float dYawDeg, float dPitchDeg);
+    // Con le Maiuscole la camera gira su se stessa (Curved::turnedCamera):
+    // per guardarsi intorno, per esempio alle spalle. Stessi gradi e stesso
+    // verso del giro attorno al centro.
+    void turnCurvedCamera(float dYawDeg, float dPitchDeg);
     // I nomi di H3 (i test e la guida libera li usano nelle scene H3).
     bool dragOrbitsHyperbolicCamera() const { return dragOrbitsCurvedCamera(); }
     void orbitHyperbolicCamera(float dYawDeg, float dPitchDeg) { orbitCurvedCamera(dYawDeg, dPitchDeg); }
@@ -2428,6 +2499,7 @@ private:
     double m_s3RadiiPerSceneUnit = 1.0 / kS3DefaultCurvatureRadius;
     S3::Matrix m_s3StartCamera = S3::Matrix::identity();
     double m_s3StartRadiiPerSceneUnit = 1.0 / kS3DefaultCurvatureRadius;
+    double m_s3FogDensity = kS3DefaultFogDensity;   // la nebbia (setSphericalFogDensity)
     // LA SCENA CURVA ACCESA (vedi curvedCamera): lo spazio, i raggi per unita'
     // della scena, la camera da scrivere.
     Curved::Space curvedGeometry() const {
@@ -2480,6 +2552,28 @@ private:
     };
     FlatLatticePiece m_flatLatticePiece;
     const FlatLatticePiece &flatLatticePiece();
+    // IL RETICOLO DI S3, tutto (e' finito): gli spigoli come riferimenti
+    // (S3::frameTowards) con la loro lunghezza, i vertici come traslazioni
+    // dall'origine, lo spigolo piu' corto; generati quando cambiano reticolo
+    // o suddivisione, uguali per ogni camera. Le istanze (le due immagini, o
+    // le due palle della carta ortogonale, o una) vanno nella GPU solo
+    // quando cambiano: a ogni fotogramma cambia la vista (LatticeUbo::view).
+    struct SphericalLatticePiece {
+        std::vector<S3::Matrix> edges;
+        std::vector<double> lengths;
+        std::vector<S3::Matrix> vertices;
+        double shortest = 1.0;
+        S3::Tiling tiling = S3::Tiling::Cubes8;
+        int subdivisions = 0;   // 0: non ancora generato
+    };
+    S3::Tiling m_s3Tiling = S3::Tiling::Cubes8;
+    QRhiBuffer *m_s3LatticeInstances = nullptr;
+    int m_s3LatticeInstanceImages = 0;   // 0: da ricaricare
+    // Molti spigoli (oltre kS3DenseLatticeEdges): tubi corti a 4 anelli e
+    // sfere semplici, come gli spigoli lontani della vista da fuori di H3.
+    bool m_s3LatticeDense = false;
+    SphericalLatticePiece m_s3LatticePiece;
+    const SphericalLatticePiece &sphericalLatticePiece();
     double m_flatLatticeSide = flatLatticeSideForRadius(kH3DefaultCurvatureRadius);
     // Del fotogramma: spigoli disegnati, dove finisce ciascuna delle quattro
     // fasce della vista da fuori (in prospettiva tutte a m_latticeDrawn), e da
@@ -2500,8 +2594,9 @@ private:
     // Le maglie canoniche nel VBO, in quest'ordine: il tubo della prospettiva,
     // i quattro della vista da fuori (dal piu' fitto), la sfera intera, la
     // semplice (primo vertice e quanti).
+    // Poi il tubo corto degli spigoli fitti di S3 (4 anelli, 6 lati).
     enum LatticeMeshKind { LatticeTubePerspective, LatticeTubeArc0, LatticeTubeArc1, LatticeTubeArc2, LatticeTubeArc3,
-                           LatticeSphereFine, LatticeSphereCoarse, LatticeMeshCount };
+                           LatticeTubeShort, LatticeSphereFine, LatticeSphereCoarse, LatticeMeshCount };
     struct LatticeMesh { int first = 0; int count = 0; };
     LatticeMesh m_latticeMesh[LatticeMeshCount];
     std::vector<float> m_latticeVertices;   // le maglie canoniche, fino al caricamento nel VBO
@@ -2517,6 +2612,10 @@ private:
     // della camera, ogni fotogramma, nella rotazione della scena.
     void prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize);
     void prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize);
+    // In S3 (prepareSphericalLattice) tutti gli spigoli e i vertici, nel
+    // riferimento di chi guarda; in prospettiva ogni istanza due volte, le
+    // due immagini (la dispari col punto opposto, come le mesh).
+    void prepareSphericalLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize);
     void drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize);
     bool createLatticePipeline();
     void releaseSceneLattice();

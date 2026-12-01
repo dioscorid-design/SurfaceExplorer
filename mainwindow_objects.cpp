@@ -568,6 +568,7 @@ void MainWindow::setSceneSpace(SceneSpace space)
     // esatta non valgono per la prossima.
     if (space == SceneSpace::None) {
         m_h3SceneMemory = QJsonObject();
+        m_s3SceneMemory = QJsonObject();
         m_startCameraPlacement.reset();
     }
     if (ui->glWidget) {
@@ -589,7 +590,8 @@ void MainWindow::setSceneSpace(SceneSpace space)
             "positions and sizes in scene units.")
             .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic")));
     }
-    refreshLatticeControls();
+    if (m_s3FogRow) m_s3FogRow->setVisible(space == SceneSpace::SpaceS3);
+    updateProjectionButtonText();   // il tooltip delle tre viste di S3; chiama refreshLatticeControls
     // In H3 lo sfondo e' il cielo di H3: i radio della forma lo mostrano, spenti.
     updateBackgroundControlsGate();
     // In H3 il dock 4D e' spento tutto (path 4D, osservatore, scatti 4D, luce
@@ -729,7 +731,7 @@ void MainWindow::stopEnvironment4DMotions()
 }
 
 // IL MENU DELLO SPAZIO A SCENA AVVIATA: le voci del tasto Scene, con lo spazio
-// di adesso spuntato. Fra 3D e H³ la voce dell'altro cambia lo spazio
+// di adesso spuntato. Fra 3D, H³ e S³ la voce di un altro cambia lo spazio
 // (switchSceneSpace); il 4D non entra e non esce, il tooltip dice perche'.
 void MainWindow::showSceneSpaceSwitchMenu()
 {
@@ -741,16 +743,10 @@ void MainWindow::showSceneSpaceSwitchMenu()
         QAction *action = menu.addAction(text);
         action->setCheckable(true);
         action->setChecked(space == current);
-        // S3 per ora non entra e non esce: il cambio di spazio verra' dopo.
-        const bool spherical = current == SceneSpace::SpaceS3 || space == SceneSpace::SpaceS3;
-        const bool usable = space == current
-                            || (!spherical && current != SceneSpace::Space4D && space != SceneSpace::Space4D);
+        const bool usable = space == current || (current != SceneSpace::Space4D && space != SceneSpace::Space4D);
         action->setEnabled(usable);
         if (!usable)
-            action->setToolTip(spherical
-                                   ? QStringLiteral("A spherical scene can't switch space yet: press NEW, then Scene, "
-                                                    "and choose the space.")
-                               : current == SceneSpace::Space4D
+            action->setToolTip(current == SceneSpace::Space4D
                                    ? QStringLiteral("A 4D scene stays 4D: its objects live in four dimensions.")
                                    : QStringLiteral("A 4D scene has objects of its own: press NEW, then Scene, "
                                                     "and choose 4D."));
@@ -769,9 +765,11 @@ MainWindow::SceneSpace MainWindow::shownSceneSpace() const
     return sceneIs4D() ? SceneSpace::Space4D : SceneSpace::Space3D;
 }
 
-QString MainWindow::sceneRefusesH3() const
+QString MainWindow::sceneRefusesCurved(SceneSpace space) const
 {
     GLWidget *gl = ui->glWidget;
+    const bool spherical = space == SceneSpace::SpaceS3;
+    const QString spaceName = spherical ? QStringLiteral("spherical") : QStringLiteral("hyperbolic");
     // Le regole di Add to Scene (addShapeToScene): niente Cross Section, solo
     // superfici di R3, niente P. Add to Scene le applica gia' in 3D, ma una
     // scena 3D aperta dal file non passa da li'. Geometria e P si leggono
@@ -780,6 +778,9 @@ QString MainWindow::sceneRefusesH3() const
     // porta la chiave "space".
     for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
         const QString name = m_objectSessions[k].name;
+        // In S3 il ray marching non c'e' ancora (GLWidget::sphericalObject).
+        if (spherical && gl->objectRayMarching(k))
+            return QStringLiteral("%1 is a ray marching shape: a spherical scene takes no ray marching yet.").arg(name);
         if (gl->objectUsesCrossSection(k))
             return QStringLiteral("%1 is a cross section: a slice of a 4D shape has no meaning in hyperbolic "
                                   "space.").arg(name);
@@ -788,49 +789,61 @@ QString MainWindow::sceneRefusesH3() const
         if (!item) item = m_libraryManager.getMotionByPath(path);
         if (!item) continue;
         const QString geometry = itemGeometry(*item, path);
-        if (geometry == QLatin1String("H3"))
+        if (geometry == QLatin1String("H3") && !spherical)
             return QStringLiteral("%1 is defined in hyperbolic space: its picture is already a Poincare ball, "
                                   "and in H³ it would be carried into hyperbolic space a second time.").arg(name);
         if (!geometry.isEmpty())
-            return QStringLiteral("%1 is defined in %2 geometry, not in R³: a hyperbolic scene only takes "
-                                  "surfaces of R³.").arg(name, geometry);
+            return QStringLiteral("%1 is defined in %2 geometry, not in R³: a %3 scene only takes "
+                                  "surfaces of R³.").arg(name, geometry, spaceName);
         if (itemHasP(*item))
-            return QStringLiteral("%1 has a P coordinate: a hyperbolic scene is a 3D space, and objects with a P "
-                                  "coordinate can only be in 4D scenes.").arg(name);
+            return QStringLiteral("%1 has a P coordinate: a %2 scene is a 3D space, and objects with a P "
+                                  "coordinate can only be in 4D scenes.").arg(name, spaceName);
     }
     return QString();
 }
 
 // IL CAMBIO DI SPAZIO DI UNA SCENA AVVIATA (richiesta dell'utente,
 // 2026-11-16): R3 <-> H3 con gli oggetti dentro, la stessa scena piatta e
-// curva. Quasi tutto passa da se': posizioni, scale e path degli oggetti sono
-// in unita' della scena nei due spazi (in H3 la carta esponenziale nel centro),
-// gli shader si ricompilano (GLWidget::setHyperbolicSpace) e il Save scrive lo
-// spazio. Non passa da se' la camera, che in H3 e' un'isometria: la porta
-// GLWidget (cameraPlacement, carryCameraTo), con quella d'apertura del RESET
-// View. Lo stato di H3 (raggio, reticolo) uscendo resta da parte e rientrando
-// torna (m_h3SceneMemory). Il 4D resta fuori: ha regole sue (la P, il ray
-// marching), e i suoi oggetti in 3D o in H3 non entrerebbero.
+// curva; dal 2026-12-01 anche S3, con R3 e con H3. Quasi tutto passa da se':
+// posizioni, scale e path degli oggetti sono in unita' della scena in tutti e
+// tre (negli spazi curvi la carta esponenziale nel centro), gli shader si
+// ricompilano (GLWidget::setHyperbolicSpace, setSphericalSpace) e il Save
+// scrive lo spazio. Non passa da se' la camera, che negli spazi curvi e'
+// un'isometria: la porta GLWidget (cameraPlacement, carryCameraTo), con
+// quella d'apertura del RESET View. Lo stato di uno spazio curvo (raggio; in
+// S3 la nebbia) uscendo resta da parte e rientrando torna (m_h3SceneMemory,
+// m_s3SceneMemory); il reticolo e' della scena e passa. Entrare in H3 o in S3
+// ha le regole delle loro scene (sceneRefusesCurved; in S3 niente ray
+// marching). Il 4D resta fuori: ha regole sue (la P, il ray marching), e i
+// suoi oggetti negli altri spazi non entrerebbero.
 void MainWindow::switchSceneSpace(SceneSpace space)
 {
     GLWidget *gl = ui->glWidget;
     if (!gl || m_isRecording || !sceneStarted()) return;
-    const bool toH3 = space == SceneSpace::SpaceH3;
-    const SceneSpace from = toH3 ? SceneSpace::Space3D : SceneSpace::SpaceH3;
-    if ((space != SceneSpace::Space3D && !toH3) || shownSceneSpace() != from) return;
+    const SceneSpace from = shownSceneSpace();
+    const auto switchable = [](SceneSpace s) {
+        return s == SceneSpace::Space3D || s == SceneSpace::SpaceH3 || s == SceneSpace::SpaceS3;
+    };
+    if (space == from || !switchable(space) || !switchable(from)) return;
+    const auto curved = [](SceneSpace s) { return s == SceneSpace::SpaceH3 || s == SceneSpace::SpaceS3; };
+    const bool toCurved = curved(space);
+    const bool fromCurved = curved(from);
+    const QString spaceText = space == SceneSpace::SpaceS3 ? QStringLiteral("S³") : QStringLiteral("H³");
     // Sull'ambiente: e' lui la camera, i suoi moti e il suo cielo. La
     // selezione torna com'era alla fine.
     const int selected = gl->selectedObject();
     selectSceneObject(0);
-    if (toH3) {
-        QString reason = sceneRefusesH3();
-        QString way = QStringLiteral("Remove it from the scene, then choose H³ again.");
+    if (toCurved) {
+        QString reason = sceneRefusesCurved(space);
+        QString way = QStringLiteral("Remove it from the scene, then choose %1 again.").arg(spaceText);
         // Un ambiente con una superficie (le scene di prima che partissero
-        // vuote): in H3 l'ambiente e' lo spazio stesso.
+        // vuote): negli spazi curvi l'ambiente e' lo spazio stesso.
         if (reason.isEmpty() && !isSceneEmpty()) {
-            reason = QStringLiteral("The environment of this scene has a surface of its own: in H³ the environment "
-                                    "is the hyperbolic space itself.");
-            way = QStringLiteral("Build the scene again: NEW, then Scene and H³, and add its objects.");
+            reason = QStringLiteral("The environment of this scene has a surface of its own: in %1 the environment "
+                                    "is the %2 space itself.")
+                         .arg(spaceText, space == SceneSpace::SpaceS3 ? QStringLiteral("spherical")
+                                                                       : QStringLiteral("hyperbolic"));
+            way = QStringLiteral("Build the scene again: NEW, then Scene and %1, and add its objects.").arg(spaceText);
         }
         if (!reason.isEmpty()) {
             selectSceneObject(selected);
@@ -845,41 +858,53 @@ void MainWindow::switchSceneSpace(SceneSpace space)
     // La camera di adesso e quella d'apertura, nello spazio di partenza (in R3
     // quella esatta, se la Framing libera non la sapeva dire).
     const QMatrix4x4 camera = gl->cameraPlacement();
-    const QMatrix4x4 start = !toH3                  ? gl->hyperbolicPlacement(gl->hyperbolicStartCamera())
+    const QMatrix4x4 start = fromCurved             ? gl->curvedPlacement(gl->curvedStartCamera())
                              : m_startCameraPlacement ? *m_startCameraPlacement
                                                       : GLWidget::framingPlacement(m_startFraming);
     // IL RETICOLO E' DELLA SCENA (decisione dell'utente, 2026-11-16): acceso,
-    // densita', spessore e colore passano allo spazio nuovo, {4,3,5} in H3 e
-    // {4,3,4} in R3. Di H3 resta da parte il solo raggio di curvatura.
+    // densita', spessore e colore passano allo spazio nuovo, {4,3,5} in H3,
+    // {4,3,3} in S3 e {4,3,4} in R3.
     const bool lattice = gl->sceneLattice();
     const double latticeDensity = gl->sceneLatticeDensity();
     const double latticeThickness = gl->sceneLatticeThickness();
     const QColor latticeColor = gl->sceneLatticeColor();
-    QJsonObject h3State;
+    // Lo stato dello spazio curvo che si lascia, messo da parte.
     double radius = 0.0;
-    if (!toH3) {
-        radius = gl->hyperbolicCurvatureRadius();
-        h3State[QStringLiteral("curvatureRadius")] = radius;
+    if (fromCurved) {
+        radius = gl->curvatureRadius();
+        QJsonObject state;
+        state[QStringLiteral("curvatureRadius")] = radius;
+        if (from == SceneSpace::SpaceS3) {
+            state[QStringLiteral("fog")] = gl->sphericalFogDensity();
+            state[QStringLiteral("latticeCells")] = S3::tilingCells(gl->sphericalLatticeTiling());
+            m_s3SceneMemory = state;
+        } else {
+            m_h3SceneMemory = state;
+        }
     }
     setSceneSpace(space);
-    if (toH3) {
-        // setSceneSpace ha messo i default di H3; ora il raggio messo da
-        // parte, poi la camera, che col raggio decide dove arriva in raggi.
-        applyHyperbolicSceneJson(m_h3SceneMemory);
-        m_h3SceneMemory = QJsonObject();
-        gl->setHyperbolicStartPlacement(start);
+    if (toCurved) {
+        // setSceneSpace ha messo i default dello spazio; ora il suo stato
+        // messo da parte, poi la camera, che col raggio decide dove arriva in raggi.
+        if (space == SceneSpace::SpaceH3) {
+            applyHyperbolicSceneJson(m_h3SceneMemory);
+            m_h3SceneMemory = QJsonObject();
+        } else {
+            applySphericalSceneJson(m_s3SceneMemory);
+            m_s3SceneMemory = QJsonObject();
+        }
+        gl->setCurvedStartPlacement(start);
         m_startCameraPlacement.reset();
         clampHyperbolicObjectScales();
     } else {
-        m_h3SceneMemory = h3State;
         // In R3 il RESET View torna alla camera d'apertura: libera, o esatta
         // quando la libera non ci arriva (l'alto lungo z dei path).
         m_startFraming = GLWidget::placementFraming(start, m_startFraming);
         if (GLWidget::freeCameraReaches(start)) m_startCameraPlacement.reset();
         else m_startCameraPlacement = start;
         // Il lato del {4,3,4}: gli angoli del cubo centrale restano dove
-        // erano in H3 col suo raggio.
-        gl->setFlatLatticeSide(GLWidget::flatLatticeSideForRadius(radius));
+        // erano nello spazio curvo col suo raggio.
+        gl->setFlatLatticeSide(GLWidget::flatLatticeSideForRadius(radius, from == SceneSpace::SpaceS3));
     }
     gl->setSceneLattice(lattice);
     gl->setSceneLatticeDensity(latticeDensity);
@@ -1746,6 +1771,29 @@ void MainWindow::setupObjectsDock()
         "positions and sizes in scene units."));
     m_h3CurvatureRow->setVisible(false);
     lay->addWidget(m_h3CurvatureRow);
+    // LA NEBBIA (solo nelle scene S3, richiesta dell'utente 2026-12-01): in S3
+    // non c'e' un cielo, ogni raggio torna alla camera; la nebbia del colore
+    // di fondo da' la profondita' e vela l'altra immagine degli oggetti.
+    m_s3FogRow = new QWidget(w);
+    auto *fogRow = new QHBoxLayout(m_s3FogRow);
+    fogRow->setContentsMargins(0, 0, 0, 0);
+    fogRow->addWidget(rowLabel(QStringLiteral("Fog")));
+    m_s3FogSlider = new QSlider(Qt::Horizontal, m_s3FogRow);
+    m_s3FogSlider->setRange(0, 100);
+    m_s3FogSlider->setPageStep(10);
+    m_s3FogSlider->setMinimumHeight(UiStyleManager::kSliderMinHeight);
+    fogRow->addWidget(m_s3FogSlider, 1);
+    m_s3FogValue = new QLabel(m_s3FogRow);
+    m_s3FogValue->setMinimumWidth(m_s3FogValue->fontMetrics().horizontalAdvance(QStringLiteral("00.00")));
+    m_s3FogValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    fogRow->addWidget(m_s3FogValue);
+    m_s3FogRow->setToolTip(QStringLiteral(
+        "Fog of the spherical space, in the background colour. In S³ there is no sky: every ray of "
+        "light comes back to the camera, so what is far away along the ray fades into the fog. The "
+        "second image of each object, seen the other way round the great circle, is veiled more than "
+        "the direct one. The value is how much fog per radius of curvature; 0 = no fog."));
+    m_s3FogRow->setVisible(false);
+    lay->addWidget(m_s3FogRow);
     // IL RETICOLO DELLA SCENA (non dell'oggetto): il {4,3,5} in H3, le sue
     // pareti, e il {4,3,4} in una scena 3D (richiesta dell'utente,
     // 2026-11-16). Un pannello come quelli del dock Render: la casella, poi
@@ -1781,6 +1829,21 @@ void MainWindow::setupObjectsDock()
         value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         row->addWidget(value);
     };
+    // In S3 il reticolo regolare (le sue celle), prima della densita' che le divide.
+    {
+        QHBoxLayout *cellsLay = latticeRow(QStringLiteral("Cells"), m_latticeCellsRow);
+        m_latticeCells = new QComboBox(m_latticeCellsRow);
+        m_latticeCells->addItem(QStringLiteral("8 cubes {4,3,3}"), 8);
+        m_latticeCells->addItem(QStringLiteral("24 octahedra {3,4,3}"), 24);
+        m_latticeCells->addItem(QStringLiteral("120 dodecahedra {5,3,3}"), 120);
+        m_latticeCells->addItem(QStringLiteral("600 tetrahedra {3,3,5}"), 600);
+        cellsLay->addWidget(m_latticeCells, 1);
+        m_latticeCellsRow->setToolTip(QStringLiteral(
+            "The regular tilings of spherical space, from the coarsest to the finest: the hypercube (8 cubes, three "
+            "around each edge), the 24-cell (24 octahedra), the 120-cell (120 dodecahedra, the smallest cells) and "
+            "the 600-cell (600 tetrahedra, five around each edge). Each fills the whole of S³ with equal cells."));
+        m_latticeCellsRow->setVisible(false);
+    }
     latticeSlider(latticeRow(QStringLiteral("Density"), m_latticeDensityRow), m_latticeDensity, m_latticeDensityValue);
     // Lo spessore dei tubi, in unita' della scena: il raggio di curvatura non
     // lo cambia (GLWidget::setSceneLatticeThickness).
@@ -1814,6 +1877,12 @@ void MainWindow::setupObjectsDock()
         refreshLatticeControls();
         m_sceneObjectsChanged = true;
     });
+    connect(m_latticeCells, QOverload<int>::of(&QComboBox::activated), this, [this](int row) {
+        if (m_refreshingObjects || !ui->glWidget) return;
+        ui->glWidget->setSphericalLatticeTiling(s3TilingFromCells(m_latticeCells->itemData(row).toInt()));
+        refreshLatticeControls();
+        m_sceneObjectsChanged = true;
+    });
     connect(m_latticeCheck, &QCheckBox::toggled, this, [this](bool on) {
         if (m_refreshingObjects) return;
         ui->glWidget->setSceneLattice(on);
@@ -1836,6 +1905,12 @@ void MainWindow::setupObjectsDock()
         if (m_refreshingObjects) return;
         ui->glWidget->setFlatLatticeSide(latticeSideFromSlider(v));
         refreshLatticeControls();
+        m_sceneObjectsChanged = true;
+    });
+    connect(m_s3FogSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_s3FogValue->setText(QString::number(s3FogDensityFromSlider(v), 'f', 2));
+        if (m_refreshingObjects) return;
+        ui->glWidget->setSphericalFogDensity(s3FogDensityFromSlider(v));
         m_sceneObjectsChanged = true;
     });
     connect(m_h3CurvatureSlider, &QSlider::valueChanged, this, [this](int v) {
@@ -1966,18 +2041,27 @@ void MainWindow::refreshLatticeControls()
 {
     if (!m_latticePanel || !ui->glWidget) return;
     GLWidget *gl = ui->glWidget;
-    // In H3 il {4,3,5}, in una scena 3D il {4,3,4}: le impostazioni sono le
-    // stesse (della scena), il lato solo in R3.
+    // In H3 il {4,3,5}, in S3 il {4,3,3}, in una scena 3D il {4,3,4}: le
+    // impostazioni sono le stesse (della scena), il lato solo in R3, la
+    // densita' non in S3 (il reticolo e' finito, si disegna tutto).
     const bool h3 = m_sceneSpace == SceneSpace::SpaceH3;
+    const bool s3 = m_sceneSpace == SceneSpace::SpaceS3;
     const bool flat = m_sceneSpace == SceneSpace::Space3D;
-    m_latticePanel->setVisible(h3 || flat);
-    if (!h3 && !flat) return;
-    m_latticeCheck->setText(h3 ? QStringLiteral("Lattice {4,3,5}") : QStringLiteral("Lattice {4,3,4}"));
+    m_latticePanel->setVisible(h3 || s3 || flat);
+    if (!h3 && !s3 && !flat) return;
+    m_latticeCheck->setText(h3 ? QStringLiteral("Lattice {4,3,5}")
+                          : s3 ? QStringLiteral("Lattice ") + s3TilingSymbol(gl->sphericalLatticeTiling())
+                               : QStringLiteral("Lattice {4,3,4}"));
     m_latticeCheck->setToolTip(h3
         ? QStringLiteral("The walls of hyperbolic space: the regular tiling of H³ by cubes whose dihedral angles are "
                          "72 degrees, so that five of them meet around each edge (four in ordinary space). Its size "
                          "belongs to H³, not to the scene: each edge is 1.62 radii of curvature long. Switching to 3D "
                          "it becomes the flat lattice, with the same settings.")
+        : s3 ? QStringLiteral("The walls of spherical space: a regular tiling of the whole of S³ by equal cells, "
+                              "chosen in Cells (the hypercube by default: eight cubes, three around each edge, four in "
+                              "ordinary space). Its size belongs to S³, not to the scene: the cubes' edge is π/3 radii "
+                              "of curvature long (1.05). Density divides the cells into smaller ones. Like the objects, "
+                              "each edge is seen twice, the other way round the great circle too.")
         : QStringLiteral("The tiling of ordinary space by cubes, four around each edge: the flat twin of the H³ "
                          "lattice, where five meet. Its size is yours (Size). Switching to H³ it becomes the "
                          "hyperbolic lattice, with the same settings."));
@@ -1996,15 +2080,31 @@ void MainWindow::refreshLatticeControls()
     const QSignalBlocker sideBlocker(m_latticeSide);
     m_latticeCheck->setChecked(on);
     m_latticeDensity->setValue(int(std::lround(gl->sceneLatticeDensity() * 100.0)));
-    m_latticeDensityRow->setEnabled(on);
+    // In S3 il menu delle celle, e la densita' le divide: i dodecaedri no.
+    const QSignalBlocker cellsBlocker(m_latticeCells);
+    m_latticeCellsRow->setVisible(s3);
+    m_latticeCellsRow->setEnabled(on);
+    if (s3) m_latticeCells->setCurrentIndex(m_latticeCells->findData(S3::tilingCells(gl->sphericalLatticeTiling())));
+    const bool s3Divides = S3::tilingSubdivides(gl->sphericalLatticeTiling());
+    m_latticeDensityRow->setEnabled(on && (!s3 || s3Divides));
     // La distanza raggiunta, in raggi in H3 e in unita' della scena in R3:
     // solo col reticolo acceso (chiederla genera il pezzo, che a reticolo
     // spento non serve). In H3 dipende anche dalla proiezione: la vista da
     // fuori ha il suo pezzo, piu' grande.
+    // In S3 in quante parti si divide ogni spigolo delle celle.
     m_latticeDensityValue->setText(!on ? QString()
-                                   : QString::number(h3 ? gl->hyperbolicLatticeReach() : gl->flatLatticeReach(), 'f', 1));
+                                   : s3 ? QString::number(gl->sphericalLatticeSubdivisions())
+                                        : QString::number(h3 ? gl->hyperbolicLatticeReach() : gl->flatLatticeReach(), 'f', 1));
     m_latticeDensityRow->setToolTip(
         !on  ? QStringLiteral("Turn the Lattice on to choose its density.")
+        : s3 && !s3Divides
+             ? QStringLiteral("Dodecahedra can't be divided into smaller dodecahedra: the 120-cell is drawn as it is. "
+                              "It is already the tiling with the smallest cells.")
+        : s3 ? QStringLiteral("Lattice density: into how many parts each edge of the cells is divided, from 1 (the "
+                              "regular tiling) to %1. Cubes become smaller cubes (in odd numbers of parts, so that "
+                              "no edge runs along the axes of the scene, where the camera starts); tetrahedra and "
+                              "octahedra become smaller tetrahedra and octahedra. The new walls are great spheres.")
+                   .arg(GLWidget::sphericalLatticeMaxSubdivisions(gl->sphericalLatticeTiling()))
         : h3 ? QStringLiteral("Lattice density: how far the lattice reaches, in radii of curvature from the centre of "
                               "the cube around the camera (in Orthogonal, the central cube). Leftmost, that cube alone.")
              : QStringLiteral("Lattice density: how far the lattice reaches, in scene units from the centre of the cube "
@@ -2014,11 +2114,12 @@ void MainWindow::refreshLatticeControls()
     m_latticeThickness->setValue(latticeSliderFromThickness(gl->sceneLatticeThickness()));
     m_latticeThicknessRow->setEnabled(on);
     m_latticeThicknessValue->setText(!on ? QString()
-                                     : QString::number(h3 ? gl->hyperbolicLatticeEffectiveThickness()
-                                                          : gl->sceneLatticeThickness(), 'f', 3));
+                                     : QString::number(h3   ? gl->hyperbolicLatticeEffectiveThickness()
+                                                       : s3 ? gl->sphericalLatticeEffectiveThickness()
+                                                            : gl->sceneLatticeThickness(), 'f', 3));
     m_latticeThicknessRow->setToolTip(
         !on  ? QStringLiteral("Turn the Lattice on to choose its thickness.")
-        : h3 ? QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5. Changing "
+        : h3 || s3 ? QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5. Changing "
                               "the radius of curvature leaves it as it is, except that a tube never exceeds 0.3 radii of "
                               "curvature, or it would close the cubes: the number on the right is the radius actually drawn.")
              : QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5."));
@@ -2105,10 +2206,23 @@ void MainWindow::applySphericalSceneJson(const QJsonObject &s3)
         for (int k = 0; k < 16; ++k) c.m[k / 4][k % 4] = camera.at(k).toDouble();
         gl->setCurvedCamera(c);
     }
+    // La nebbia: senza la chiave resta quella di default (setSphericalSpace).
+    if (s3.contains(QStringLiteral("fog")))
+        gl->setSphericalFogDensity(s3.value(QStringLiteral("fog")).toDouble());
+    // Il reticolo, con le chiavi di H3: senza, i default (resetSceneLattice);
+    // quale dei quattro, dalle sue celle (senza: il {4,3,3}).
+    gl->setSphericalLatticeTiling(s3TilingFromCells(s3.value(QStringLiteral("latticeCells")).toInt(8)));
+    gl->setSceneLattice(s3.value(QStringLiteral("lattice")).toBool(false));
+    gl->setSceneLatticeDensity(qBound(0.0, s3.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
+    gl->setSceneLatticeThickness(s3.value(QStringLiteral("latticeThickness"))
+                                     .toDouble(GLWidget::kSceneLatticeDefaultThickness));
+    const QColor latticeColor(s3.value(QStringLiteral("latticeColor")).toString());
+    gl->setSceneLatticeColor(latticeColor.isValid() ? latticeColor : GLWidget::defaultSceneLatticeColor());
+    refreshLatticeControls();
 }
 
-// LO STATO DI S3, della scena e non dell'ambiente: il raggio di curvatura e
-// la camera (un'isometria di S3), in double, riga per riga.
+// LO STATO DI S3, della scena e non dell'ambiente: il raggio di curvatura, la
+// camera (un'isometria di S3), in double, riga per riga, la nebbia e il reticolo.
 QJsonObject MainWindow::sphericalSceneJson() const
 {
     const GLWidget *gl = ui->glWidget;
@@ -2119,7 +2233,46 @@ QJsonObject MainWindow::sphericalSceneJson() const
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j) camera.append(c.m[i][j]);
     spherical["camera"] = camera;
+    spherical["fog"] = gl->sphericalFogDensity();
+    // Il reticolo {4,3,3}, con le chiavi di H3 (la densita' e' della scena:
+    // in S3 non conta, ma il cambio di spazio la porta con se').
+    spherical["lattice"] = gl->sceneLattice();
+    spherical["latticeDensity"] = gl->sceneLatticeDensity();
+    spherical["latticeColor"] = gl->sceneLatticeColor().name();
+    spherical["latticeThickness"] = gl->sceneLatticeThickness();
+    spherical["latticeCells"] = S3::tilingCells(gl->sphericalLatticeTiling());
     return spherical;
+}
+
+S3::Tiling MainWindow::s3TilingFromCells(int cells)
+{
+    switch (cells) {
+    case 24: return S3::Tiling::Octahedra24;
+    case 120: return S3::Tiling::Dodecahedra120;
+    case 600: return S3::Tiling::Tetrahedra600;
+    default: return S3::Tiling::Cubes8;
+    }
+}
+
+QString MainWindow::s3TilingSymbol(S3::Tiling tiling)
+{
+    switch (tiling) {
+    case S3::Tiling::Cubes8: return QStringLiteral("{4,3,3}");
+    case S3::Tiling::Octahedra24: return QStringLiteral("{3,4,3}");
+    case S3::Tiling::Dodecahedra120: return QStringLiteral("{5,3,3}");
+    case S3::Tiling::Tetrahedra600: return QStringLiteral("{3,3,5}");
+    }
+    return QString();
+}
+
+double MainWindow::s3FogDensityFromSlider(int v)
+{
+    return GLWidget::kS3MaxFogDensity * double(v) / 100.0;   // 0 -> 0, 15 -> 0.3, 100 -> 2
+}
+
+int MainWindow::s3FogSliderFromDensity(double density)
+{
+    return qBound(0, int(std::lround(100.0 * density / GLWidget::kS3MaxFogDensity)), 100);
 }
 
 double MainWindow::h3CurvatureRadiusFromSlider(int v)
@@ -2279,6 +2432,11 @@ void MainWindow::refreshObjectsUi()
         m_h3CurvatureSlider->setValue(h3CurvatureSliderFromRadius(gl->curvatureRadius()));
         const double radius = gl->curvatureRadius();
         m_h3CurvatureValue->setText(QString::number(radius, 'f', radius < 10.0 ? 2 : 1));
+    }
+    if (m_s3FogRow) {
+        m_s3FogRow->setVisible(m_sceneSpace == SceneSpace::SpaceS3);
+        m_s3FogSlider->setValue(s3FogSliderFromDensity(gl->sphericalFogDensity()));
+        m_s3FogValue->setText(QString::number(s3FogDensityFromSlider(m_s3FogSlider->value()), 'f', 2));
     }
     if (m_btnObjectSelector) {
         const QString name = QFontMetrics(m_btnObjectSelector->font())

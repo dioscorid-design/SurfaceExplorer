@@ -2146,6 +2146,15 @@ private:
     QWidget *m_h3CurvatureRow = nullptr;
     QSlider *m_h3CurvatureSlider = nullptr;
     QLabel *m_h3CurvatureValue = nullptr;
+    // LA NEBBIA della scena S3 (GLWidget::setSphericalFogDensity): la riga
+    // del dock Objects sotto il raggio, visibile solo in S3. Lineare, 0..100
+    // -> 0..kS3MaxFogDensity per raggio di curvatura (s3FogDensityFromSlider);
+    // il default 0.3 a 15. Si salva nel blocco "s3" della scena.
+    QWidget *m_s3FogRow = nullptr;
+    QSlider *m_s3FogSlider = nullptr;
+    QLabel *m_s3FogValue = nullptr;
+    static double s3FogDensityFromSlider(int v);
+    static int s3FogSliderFromDensity(double density);
     // IL PANNELLO DEL RETICOLO DELLA SCENA, visibile in H3 ({4,3,5}) e nelle
     // scene 3D ({4,3,4}): la casella (GLWidget::setSceneLattice), poi una riga
     // ciascuno per densita' (0..100 -> setSceneLatticeDensity; accanto la
@@ -2165,6 +2174,13 @@ private:
     QWidget *m_latticeSideRow = nullptr;
     QSlider *m_latticeSide = nullptr;
     QLabel *m_latticeSideValue = nullptr;
+    // Solo in S3: quale dei quattro reticoli regolari (GLWidget::
+    // setSphericalLatticeTiling), nell'ordine delle celle: 8 cubi, 24
+    // ottaedri, 120 dodecaedri, 600 tetraedri (s3TilingFromCells).
+    QWidget *m_latticeCellsRow = nullptr;
+    QComboBox *m_latticeCells = nullptr;
+    static S3::Tiling s3TilingFromCells(int cells);
+    static QString s3TilingSymbol(S3::Tiling tiling);
     // Il colore base del reticolo (GLWidget::setSceneLatticeColor): un
     // pulsante che mostra il colore, e apre la palette al clic.
     QWidget *m_latticeColorRow = nullptr;
@@ -2189,8 +2205,9 @@ private:
     // IL RAGGIO DI CURVATURA MESSO DA PARTE uscendo da H3 col cambio di spazio
     // (switchSceneSpace; il reticolo no, e' della scena e passa con lei).
     // Rientrando torna; vuoto = il default. Dura quanto la scena: lo svuota
-    // setSceneSpace(None).
+    // setSceneSpace(None). Lo stesso per S3, col raggio e la nebbia.
     QJsonObject m_h3SceneMemory;
+    QJsonObject m_s3SceneMemory;
     static double h3CurvatureRadiusFromSlider(int v);
     static int h3CurvatureSliderFromRadius(double radius);
     // Lo spessore dei tubi costanti: logaritmico, 0 -> 0.005, 50 -> 0.05 (il
@@ -2274,8 +2291,10 @@ private:
     // (piu' oggetti aggiunti direttamente) 4D o 3D secondo l'ambiente.
     SceneSpace shownSceneSpace() const;
     // Perche' la scena a schermo non puo' diventare H3 (vuoto = puo'): il
-    // primo oggetto che lo impedisce, col suo nome.
-    QString sceneRefusesH3() const;
+    // primo oggetto che lo impedisce, col suo nome. sceneRefusesCurved lo
+    // stesso per H3 o S3 (in S3 in piu' niente ray marching).
+    QString sceneRefusesH3() const { return sceneRefusesCurved(SceneSpace::SpaceH3); }
+    QString sceneRefusesCurved(SceneSpace space) const;
     // LE REGOLE DI ADD TO SCENE, dal file della Shape (o del record da cui
     // viene un oggetto). In 3D e in H3 solo superfici di R3 (decisione
     // dell'utente, 2026-11-30): niente P e niente geometrie che non sono R3.

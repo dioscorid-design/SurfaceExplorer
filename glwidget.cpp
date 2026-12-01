@@ -2204,17 +2204,22 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         // IN S3 la profondita' e' la distanza lungo il raggio, da 0 a 2 pi
         // (surface.vert, sphericalClip, la passa dalla proiezione come un punto
         // a quella profondita'): il far un soffio oltre 2 pi, il near come in H3.
-        // Nella vista da fuori la carta stereografica arriva lontano: fino a 50
-        // (2 atan 50 = 177.7 gradi dal centro); oltre, l'antipodo del centro e'
-        // il punto all'infinito.
+        // Le viste da fuori di S3 (curvedOutsideView): la carta stereografica
+        // (Stereographic) arriva lontano, fino a 50 (2 atan 50 = 177.7 gradi
+        // dal centro; oltre, l'antipodo del centro e' il punto all'infinito);
+        // la carta ortogonale (Orthogonal) sono le due palle di raggio 1,
+        // nella finestra che le contiene (sphericalChartHalfHeight), centrata.
         if (curvedSpace()) {
             m_projection.setToIdentity();
             double d = curvedGeometry().distance(Curved::Space::origin(), curvedCamera() * Curved::Space::origin());
             if (d < 0.1 * curvedK()) d = 4.0 * curvedK();   // come camDist sopra
-            const float farPlane = !m_spherical ? 1.001f : projectionMode == Ortho4D ? 50.0f : float(2.0 * M_PI * 1.001);
-            if (projectionMode == Ortho4D) {
-                const float halfH = curvedOrthoHalfHeight();
-                const QVector2D q = curvedOutsideOffset();
+            const float farPlane = !m_spherical          ? 1.001f
+                                 : sphericalChartView()  ? 1.001f
+                                 : curvedOutsideView()   ? 50.0f
+                                                         : float(2.0 * M_PI * 1.001);
+            if (curvedOutsideView()) {
+                const float halfH = sphericalChartView() ? sphericalChartHalfHeight(aspect) : curvedOrthoHalfHeight();
+                const QVector2D q = sphericalChartView() ? QVector2D() : curvedOutsideOffset();
                 m_projection.ortho(q.x() - halfH * aspect, q.x() + halfH * aspect, q.y() - halfH, q.y() + halfH,
                                    -farPlane, farPlane);
             } else {
@@ -2359,9 +2364,8 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             skyRay.fill(0.0f);
             if (effectiveBackgroundSkyMode() != BgFixed && !m_isFlatView) {
                 // In H3 la camera e' m_h3Camera, e il cielo e' il bordo all'infinito
-                // del mondo: l'orientamento trasportato nel centro della scena. In
-                // S3 non c'e' un infinito: il cielo e' lo sfondo dell'utente
-                // dipinto in fondo al raggio, girato allo stesso modo.
+                // del mondo: l'orientamento trasportato nel centro della scena.
+                // (In S3 lo sfondo non si dipinge: la nebbia, nel render pass.)
                 QMatrix4x4 viewRotInv;
                 viewRotInv.rotate(skyTurnBack);
                 QMatrix4x4 viewRot = m_view;
@@ -2436,9 +2440,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
                 constexpr float kMaxBallRadius = 0.999f;
                 const QVector3D eye = m_view.inverted().map(QVector3D());
                 const float ballRadius = env.scale > 0.0f ? env.scale : 1.0f;
-                // In S3 (nessun infinito) la palla vista dal suo centro.
                 QVector3D observer = m_hyperbolic ? hyperbolicCameraInBall()
-                                   : m_spherical  ? QVector3D()
                                    : skyTurnBack.rotatedVector((eye - env.model.map(QVector3D())) / ballRadius);
                 const float r = observer.length();
                 if (r > 1.0f) observer /= r * r;
@@ -2500,12 +2502,13 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         resourceUpdates = runDriveProbe(o, cb, resourceUpdates);   // gli urti della guida libera
     }
 
-    // IL RETICOLO DELLA SCENA (H3 o R3): cella della camera, istanze e
+    // IL RETICOLO DELLA SCENA (H3, S3 o R3): cella della camera, istanze e
     // uniform. Solo col reticolo acceso: altrimenti il percorso del fotogramma
     // resta quello di sempre.
     if (sceneLatticeShown() && !m_isFlatView) {
         if (!resourceUpdates) resourceUpdates = rhi()->nextResourceUpdateBatch();
         if (m_hyperbolic) prepareHyperbolicLattice(resourceUpdates, outputSize);
+        else if (m_spherical) prepareSphericalLattice(resourceUpdates, outputSize);
         else prepareFlatLattice(resourceUpdates, outputSize);
     }
 
@@ -2542,7 +2545,10 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             drawFlatObject(*m_obj, cb, outputSize);
         }
     } else {
-        if (m_useBackgroundTexture) {
+        // IN S3 LO SFONDO NON SI DIPINGE: non c'e' un infinito, ogni raggio
+        // torna alla camera e si perde nella nebbia (surface.frag,
+        // sphericalFog), che ha il colore di fondo, quello del clear qui sopra.
+        if (m_useBackgroundTexture && !m_spherical) {
             if (!m_bgPipeline) rebuildBackgroundShader(!m_bgIsScript, m_bgScriptCode);
             if (m_bgPipeline && m_bgVbo) {
                 cb->setGraphicsPipeline(m_bgPipeline);
@@ -3228,7 +3234,8 @@ static_assert(offsetof(UboData, u_globalTexture) == 484, "UboData: u_globalTextu
 static_assert(offsetof(UboData, u_wireHalfWidth) == 488, "UboData: u_wireHalfWidth fuori posto");
 static_assert(offsetof(UboData, u_captureVerticalScale) == 500, "UboData: u_captureVerticalScale fuori posto");
 static_assert(offsetof(UboData, u_rayNear) == 504, "UboData: u_rayNear fuori posto");
-static_assert(sizeof(UboData) == 512, "UboData: dopo u_globalTexture, i tre campi del wireframe, la fascia della cattura, il near del ray marching e _pad4 il blocco e' di 512 byte");
+static_assert(offsetof(UboData, u_fog) == 512, "UboData: u_fog fuori posto");
+static_assert(sizeof(UboData) == 528, "UboData: dopo u_globalTexture, i tre campi del wireframe, la fascia della cattura, il near del ray marching, _pad4 e la nebbia di S3 il blocco e' di 528 byte");
 static_assert(sizeof(UboData) % 16 == 0, "UboData: dimensione non multipla di 16 (std140)");
 
 bool GLWidget::setTubeCurve(const QString &xEq, const QString &yEq, const QString &zEq, const QString &wEq,
@@ -6017,6 +6024,15 @@ void GLWidget::setSphericalSpace(bool on)
     // ...ed e' la camera a cui la riporta il RESET View (curvedStartCamera).
     m_s3StartCamera = m_s3Camera;
     m_s3StartRadiiPerSceneUnit = m_s3RadiiPerSceneUnit;
+    // ...dalla nebbia di default e dal {4,3,3}.
+    m_s3FogDensity = kS3DefaultFogDensity;
+    m_s3Tiling = S3::Tiling::Cubes8;
+    update();
+}
+
+void GLWidget::setSphericalFogDensity(double density)
+{
+    m_s3FogDensity = std::clamp(density, 0.0, kS3MaxFogDensity);
     update();
 }
 
@@ -6114,6 +6130,13 @@ void GLWidget::orbitCurvedCamera(float dYawDeg, float dPitchDeg)
     update();
 }
 
+void GLWidget::turnCurvedCamera(float dYawDeg, float dPitchDeg)
+{
+    curvedCameraRef() = Curved::turnedCamera(curvedGeometry(), curvedCamera(), qDegreesToRadians(double(dYawDeg)),
+                                             qDegreesToRadians(double(dPitchDeg)));
+    update();
+}
+
 // L'orientamento di una camera trasportato nel centro, nel 3x3 di una QMatrix4x4.
 static QMatrix4x4 curvedRotationPart(const Curved::Space &space, const Space4::Matrix &camera)
 {
@@ -6160,6 +6183,17 @@ float GLWidget::curvedOrthoHalfHeight() const
     // palla intera in vista non cambiava niente: l'immagine mostrava tutta la
     // palla schiacciata, non la fascia). A schermo la scala e' 1.
     return float(kMargin * chart * double(m_captureVerticalScale));
+}
+
+float GLWidget::sphericalChartHalfHeight(float aspect) const
+{
+    // Le due palle stanno in [-c - 1, c + 1] x [-1, 1]: la finestra le
+    // contiene, col margine del 5% della stereografica. Nelle catture piu'
+    // larghe della vista la fascia, come in curvedOrthoHalfHeight.
+    constexpr double kMargin = 1.05;
+    const double halfWidth = kS3ChartBallCentre + 1.0;
+    const double a = aspect > 0.0f ? double(aspect) : 1.0;
+    return float(kMargin * std::max(1.0, halfWidth / a) * double(m_captureVerticalScale));
 }
 
 QVector2D GLWidget::curvedOutsideOffset() const
@@ -6514,7 +6548,12 @@ static constexpr float kLatticeMinPixelRadius = 0.75f;
 // tubo sullo schermo in pixel (kLatticeMinPixelRadius); euclid = 1 per il
 // {4,3,4} di R3 (istanze affini, tubi cilindrici, raggio e lato in unita'
 // della scena), poi dove la sua dissolvenza comincia e finisce (distanza
-// dalla camera, in unita' della scena; uguali = nessuna). Un campo nuovo va in coda.
+// dalla camera, in unita' della scena; uguali = nessuna); sphere = 1 per il
+// {4,3,3} di S3, poi quante istanze ha ogni spigolo (2 in prospettiva, le
+// due immagini, e nella carta ortogonale, le due palle; 1 nella
+// stereografica), poi 1 nella carta ortogonale (GLWidget::sphericalChartView);
+// fog = la nebbia di S3, colore e densita' (come UboData::u_fog). Un campo
+// nuovo va in coda.
 struct LatticeUbo {
     float proj[16];
     float view[16];
@@ -6522,6 +6561,8 @@ struct LatticeUbo {
     float params[4];
     float screen[4];
     float euclid[4];
+    float sphere[4];
+    float fog[4];
 };
 static const char *kLatticeUboBlock =
     "layout(std140, binding = 0) uniform LatticeUBO {\n"
@@ -6531,6 +6572,8 @@ static const char *kLatticeUboBlock =
     "    vec4 params;\n"
     "    vec4 screen;\n"
     "    vec4 euclid;\n"
+    "    vec4 sphere;\n"
+    "    vec4 fog;\n"
     "} ub;\n";
 
 // Una matrice di Lorentz nei 16 float di un'istanza (per colonne, come mat4).
@@ -6571,10 +6614,11 @@ static constexpr double kFlatLatticePatchRadius = 8.0;
 // tanto puo' distare la camera dal centro del pezzo.
 static constexpr double kFlatLatticeCellHalfDiagonal = 0.8660254037844386;
 
-double GLWidget::flatLatticeSideForRadius(double curvatureRadius)
+double GLWidget::flatLatticeSideForRadius(double curvatureRadius, bool spherical)
 {
-    const double a = H3::honeycomb435HalfSide();
-    const double vertexDistance = H3::distance(H3::origin(), H3::fromKlein({a, a, a}));
+    const double a = spherical ? S3::honeycomb433HalfSide() : H3::honeycomb435HalfSide();
+    const double vertexDistance = spherical ? S3::distance(S3::origin(), S3::fromGnomonic({a, a, a}))
+                                            : H3::distance(H3::origin(), H3::fromKlein({a, a, a}));
     return 2.0 * vertexDistance / std::sqrt(3.0) * curvatureRadius;
 }
 
@@ -6785,6 +6829,7 @@ bool GLWidget::createLatticePipeline()
     };
     addTube(kLatticeAlong, kLatticeAround);
     for (int tier = 0; tier < 4; ++tier) addTube(kLatticeArcAlong[tier], kLatticeArcAround[tier]);
+    addTube(4, 6);   // LatticeTubeShort, gli spigoli fitti di S3
     addSphere(kLatticeAround / 2 + 1, kLatticeAround);
     addSphere(2, kLatticeArcAround[3] + 1);
     m_latticeVbo = rhi()->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, quint32(verts.size() * sizeof(float)));
@@ -6819,24 +6864,60 @@ bool GLWidget::createLatticePipeline()
         "layout(location = 0) out vec3 v_pos;\n"
         "layout(location = 1) out vec4 v_normal;\n"
         "layout(location = 2) out float v_cover;\n"
+        // S3: la distanza lungo il raggio, per la nebbia (zero altrove).
+        "layout(location = 3) out float v_fogDepth;\n"
+        // S3, la carta ortogonale: il lato della palla (< 0: l'altra
+        // semisfera, il fragment scarta), come v_spherical.y delle mesh.
+        "layout(location = 4) out float v_side;\n"
+        // S3: l'istanza dispari (ub.sphere.y = 2), come gl_InstanceIndex & 1
+        // delle mesh: l'altra immagine in prospettiva, la palla di destra
+        // nella carta ortogonale.
+        "float g_image = 0.0;\n"
+        "vec3 chartShift() { return vec3((g_image > 0.5 ? 1.0 : -1.0) * ")
+        + QString::number(kS3ChartBallCentre, 'f', 6) + QStringLiteral(", 0.0, 0.0); }\n"
         // In R3 (euclid.x) i punti hanno w = 1 e la proiezione e' quella di
-        // sempre, anche ortogonale: niente palla di Poincare'.
+        // sempre, anche ortogonale: niente palla di Poincare'. La vista da
+        // fuori di H3 e di S3 (params.w) e' la stessa formula, x / (1 + w):
+        // la palla di Poincare', la stereografica. In S3 in prospettiva la
+        // profondita' e' la distanza lungo il raggio, da pi in poi per
+        // l'altra immagine (sphericalClip di surface.vert).
         "vec4 toClip(vec4 h) {\n"
         "    if (ub.euclid.x > 0.5) return ub.proj * h;\n"
-        "    return (ub.params.w > 0.5) ? ub.proj * vec4(h.xyz, 1.0 + h.w) : hyperbolicPerspectiveClip(ub.proj, h);\n"
+        "    if (ub.sphere.z > 0.5) return ub.proj * vec4(h.xyz + chartShift(), 1.0);\n"
+        "    if (ub.params.w > 0.5) return ub.proj * vec4(h.xyz, 1.0 + h.w);\n"
+        "    if (ub.sphere.x < 0.5) return hyperbolicPerspectiveClip(ub.proj, h);\n"
+        "    vec4 clip = ub.proj * vec4(h.xyz, 1.0);\n"
+        "    float along = atan(length(h.xyz), h.w) + 3.14159265 * g_image;\n"
+        "    vec4 f = ub.proj * vec4(0.0, 0.0, -max(along, 1.0e-6), 1.0);\n"
+        "    clip.z = f.z / f.w * clip.w;\n"
+        "    return clip;\n"
         "}\n"
         // Il punto a distanza r dall'asse lungo dir: in H3 sull'iperboloide,
-        // in R3 il cilindro (o la sfera) di sempre.
+        // in S3 sulla sfera, in R3 il cilindro (o la sfera) di sempre.
         "vec4 tubePoint(vec4 axis, vec4 dir, float r) {\n"
-        "    return (ub.euclid.x > 0.5) ? axis + r * dir : cosh(r) * axis + sinh(r) * dir;\n"
+        "    if (ub.euclid.x > 0.5) return axis + r * dir;\n"
+        "    return (ub.sphere.x > 0.5) ? cos(r) * axis + sin(r) * dir : cosh(r) * axis + sinh(r) * dir;\n"
         "}\n"
         "void main() {\n"
+        "    bool spherical = ub.sphere.x > 0.5;\n"
+        "    g_image = (spherical && ub.sphere.y > 1.5) ? float(gl_InstanceIndex & 1) : 0.0;\n"
         "    float rho = ub.params.x;\n"
-        "    float s = tube.x * ub.params.y;\n"
-        "    vec4 axis = (ub.euclid.x > 0.5) ? vec4(0.0, 0.0, s, 1.0) : vec4(0.0, 0.0, sinh(s), cosh(s));\n"
+        // IN S3 la lunghezza dello spigolo e' dell'istanza: gli spigoli delle
+        // celle divise non sono tutti uguali. Il riferimento e' ortogonale, e la
+        // prima colonna arriva moltiplicata per la lunghezza
+        // (prepareSphericalLattice; 1 per le sfere dei vertici).
+        "    vec4 c0 = m0;\n"
+        "    float edge = ub.params.y;\n"
+        "    if (spherical) { edge = length(m0); c0 = m0 / edge; }\n"
+        "    float s = tube.x * edge;\n"
+        "    vec4 axis = (ub.euclid.x > 0.5) ? vec4(0.0, 0.0, s, 1.0)\n"
+        "              : spherical ? vec4(0.0, 0.0, sin(s), cos(s)) : vec4(0.0, 0.0, sinh(s), cosh(s));\n"
         "    float sb = sqrt(max(0.0, 1.0 - tube.z * tube.z));\n"
         "    vec4 d = vec4(cos(tube.y) * sb, sin(tube.y) * sb, tube.z, 0.0);\n"
-        "    mat4 m = ub.view * mat4(m0, m1, m2, m3);\n"
+        "    mat4 m = ub.view * mat4(c0, m1, m2, m3);\n"
+        // L'altra immagine: il punto opposto (-I, un'isometria di S3). Solo in
+        // prospettiva: nella carta ortogonale l'istanza e' la palla.
+        "    if (g_image > 0.5 && ub.params.w < 0.5) m = -m;\n"
         // Il raggio del tubo sullo schermo, a questo anello: l'asse e due punti
         // del bordo a 90 gradi (x e y sono perpendicolari all'asse, e nelle
         // sfere al centro). Sotto il minimo il tubo si allarga di k e la
@@ -6856,7 +6937,26 @@ bool GLWidget::createLatticePipeline()
         "    }\n"
         "    vec4 p = m * tubePoint(axis, d, rho);\n"
         "    v_pos = p.xyz;\n"
-        "    v_normal = (ub.euclid.x > 0.5) ? m * d : m * (sinh(rho) * axis + cosh(rho) * d);\n"
+        "    v_normal = (ub.euclid.x > 0.5) ? m * d\n"
+        "             : spherical ? m * (-sin(rho) * axis + cos(rho) * d) : m * (sinh(rho) * axis + cosh(rho) * d);\n"
+        "    v_fogDepth = 0.0;\n"
+        "    v_side = 1.0;\n"
+        // S3: in prospettiva la distanza lungo il raggio per la nebbia; nelle
+        // viste da fuori la luce e' euclidea sul modello, la carta la fa il
+        // vertex (dalla sola parte xyz il fragment non sa il segno di w):
+        // punto e normale nella carta (sphericalViewNormalOf di surface.vert).
+        "    if (spherical) {\n"
+        "        if (ub.sphere.z > 0.5) {\n"
+        "            v_normal = vec4(v_normal.w * p.xyz - p.w * v_normal.xyz, 0.0);\n"
+        "            v_pos = p.xyz + chartShift();\n"
+        "            v_side = (g_image > 0.5) ? -p.w : p.w;\n"
+        "        } else if (ub.params.w > 0.5) {\n"
+        "            v_normal = vec4(v_normal.xyz - p.xyz * (v_normal.w / (1.0 + p.w)), 0.0);\n"
+        "            v_pos = p.xyz / (1.0 + p.w);\n"
+        "        } else {\n"
+        "            v_fogDepth = atan(length(p.xyz), p.w) + 3.14159265 * g_image;\n"
+        "        }\n"
+        "    }\n"
         // In R3 il pezzo e' finito e non rimpicciolisce come in H3: verso il
         // suo bordo si dissolve, invece di finire di netto.
         "    if (ub.euclid.z > ub.euclid.y) cover *= 1.0 - smoothstep(ub.euclid.y, ub.euclid.z, length(p.xyz));\n"
@@ -6870,15 +6970,25 @@ bool GLWidget::createLatticePipeline()
         "layout(location = 0) in vec3 v_pos;\n"
         "layout(location = 1) in vec4 v_normal;\n"
         "layout(location = 2) in float v_cover;\n"
+        "layout(location = 3) in float v_fogDepth;\n"
+        "layout(location = 4) in float v_side;\n"
         "layout(location = 0) out vec4 fragColor;\n")
         + QString::fromLatin1(kLatticeUboBlock) + QStringLiteral(
         "void main() {\n"
+        // S3, la carta ortogonale: la parte nell'altra semisfera la disegna l'altra palla.
+        "    if (v_side < 0.0) discard;\n"
         "    float c;\n"
         // In R3 la luce euclidea: il coseno fra la normale e il raggio di
         // vista (in ortogonale l'asse z della camera).
         "    if (ub.euclid.x > 0.5) {\n"
         "        vec3 n = v_normal.xyz / max(length(v_normal.xyz), 1.0e-12);\n"
         "        c = (ub.params.w > 0.5) ? n.z : -dot(n, v_pos) / max(length(v_pos), 1.0e-6);\n"
+        // In S3 come le mesh (surface.frag, SPHERICAL): in prospettiva il
+        // coseno col raggio verso la camera, N.w / |P.xyz|; da fuori la
+        // normale del modello, gia' nella carta.
+        "    } else if (ub.sphere.x > 0.5) {\n"
+        "        c = (ub.params.w > 0.5) ? v_normal.z / max(length(v_normal.xyz), 1.0e-12)\n"
+        "                                : v_normal.w / max(length(v_pos), 1.0e-6);\n"
         "    } else if (ub.params.w > 0.5) {\n"
         "        vec3 nm = v_normal.xyz - v_pos * (v_normal.w / (1.0 + sqrt(1.0 + dot(v_pos, v_pos))));\n"
         "        c = nm.z / max(length(nm), 1.0e-12);\n"
@@ -6886,7 +6996,10 @@ bool GLWidget::createLatticePipeline()
         "        c = -v_normal.w / max(length(v_pos), 1.0e-6);\n"
         "    }\n"
         "    float diff = (0.3 + 0.7 * abs(c)) * ub.params.z;\n"
-        "    fragColor = vec4(ub.color.rgb * diff, v_cover);\n"
+        "    vec3 rgb = ub.color.rgb * diff;\n"
+        // La nebbia di S3, come le mesh (surface.frag, sphericalFog).
+        "    if (ub.sphere.x > 0.5) rgb = mix(ub.fog.rgb, rgb, exp(-ub.fog.a * max(v_fogDepth, 0.0)));\n"
+        "    fragColor = vec4(rgb, v_cover);\n"
         "}\n");
     const QShader vsShader = bakeShader(vs.toUtf8(), QShader::VertexStage);
     const QShader fsShader = bakeShader(fs.toUtf8(), QShader::FragmentStage);
@@ -7035,7 +7148,7 @@ void GLWidget::prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const 
 
 void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize)
 {
-    if (m_hyperbolic || !sceneLatticeShown() || m_isFlatView) return;
+    if (curvedSpace() || !sceneLatticeShown() || m_isFlatView) return;
     const FlatLatticePiece &piece = flatLatticePiece();
     if (!m_latticePipeline && !createLatticePipeline()) {
         releaseSceneLattice();
@@ -7129,10 +7242,173 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
     updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
 }
 
+// --- IL RETICOLO DI S3 (i quattro regolari, S3::regularLattice) ---
+// Oltre questi spigoli il reticolo e' fitto: tubi corti e sfere semplici.
+static constexpr int kS3DenseLatticeEdges = 2000;
+
+void GLWidget::setSphericalLatticeTiling(S3::Tiling tiling)
+{
+    if (tiling == m_s3Tiling) return;
+    m_s3Tiling = tiling;
+    update();
+}
+
+int GLWidget::sphericalLatticeMaxSubdivisions(S3::Tiling tiling)
+{
+#if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
+    switch (tiling) {
+    case S3::Tiling::Cubes8: return 5;
+    case S3::Tiling::Octahedra24: return 4;
+    case S3::Tiling::Tetrahedra600: return 2;
+    case S3::Tiling::Dodecahedra120: return 1;
+    }
+#else
+    switch (tiling) {
+    case S3::Tiling::Cubes8: return 7;
+    case S3::Tiling::Octahedra24: return 5;
+    case S3::Tiling::Tetrahedra600: return 3;
+    case S3::Tiling::Dodecahedra120: return 1;
+    }
+#endif
+    return 1;
+}
+
+int GLWidget::sphericalLatticeSubdivisions() const
+{
+    // La densita' della scena (da 0 a 1, la stessa di H3 e R3) sulle
+    // suddivisioni, da 1 al massimo del reticolo. I CUBI SOLO IN PARTI
+    // DISPARI: con n pari i piani per il centro della cella sono pareti, e gli
+    // assi della scena, dove sta e guarda la camera d'avvio, sono spigoli (la
+    // camera finiva dentro un tubo).
+    const int top = sphericalLatticeMaxSubdivisions(m_s3Tiling);
+    if (m_s3Tiling == S3::Tiling::Cubes8)
+        return 1 + 2 * int(std::lround(m_sceneLatticeDensity * double(top - 1) / 2.0));
+    return 1 + int(std::lround(m_sceneLatticeDensity * double(top - 1)));
+}
+
+const GLWidget::SphericalLatticePiece &GLWidget::sphericalLatticePiece()
+{
+    SphericalLatticePiece &piece = m_s3LatticePiece;
+    const int n = sphericalLatticeSubdivisions();
+    if (piece.subdivisions == n && piece.tiling == m_s3Tiling) return piece;
+    piece = SphericalLatticePiece();
+    piece.tiling = m_s3Tiling;
+    piece.subdivisions = n;
+    const S3::Lattice l = S3::regularLattice(m_s3Tiling, n);
+    piece.shortest = 10.0;
+    for (const auto &[a, b] : l.edges) {
+        const S3::Vec4 &pa = l.vertices[size_t(a)], &pb = l.vertices[size_t(b)];
+        piece.edges.push_back(S3::frameTowards(pa, pb));
+        piece.lengths.push_back(S3::distance(pa, pb));
+        piece.shortest = std::min(piece.shortest, piece.lengths.back());
+    }
+    for (const S3::Vec4 &v : l.vertices) piece.vertices.push_back(S3::translationTo(v));
+    m_s3LatticeInstanceImages = 0;   // le istanze nella GPU vanno rifatte
+    return piece;
+}
+
+int GLWidget::sphericalLatticeEdgeCount()
+{
+    return int(sphericalLatticePiece().edges.size());
+}
+
+double GLWidget::sphericalLatticeTubeRadius()
+{
+    const double cap = std::min(kH3LatticeMaxTubeRadius, 0.2 * sphericalLatticePiece().shortest);
+    return std::min(m_sceneLatticeThickness * m_s3RadiiPerSceneUnit, cap);
+}
+
+void GLWidget::prepareSphericalLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize)
+{
+    if (!m_spherical || !m_sceneLattice || m_isFlatView) return;
+    const SphericalLatticePiece &piece = sphericalLatticePiece();
+    if (!m_latticePipeline && !createLatticePipeline()) {
+        releaseSceneLattice();
+        m_sceneLattice = false;   // niente istanze su questo dispositivo: il reticolo resta spento
+        return;
+    }
+    if (!m_latticeVboUploaded) {
+        updates->uploadStaticBuffer(m_latticeVbo, m_latticeVertices.data());
+        m_latticeVboUploaded = true;
+    }
+    // LE ISTANZE, nel mondo: gli spigoli, poi i vertici, ognuno due volte in
+    // prospettiva (la dispari e' l'altra immagine: il vertex shader la cambia
+    // di segno e la mette oltre pi) e nella carta ortogonale (le due palle),
+    // una nella stereografica. Per gli spigoli la prima colonna del
+    // riferimento e' moltiplicata per la loro lunghezza (lo shader la rilegge).
+    // Si caricano solo quando cambiano reticolo, suddivisione o immagini.
+    const bool outside = curvedOutsideView();
+    const bool chart = sphericalChartView();
+    const int images = outside && !chart ? 1 : 2;
+    const int edges = int(piece.edges.size()) * images;
+    const int vertices = int(piece.vertices.size()) * images;
+    if (m_s3LatticeInstanceImages != images || !m_s3LatticeInstances) {
+        std::vector<float> instances(size_t(edges + vertices) * 16);
+        size_t at = 0;
+        for (size_t e = 0; e < piece.edges.size(); ++e)
+            for (int k = 0; k < images; ++k) {
+                float *f = &instances[16 * at++];
+                latticeMatrixToFloats(piece.edges[e], f);
+                for (int i = 0; i < 4; ++i) f[i] *= float(piece.lengths[e]);
+            }
+        for (const S3::Matrix &v : piece.vertices)
+            for (int k = 0; k < images; ++k) latticeMatrixToFloats(v, &instances[16 * at++]);
+        delete m_s3LatticeInstances;
+        m_s3LatticeInstances = rhi()->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+                                                quint32(std::max<size_t>(1, instances.size()) * sizeof(float)));
+        if (!m_s3LatticeInstances->create()) {
+            releaseSceneLattice();
+            m_sceneLattice = false;
+            return;
+        }
+        if (!instances.empty()) updates->uploadStaticBuffer(m_s3LatticeInstances, instances.data());
+        m_s3LatticeInstanceImages = images;
+    }
+    m_latticeDrawn = edges;
+    for (int &end : m_latticeTierEnd) end = edges;
+    m_latticeVertexInstance = edges;
+    m_latticeVerticesDrawn = vertices;
+    m_latticeVerticesFine = vertices;
+    m_latticeWholeDraw = outside;
+    m_s3LatticeDense = int(piece.edges.size()) > kS3DenseLatticeEdges;
+
+    LatticeUbo u{};
+    const QMatrix4x4 proj = rhi()->clipSpaceCorrMatrix() * m_projection;
+    memcpy(u.proj, proj.constData(), sizeof(u.proj));
+    // LA VISTA, a ogni fotogramma: verso chi guarda (curvedViewer: la
+    // camera, o nella vista da fuori il centro della scena), nel mondo girato
+    // dalle rotazioni dell'ambiente (curvedWorldCamera), come gli oggetti. In
+    // S3 le coordinate non superano 1: il prodotto in float basta.
+    latticeMatrixToFloats(S3::inverse(curvedViewer(curvedWorldCamera())), u.view);
+    u.color[0] = float(m_sceneLatticeColor.redF());
+    u.color[1] = float(m_sceneLatticeColor.greenF());
+    u.color[2] = float(m_sceneLatticeColor.blueF());
+    u.color[3] = 1.0f;
+    u.params[0] = float(sphericalLatticeTubeRadius());   // in raggi, dallo spessore in unita' della scena
+    u.params[1] = 0.0f;   // in S3 la lunghezza e' dell'istanza
+    u.params[2] = m_objects.front()->lightIntensity;   // la luce dell'ambiente
+    u.params[3] = outside ? 1.0f : 0.0f;
+    u.screen[0] = 0.5f * float(outputSize.width());
+    u.screen[1] = 0.5f * float(outputSize.height());
+    u.screen[2] = kLatticeMinPixelRadius;
+    u.sphere[0] = 1.0f;
+    u.sphere[1] = float(images);
+    u.sphere[2] = chart ? 1.0f : 0.0f;
+    u.fog[0] = m_bgColor.x();
+    u.fog[1] = m_bgColor.y();
+    u.fog[2] = m_bgColor.z();
+    u.fog[3] = float(m_s3FogDensity);
+    updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
+}
+
 void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
 {
     if (!sceneLatticeShown() || m_isFlatView || !m_latticePipeline || m_latticeDrawn <= 0) return;
-    QRhiBuffer *instances = m_latticeWholeDraw ? m_latticeWholeInstances : m_latticeInstances;
+    // Nella vista da fuori di H3 le istanze caricate una volta; in S3 le sue,
+    // caricate quando cambiano.
+    QRhiBuffer *instances = m_spherical        ? m_s3LatticeInstances
+                          : m_latticeWholeDraw ? m_latticeWholeInstances
+                                               : m_latticeInstances;
     if (!instances) return;
     cb->setGraphicsPipeline(m_latticePipeline);
     cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
@@ -7149,6 +7425,17 @@ void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
         cb->setVertexInput(0, 2, inputs);
         cb->draw(quint32(m_latticeMesh[kind].count), quint32(count));
     };
+    if (m_spherical) {
+        // S3: tutti gli spigoli con una maglia sola. Fitti, il tubo corto e le
+        // sfere semplici; altrimenti in prospettiva il tubo di sempre (le
+        // geodetiche sono rette sullo schermo) e da fuori quello ad arco piu'
+        // fitto.
+        drawMesh(m_s3LatticeDense ? LatticeTubeShort : m_latticeWholeDraw ? LatticeTubeArc0 : LatticeTubePerspective,
+                 0, m_latticeDrawn);
+        drawMesh(m_s3LatticeDense ? LatticeSphereCoarse : LatticeSphereFine, m_latticeVertexInstance,
+                 m_latticeVerticesDrawn);
+        return;
+    }
     if (m_latticeWholeDraw) {
         int begin = 0;
         for (int tier = 0; tier < 4; ++tier) {
@@ -7177,6 +7464,9 @@ void GLWidget::releaseSceneLattice()
     m_latticeInstances = nullptr;
     delete m_latticeWholeInstances;
     m_latticeWholeInstances = nullptr;
+    delete m_s3LatticeInstances;
+    m_s3LatticeInstances = nullptr;
+    m_s3LatticeInstanceImages = 0;
     m_latticeVboUploaded = false;
 }
 
@@ -7855,10 +8145,14 @@ bool GLWidget::viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const
     // in euclideo, = xyz / w; Poincare' (o la stereografica di S3) nella
     // vista da fuori, xyz / (1 + w). In S3 in prospettiva conta la sola
     // direzione (sphericalClip), e un punto dietro la camera si vede davanti
-    // con l'altra immagine, -p.
+    // con l'altra immagine, -p; nella carta ortogonale xyz nella palla della
+    // sua semisfera (sphericalChartShift).
     Space4::Vec4 q = p;
     double d = q.w;
-    if (curvedOutsideView()) {
+    if (sphericalChartView()) {
+        q.x += (q.w >= 0.0 ? -1.0 : 1.0) * kS3ChartBallCentre;
+        d = 1.0;
+    } else if (curvedOutsideView()) {
         d = 1.0 + q.w;
     } else if (m_spherical) {
         if (q.z > 0.0) q = { -q.x, -q.y, -q.z, -q.w };
@@ -7913,7 +8207,16 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         return true;
     }
     const Curved::Space space = curvedGeometry();
-    if (curvedOutsideView()) {
+    if (sphericalChartView()) {
+        // LA CARTA ORTOGONALE: il centro si sposta nella sua palla, sul piano
+        // dello schermo (xyz e' la vista stessa, a meno dello spostamento
+        // della palla), e resta nella sua semisfera; il bordo della palla e'
+        // l'equatore, che il trascinamento non passa.
+        const H3::Vec3 b2{ p.x + ndcX / double(proj(0, 0)), p.y + ndcY / double(proj(1, 1)), p.z };
+        const double r2 = b2.x * b2.x + b2.y * b2.y + b2.z * b2.z;
+        if (!(r2 < 1.0)) return false;
+        moved = { b2.x, b2.y, b2.z, (p.w >= 0.0 ? 1.0 : -1.0) * std::sqrt(1.0 - r2) };
+    } else if (curvedOutsideView()) {
         const H3::Vec3 b = space.toOutsideChart(p);
         const H3::Vec3 b2{ b.x + ndcX / double(proj(0, 0)), b.y + ndcY / double(proj(1, 1)), b.z };
         if (!space.inOutsideChart(b2)) return false;   // oltre il bordo
@@ -7969,6 +8272,9 @@ bool GLWidget::dragSceneOnScreen(float dx, float dy)
     const double ndcX = 2.0 * double(dx) / double(width());
     const double ndcY = -2.0 * double(dy) / double(height());   // lo schermo scende, la NDC sale
     if (ndcX == 0.0 && ndcY == 0.0) return false;
+    // Nella carta ortogonale di S3 la camera non si vede (le palle sono
+    // sempre quelle): niente da far scorrere.
+    if (sphericalChartView()) return false;
     if (curvedSpace())
         return curvedOutsideView() ? panCurvedOutsideView(ndcX, ndcY) : panCurvedCamera(ndcX, ndcY);
 
