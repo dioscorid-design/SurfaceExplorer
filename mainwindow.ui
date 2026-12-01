@@ -3978,8 +3978,8 @@ QFrame#panelBackgroundTarget QRadioButton { background: transparent; }</string>
      <string>Help</string>
     </property>
     <addaction name="actionDocumentation" />
-    <addaction name="actionQuit" />
     <addaction name="actionAbout" />
+    <addaction name="actionQuit" />
    </widget>
    <addaction name="menuHelp" />
   </widget>

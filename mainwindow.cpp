@@ -1163,9 +1163,9 @@ void MainWindow::setupActionsAndMenus()
     m_actionMouseControls->setMenuRole(QAction::NoRole);
     ui->menuHelp->insertAction(ui->actionQuit, m_actionMouseControls);
     connect(m_actionMouseControls, &QAction::triggered, this, [this] { openControlsWindow(ControlsWindow::MouseTouch); });
-#if defined(Q_OS_APPLE)
-    // Il pad c'e' solo su Mac, iPad e iPhone (gamepad_backend.mm): altrove la
-    // voce non compare.
+#if defined(Q_OS_APPLE) || defined(SE_GAMEPAD_SDL3)
+    // La voce compare solo dove c'e' il pad (gamepad_backend.mm): Mac, iPad,
+    // iPhone, e Linux se la build ha trovato SDL3.
     m_actionControllerControls = new QAction(ControlsWindow::title(ControlsWindow::GameController), this);
     m_actionControllerControls->setMenuRole(QAction::NoRole);
     ui->menuHelp->insertAction(ui->actionQuit, m_actionControllerControls);
