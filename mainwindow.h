@@ -2213,8 +2213,8 @@ private:
     QJsonObject m_s3SceneMemory;
     static double h3CurvatureRadiusFromSlider(int v);
     static int h3CurvatureSliderFromRadius(double radius);
-    // Lo spessore dei tubi costanti: logaritmico, 0 -> 0.005, 50 -> 0.05 (il
-    // default), 100 -> 0.5 unita' della scena.
+    // Lo spessore dei tubi costanti: livelli interi, 1 -> 0.005 (il default,
+    // il piu' sottile), 100 -> 0.5 unita' della scena, a passi di 0.005.
     static double latticeThicknessFromSlider(int v);
     static int latticeSliderFromThickness(double thickness);
     // Il lato del {4,3,4}: logaritmico, 0 -> 0.25, 100 -> 2.5, 200 -> 25 unita' della scena.

@@ -6024,10 +6024,11 @@ void GLWidget::setSphericalSpace(bool on)
     // ...ed e' la camera a cui la riporta il RESET View (curvedStartCamera).
     m_s3StartCamera = m_s3Camera;
     m_s3StartRadiiPerSceneUnit = m_s3RadiiPerSceneUnit;
-    // ...dalla nebbia di default e dal {4,3,3} regolare, non diviso.
+    // ...dalla nebbia di default e dal {4,3,3} diviso in 3 (il meno fitto che
+    // dalla camera d'avvio si vede).
     m_s3FogDensity = kS3DefaultFogDensity;
     m_s3Tiling = S3::Tiling::Cubes8;
-    m_s3Subdivisions = 1;
+    m_s3Subdivisions = kS3DefaultLatticeSubdivisions;
     update();
 }
 
@@ -7067,9 +7068,15 @@ void GLWidget::prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const 
         return int(std::upper_bound(reach.begin(), reach.end(), limit) - reach.begin());
     };
     const double tierLimit[3] = { kLatticeArcReach0, fineReach, fineReach + 1.0 };
-    for (int tier = 0; tier < 3; ++tier)
+    // Le fasce non tornano indietro: coi tubi sottilissimi (lo spessore 1, il
+    // default dal 2026-12-02) hyperbolicLatticeFineReach sta prima dei 2
+    // raggi della prima fascia, e la seconda finiva prima di cominciare: un
+    // conteggio negativo, che il draw prendeva come un numero enorme di istanze.
+    for (int tier = 0; tier < 3; ++tier) {
         m_latticeTierEnd[tier] = whole ? std::min(countWithin(piece.reach, tierLimit[tier]), m_latticeDrawn)
                                          : m_latticeDrawn;
+        if (tier > 0) m_latticeTierEnd[tier] = std::max(m_latticeTierEnd[tier], m_latticeTierEnd[tier - 1]);
+    }
     m_latticeTierEnd[3] = m_latticeDrawn;
     m_latticeVerticesDrawn = 0;
     m_latticeVerticesFine = 0;

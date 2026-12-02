@@ -12690,18 +12690,46 @@ void ScenarioTest::runSceneS3Scenarios()
     // 45 gradi), e il tubo passa per il centro dello schermo.
     {
         const S3::Matrix before = gl->curvedCamera();
-        // Acceso cosi' com'e': il default di una scena S3 e' il reticolo
-        // regolare, non diviso (la densita' della scena, la portata di H3 e
-        // R3, e' 1 e qui non conta).
+        // ACCESO COSI' COM'E' (taratura dell'utente, 2026-12-02: acceso, non si
+        // vedeva niente). I default: le celle divise in 3, il meno fitto che
+        // dalla camera d'avvio si vede in mezzo allo schermo (672 spigoli e
+        // 240 vertici, con le due immagini), e lo spessore piu' sottile, il
+        // livello 1. Il {4,3,3} regolare la' non si vede: i suoi spigoli
+        // stanno ai bordi dello schermo (la meta' centrale e' vuota).
+        const auto central = [&](const QString &file) {
+            wait(300);
+            const QImage img = gl->grabFramebuffer();
+            img.save(m_outDir + QLatin1Char('/') + file);
+            int n = 0;
+            for (int y = img.height() / 4; y < 3 * img.height() / 4; y += 2)
+                for (int x = img.width() / 4; x < 3 * img.width() / 4; x += 2)
+                    if (img.pixel(x, y) != background) ++n;
+            return n;
+        };
         m_mw->m_latticeCheck->setChecked(true);
+        const int middle = central(QStringLiteral("scene-s3-lattice-default.png"));
+        check(gl->sceneLattice() && gl->sceneLatticeShown() && gl->sphericalLatticeSubdivisions() == 3
+                  && gl->m_latticeDrawn == 2 * 672 && gl->m_latticeVerticesDrawn == 2 * 240
+                  && m_mw->m_latticeDensity->value() == 1 && m_mw->m_latticeDensityValue->text() == QStringLiteral("3")
+                  && m_mw->m_latticeThickness->value() == 1 && m_mw->m_latticeThicknessValue->text() == QStringLiteral("1")
+                  && std::abs(gl->sceneLatticeThickness() - GLWidget::kSceneLatticeMinThickness) < 1e-12 && middle > 50,
+              QStringLiteral("reticolo acceso: i cubi divisi in %1 (tacca %2), lo spessore %3 (il piu' sottile), %4 e %5 "
+                             "istanze, si vede in mezzo allo schermo (%6 punti; scene-s3-lattice-default.png)")
+                  .arg(gl->sphericalLatticeSubdivisions()).arg(m_mw->m_latticeDensity->value())
+                  .arg(m_mw->m_latticeThicknessValue->text()).arg(gl->m_latticeDrawn).arg(gl->m_latticeVerticesDrawn)
+                  .arg(middle));
+        // Per il resto della sezione lo spessore di prima (0.05, livello 10):
+        // le verifiche contano i punti disegnati.
+        m_mw->m_latticeThickness->setValue(10);
+        m_mw->m_latticeDensity->setValue(0);   // il reticolo regolare, non diviso
+        const int regularMiddle = central(QStringLiteral("scene-s3-lattice-regular-middle.png"));
         const int seen = drawn(QStringLiteral("scene-s3-lattice.png"));
-        check(gl->sceneLattice() && gl->sceneLatticeShown() && gl->m_latticeDrawn == 64
-                  && gl->m_latticeVerticesDrawn == 32 && seen > 1000 && gl->sphericalLatticeSubdivisions() == 1
-                  && m_mw->m_latticeDensity->value() == 0 && m_mw->m_latticeDensityValue->text() == QStringLiteral("1"),
-              QStringLiteral("reticolo acceso: il {4,3,3} regolare (densita' %1, %2 parti), 32 spigoli e 16 vertici "
-                             "con le due immagini (%3 e %4 istanze), si vede (%5 punti, scene-s3-lattice.png)")
-                  .arg(m_mw->m_latticeDensity->value()).arg(gl->sphericalLatticeSubdivisions())
-                  .arg(gl->m_latticeDrawn).arg(gl->m_latticeVerticesDrawn).arg(seen));
+        check(gl->m_latticeDrawn == 64 && gl->m_latticeVerticesDrawn == 32 && seen > 1000 && regularMiddle == 0
+                  && m_mw->m_latticeThicknessValue->text() == QStringLiteral("10"),
+              QStringLiteral("il {4,3,3} regolare: 32 spigoli e 16 vertici con le due immagini (%1 e %2 istanze), si "
+                             "vede (%3 punti) ma solo ai bordi, la meta' centrale e' vuota (%4 punti; "
+                             "scene-s3-lattice.png)")
+                  .arg(gl->m_latticeDrawn).arg(gl->m_latticeVerticesDrawn).arg(seen).arg(regularMiddle));
         gl->m_s3Camera = S3::rotation({0.0, 1.0, 0.0}, M_PI / 4.0);
         const int centre = drawn(QStringLiteral("scene-s3-lattice-centre.png"));
         const QImage centreImage = gl->grabFramebuffer();
@@ -13584,14 +13612,18 @@ void ScenarioTest::runSceneH3Scenarios()
         // Il pannello del reticolo nel dock Objects, da guardare: scene-h3-dock-objects.png.
         wait(200);
         m_mw->m_dockObjects->grab().save(m_outDir + QStringLiteral("/scene-h3-dock-objects.png"));
+        // Lo spessore a livelli interi, dal piu' sottile (1, il default) a
+        // 100, a passi di 0.005 (taratura dell'utente, 2026-12-02).
         const bool startDefault = thickness->isEnabled() && !m_mw->m_latticePanel->isHidden()
-                                  && thickness->value() == 50
+                                  && thickness->value() == 1 && thickness->minimum() == 1 && thickness->maximum() == 100
+                                  && m_mw->m_latticeThicknessValue->text() == QStringLiteral("1")
                                   && std::abs(gl->sceneLatticeThickness() - GLWidget::kSceneLatticeDefaultThickness) < 1e-12;
-        thickness->setValue(75);
-        const double chosen = MainWindow::latticeThicknessFromSlider(75);
-        const bool thicknessSet = std::abs(gl->sceneLatticeThickness() - chosen) < 1e-12
+        // 40: 0.2 unita', sotto il tetto di 0.3 raggi anche a R = 1.
+        thickness->setValue(40);
+        const double chosen = MainWindow::latticeThicknessFromSlider(40);
+        const bool thicknessSet = std::abs(gl->sceneLatticeThickness() - chosen) < 1e-12 && std::abs(chosen - 0.2) < 1e-12
                                   && std::abs(gl->sceneLatticeDensity() - density) < 1e-12
-                                  && m_mw->m_latticeThicknessValue->text() == QString::number(chosen, 'f', 3);
+                                  && m_mw->m_latticeThicknessValue->text() == QStringLiteral("40");
         // Lo slider del raggio va a passi: i raggi veri sono quelli letti.
         curvature->setValue(MainWindow::h3CurvatureSliderFromRadius(4.0));
         const double r4 = gl->hyperbolicCurvatureRadius();
@@ -13625,9 +13657,9 @@ void ScenarioTest::runSceneH3Scenarios()
                              "(%8 per %9 spigoli)")
                   .arg(startDefault).arg(chosen).arg(r4).arg(at4).arg(r1).arg(at1).arg(rhoAt1)
                   .arg(spheres).arg(edges));
-        check(std::abs(capped - GLWidget::kH3LatticeMaxTubeRadius) < 1e-12 && cappedText == QStringLiteral("0.150"),
+        check(std::abs(capped - GLWidget::kH3LatticeMaxTubeRadius) < 1e-12 && cappedText == QStringLiteral("30"),
               QStringLiteral("spessore a R = 0.5: il tubo si ferma a %1 raggi (letto %2), accanto allo slider "
-                             "quello disegnato (\"%3\", atteso \"0.150\")")
+                             "quello disegnato (\"%3\", atteso \"30\": 0.15 unita')")
                   .arg(GLWidget::kH3LatticeMaxTubeRadius).arg(capped).arg(cappedText));
         check(offRow && m_mw->m_latticeColor->isEnabled(),
               QStringLiteral("spento il reticolo densita', spessore e colore si spengono (lo spessore resta), "
@@ -14396,6 +14428,21 @@ void ScenarioTest::runSceneH3Scenarios()
         QSlider *latticeDensity = m_mw->m_latticeDensity;
         const bool latticeSliderOff = !latticeDensity->isEnabled() && m_mw->m_latticeDensityValue->text().isEmpty();
         m_mw->m_latticeCheck->setChecked(true);
+        // Allo spessore minimo (il default dal 2026-12-02) le fasce non
+        // tornano indietro: la seconda finiva prima della prima, e il draw
+        // riceveva un numero di istanze negativo.
+        gl->update();
+        wait(600);
+        const bool thinTiers = gl->m_latticeTierEnd[0] <= gl->m_latticeTierEnd[1]
+                               && gl->m_latticeTierEnd[1] <= gl->m_latticeTierEnd[2]
+                               && gl->m_latticeTierEnd[2] <= gl->m_latticeDrawn;
+        const QString thinText = QStringLiteral("%1/%2/%3/%4").arg(gl->m_latticeTierEnd[0]).arg(gl->m_latticeTierEnd[1])
+                                     .arg(gl->m_latticeTierEnd[2]).arg(gl->m_latticeDrawn);
+        check(std::abs(gl->sceneLatticeThickness() - GLWidget::kSceneLatticeMinThickness) < 1e-12 && thinTiers,
+              QStringLiteral("vista da fuori, tubi sottilissimi: le fasce del reticolo crescono (fini fino a %1)")
+                  .arg(thinText));
+        // Le quattro fasce, allo spessore di prima (0.05).
+        gl->setSceneLatticeThickness(GLWidget::kSceneLatticeThicknessBefore);
         gl->update();
         wait(1200);
         const QImage lattice = gl->grabFramebuffer();

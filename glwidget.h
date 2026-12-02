@@ -1515,8 +1515,9 @@ public:
     void setSphericalLatticeTiling(S3::Tiling tiling);
     S3::Tiling sphericalLatticeTiling() const { return m_s3Tiling; }
     // LA DENSITA' DI S3 (decisione dell'utente, 2026-12-02): in quante parti
-    // si divide ogni spigolo delle celle, da 1 (il reticolo regolare, il
-    // default di ogni scena S3) a sphericalLatticeMaxSubdivisions. E' DI S3,
+    // si divide ogni spigolo delle celle, da 1 (il reticolo regolare) a
+    // sphericalLatticeMaxSubdivisions; ogni scena S3 parte da
+    // kS3DefaultLatticeSubdivisions. E' DI S3,
     // non la densita' della scena (sceneLatticeDensity, la portata di H3 e R3):
     // in S3 quella non conta, e il cambio di spazio non porta l'una nell'altra
     // (misurano cose diverse). Chiave "latticeSubdivisions" del blocco s3.
@@ -1526,6 +1527,11 @@ public:
     // n pari i piani per il centro della cella sono pareti, e gli assi della
     // scena, dove sta e guarda la camera d'avvio, sono spigoli: la camera
     // finiva dentro un tubo), i dodecaedri mai divisi.
+    // IL DEFAULT E' 3 (segnalazione dell'utente, 2026-12-02: acceso, il
+    // reticolo non si vedeva): dalla camera d'avvio gli spigoli del {4,3,3}
+    // regolare stanno tutti ad almeno 45 gradi dall'asse di vista, ai bordi
+    // dello schermo o fuori; diviso in 3 e' il meno fitto che si vede in mezzo.
+    static constexpr int kS3DefaultLatticeSubdivisions = 3;
     void setSphericalLatticeSubdivisions(int subdivisions);
     int sphericalLatticeSubdivisions() const { return sphericalLatticeSubdivisionsFor(m_s3Tiling, m_s3Subdivisions); }
     static int sphericalLatticeSubdivisionsFor(S3::Tiling tiling, int subdivisions);
@@ -1595,14 +1601,21 @@ public:
     // "latticeThickness" del blocco h3 (o r3); ogni scena riparte dal default.
     void setSceneLatticeThickness(double sceneUnits);
     double sceneLatticeThickness() const { return m_sceneLatticeThickness; }
-    // Lo spessore va da 0.005 a 0.5 unita' della scena. Il default e' il tubo
-    // di prima (kH3LatticeTubeRadius raggi) col raggio di default: 0.025 * 2.
-    // Le scene salvate prima della chiave hanno 0.025 * il loro raggio, cioe'
-    // il reticolo che avevano.
+    // Lo spessore va da 0.005 a 0.5 unita' della scena, A LIVELLI INTERI di
+    // 0.005 (il cursore Thickness da 1 a 100; decisione dell'utente,
+    // 2026-12-02). IL DEFAULT E' IL PIU' SOTTILE, il livello 1: sotto i 0.75
+    // pixel i tubi si allargano e sfumano (kLatticeMinPixelRadius), e il
+    // reticolo e' una trama di linee leggera anche fitto. Fino al 2026-12-02 il
+    // default era 0.05 (kSceneLatticeThicknessBefore): le scene 3D salvate
+    // senza la chiave lo tengono. Le scene H3 salvate prima della chiave hanno
+    // kH3LatticeTubeRadius * il loro raggio, cioe' il reticolo che avevano.
     static constexpr double kH3LatticeTubeRadius = 0.025;
-    static constexpr double kSceneLatticeMinThickness = 0.005;
-    static constexpr double kSceneLatticeMaxThickness = 0.5;
-    static constexpr double kSceneLatticeDefaultThickness = 0.05;
+    static constexpr double kSceneLatticeThicknessStep = 0.005;
+    static constexpr int kSceneLatticeThicknessLevels = 100;
+    static constexpr double kSceneLatticeMinThickness = kSceneLatticeThicknessStep;
+    static constexpr double kSceneLatticeMaxThickness = kSceneLatticeThicknessStep * kSceneLatticeThicknessLevels;
+    static constexpr double kSceneLatticeDefaultThickness = kSceneLatticeMinThickness;
+    static constexpr double kSceneLatticeThicknessBefore = 0.05;
     // Il tetto del raggio del tubo, in raggi: la camera al centro della cella
     // dista 0.84 raggi dagli spigoli; oltre i tubi chiuderebbero il cubo.
     static constexpr double kH3LatticeMaxTubeRadius = 0.3;
@@ -2593,7 +2606,7 @@ private:
         int subdivisions = 0;   // 0: non ancora generato
     };
     S3::Tiling m_s3Tiling = S3::Tiling::Cubes8;
-    int m_s3Subdivisions = 1;   // la richiesta (setSphericalLatticeSubdivisions)
+    int m_s3Subdivisions = kS3DefaultLatticeSubdivisions;   // la richiesta (setSphericalLatticeSubdivisions)
     QRhiBuffer *m_s3LatticeInstances = nullptr;
     int m_s3LatticeInstanceImages = 0;   // 0: da ricaricare
     // Molti spigoli (oltre kS3DenseLatticeEdges): tubi corti a 4 anelli e

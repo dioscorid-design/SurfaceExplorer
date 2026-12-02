@@ -1852,6 +1852,8 @@ void MainWindow::setupObjectsDock()
     // Lo spessore dei tubi, in unita' della scena: il raggio di curvatura non
     // lo cambia (GLWidget::setSceneLatticeThickness).
     latticeSlider(latticeRow(QStringLiteral("Thickness"), m_latticeThicknessRow), m_latticeThickness, m_latticeThicknessValue);
+    // Lo spessore a livelli interi (latticeThicknessFromSlider): 1 il piu' sottile.
+    m_latticeThickness->setRange(1, GLWidget::kSceneLatticeThicknessLevels);
     // Il lato del {4,3,4}, solo in R3: logaritmico, da 0.25 a 25 unita'.
     latticeSlider(latticeRow(QStringLiteral("Size"), m_latticeSideRow), m_latticeSide, m_latticeSideValue);
     m_latticeSide->setRange(0, 200);
@@ -2138,20 +2140,25 @@ void MainWindow::refreshLatticeControls()
     // salvo in H3 il tetto in raggi con la curvatura forte.
     m_latticeThickness->setValue(latticeSliderFromThickness(gl->sceneLatticeThickness()));
     m_latticeThicknessRow->setEnabled(on);
-    m_latticeThicknessValue->setText(!on ? QString()
-                                     : QString::number(h3   ? gl->hyperbolicLatticeEffectiveThickness()
-                                                       : s3 ? gl->sphericalLatticeEffectiveThickness()
-                                                            : gl->sceneLatticeThickness(), 'f', 3));
+    // Accanto il livello disegnato (lo spessore effettivo / 0.005, almeno 1):
+    // lo stesso del cursore, salvo il tetto in raggi degli spazi curvi.
+    const double drawnThickness = h3   ? gl->hyperbolicLatticeEffectiveThickness()
+                                : s3 ? gl->sphericalLatticeEffectiveThickness()
+                                     : gl->sceneLatticeThickness();
+    m_latticeThicknessValue->setText(!on ? QString() : QString::number(latticeSliderFromThickness(drawnThickness)));
+    const QString thicknessScale = QStringLiteral(
+        "Lattice thickness: the radius of the tubes, from 1, the thinnest and the default (0.005 scene units, drawn as "
+        "fine lines), to 100 (0.5), in steps of 0.005 scene units.");
     m_latticeThicknessRow->setToolTip(
         !on  ? QStringLiteral("Turn the Lattice on to choose its thickness.")
-        : h3 ? QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5. Changing "
-                              "the radius of curvature leaves it as it is, except that a tube never exceeds 0.3 radii of "
-                              "curvature, or it would close the cubes: the number on the right is the radius actually drawn.")
-        : s3 ? QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5. Changing "
-                              "the radius of curvature leaves it as it is, except that a tube never exceeds 0.3 radii of "
-                              "curvature, nor a fifth of the shortest edge drawn (smaller cells, thinner tubes), or it "
-                              "would close the cells: the number on the right is the radius actually drawn.")
-             : QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5."));
+        : h3 ? thicknessScale + QStringLiteral(" Changing the radius of curvature leaves it as it is, except that a tube "
+                                               "never exceeds 0.3 radii of curvature, or it would close the cubes: the "
+                                               "number on the right is the thickness actually drawn.")
+        : s3 ? thicknessScale + QStringLiteral(" Changing the radius of curvature leaves it as it is, except that a tube "
+                                               "never exceeds 0.3 radii of curvature, nor a fifth of the shortest edge "
+                                               "drawn (smaller cells, thinner tubes), or it would close the cells: the "
+                                               "number on the right is the thickness actually drawn.")
+             : thicknessScale);
     // Il lato, solo in R3 (in H3 lo fissa la geometria).
     m_latticeSideRow->setVisible(flat);
     m_latticeSideRow->setEnabled(on);
@@ -2240,9 +2247,10 @@ void MainWindow::applySphericalSceneJson(const QJsonObject &s3)
         gl->setSphericalFogDensity(s3.value(QStringLiteral("fog")).toDouble());
     // Il reticolo, con le chiavi di H3: senza, i default (resetSceneLattice);
     // quale dei quattro, dalle sue celle (senza: il {4,3,3}), e in quante
-    // parti se ne dividono gli spigoli (senza: 1, il reticolo regolare).
+    // parti se ne dividono gli spigoli (senza: il default).
     gl->setSphericalLatticeTiling(s3TilingFromCells(s3.value(QStringLiteral("latticeCells")).toInt(8)));
-    gl->setSphericalLatticeSubdivisions(s3.value(QStringLiteral("latticeSubdivisions")).toInt(1));
+    gl->setSphericalLatticeSubdivisions(s3.value(QStringLiteral("latticeSubdivisions"))
+                                            .toInt(GLWidget::kS3DefaultLatticeSubdivisions));
     gl->setSceneLattice(s3.value(QStringLiteral("lattice")).toBool(false));
     gl->setSceneLatticeDensity(qBound(0.0, s3.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
     gl->setSceneLatticeThickness(s3.value(QStringLiteral("latticeThickness"))
@@ -2320,12 +2328,13 @@ int MainWindow::h3CurvatureSliderFromRadius(double radius)
 
 double MainWindow::latticeThicknessFromSlider(int v)
 {
-    return GLWidget::kSceneLatticeDefaultThickness * std::pow(10.0, double(v - 50) / 50.0);
+    return GLWidget::kSceneLatticeThicknessStep * std::clamp(v, 1, GLWidget::kSceneLatticeThicknessLevels);
 }
 
 int MainWindow::latticeSliderFromThickness(double thickness)
 {
-    return qBound(0, int(std::lround(50.0 + 50.0 * std::log10(thickness / GLWidget::kSceneLatticeDefaultThickness))), 100);
+    return std::clamp(int(std::lround(thickness / GLWidget::kSceneLatticeThicknessStep)), 1,
+                      GLWidget::kSceneLatticeThicknessLevels);
 }
 
 double MainWindow::latticeSideFromSlider(int v)
@@ -2359,8 +2368,9 @@ void MainWindow::applyFlatSceneJson(const QJsonObject &flat)
     if (!gl || m_sceneSpace != SceneSpace::Space3D || flat.isEmpty()) return;
     gl->setSceneLattice(flat.value(QStringLiteral("lattice")).toBool(false));
     gl->setSceneLatticeDensity(qBound(0.0, flat.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
+    // Senza la chiave lo spessore di default di allora (le scene di prima).
     gl->setSceneLatticeThickness(flat.value(QStringLiteral("latticeThickness"))
-                                     .toDouble(GLWidget::kSceneLatticeDefaultThickness));
+                                     .toDouble(GLWidget::kSceneLatticeThicknessBefore));
     const QColor latticeColor(flat.value(QStringLiteral("latticeColor")).toString());
     gl->setSceneLatticeColor(latticeColor.isValid() ? latticeColor : GLWidget::defaultSceneLatticeColor());
     gl->setFlatLatticeSide(flat.value(QStringLiteral("latticeSide"))
