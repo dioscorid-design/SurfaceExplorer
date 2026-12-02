@@ -349,6 +349,15 @@ void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
 // a sinistra e a destra (S3_CHART_BALL_CENTRE). Le due istanze di ogni draw
 // sono li' le due palle; il fragment scarta la meta' di un triangolo che
 // passa nell'altra semisfera (v_spherical.y). Il ray marching in S3 non c'e'.
+// LA PALLA DI DESTRA E' SPECCHIATA lungo x (decisione dell'utente,
+// 2026-12-02), come il disco sud di un atlante visto da sotto: i due bordi
+// che si guardano sono lo stesso punto dell'equatore (x = 1), e un oggetto
+// trascinato da una palla all'altra passa li' senza salti
+// (GLWidget::dragObjectOnScreen). Lo specchio raddrizza l'orientazione: la
+// sola proiezione xyz della semisfera w <= 0 la rovescia (e' quella di
+// w >= 0 dopo la riflessione w -> -w). Cosi' in tutte e due le palle gli
+// oggetti hanno la loro mano, e il verso dei triangoli dice il davanti e il
+// dietro come altrove: le due passate dei trasparenti vanno da se'.
 float sphericalImage() {
 #ifdef HAS_WIRE_QUAD
     // Le strisce del wireframe delle catture usano le istanze per i segmenti:
@@ -363,9 +372,14 @@ bool sphericalChart() { return ubuf.u_projMode == 0; }
 // Il centro delle due palle della carta ortogonale, a sinistra e a destra del
 // centro della vista: GLWidget::kS3ChartBallCentre.
 const float S3_CHART_BALL_CENTRE = 1.1;
-vec3 sphericalChartShift() {
-    return vec3((sphericalImage() > 0.5 ? 1.0 : -1.0) * S3_CHART_BALL_CENTRE, 0.0, 0.0);
+// Il punto xyz della semisfera nella sua palla: a sinistra com'e', a destra
+// specchiato (x cambia segno) attorno al centro della palla.
+vec3 sphericalChartPoint(vec3 x) {
+    return (sphericalImage() > 0.5) ? vec3(S3_CHART_BALL_CENTRE - x.x, x.yz)
+                                    : vec3(x.x - S3_CHART_BALL_CENTRE, x.yz);
 }
+// Un vettore (la normale) nella palla: a destra specchiato come i punti.
+vec3 sphericalChartVector(vec3 v) { return (sphericalImage() > 0.5) ? vec3(-v.x, v.yz) : v; }
 mat4 sphericalView() {
     return (sphericalInside() && sphericalImage() > 0.5) ? -ubuf.u_mvMatrix : ubuf.u_mvMatrix;
 }
@@ -391,12 +405,12 @@ vec4 sphericalPoint(vec3 p) {
 // e la loro parte xyz e' perpendicolare a questa combinazione).
 vec3 sphericalViewPositionOf(vec4 P) {
     if (sphericalInside()) return P.xyz;
-    if (sphericalChart()) return P.xyz + sphericalChartShift();
+    if (sphericalChart()) return sphericalChartPoint(P.xyz);
     return P.xyz / (1.0 + P.w);
 }
 vec4 sphericalViewNormalOf(vec4 P, vec4 N) {
     if (sphericalInside()) return N;
-    if (sphericalChart()) return vec4(N.w * P.xyz - P.w * N.xyz, 0.0);
+    if (sphericalChart()) return vec4(sphericalChartVector(N.w * P.xyz - P.w * N.xyz), 0.0);
     return vec4(N.xyz - P.xyz * (N.w / (1.0 + P.w)), 0.0);
 }
 vec3 sceneViewPosition(vec3 p) { return sphericalViewPositionOf(sphericalPoint(p)); }
@@ -434,7 +448,7 @@ vec4 sphericalClip(vec4 P) {
     g_spherical = vec2(0.0, 1.0);
     if (sphericalChart()) {
         g_spherical.y = (sphericalImage() > 0.5) ? -P.w : P.w;
-        return ubuf.u_mvpMatrix * vec4(P.xyz + sphericalChartShift(), 1.0);
+        return ubuf.u_mvpMatrix * vec4(sphericalChartPoint(P.xyz), 1.0);
     }
     if (!sphericalInside()) return ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w);
     vec4 clip = ubuf.u_mvpMatrix * vec4(P.xyz, 1.0);

@@ -6872,10 +6872,15 @@ bool GLWidget::createLatticePipeline()
         "layout(location = 4) out float v_side;\n"
         // S3: l'istanza dispari (ub.sphere.y = 2), come gl_InstanceIndex & 1
         // delle mesh: l'altra immagine in prospettiva, la palla di destra
-        // nella carta ortogonale.
+        // nella carta ortogonale, specchiata lungo x come quella delle mesh
+        // (sphericalChartPoint e sphericalChartVector di surface.vert).
         "float g_image = 0.0;\n"
-        "vec3 chartShift() { return vec3((g_image > 0.5 ? 1.0 : -1.0) * ")
-        + QString::number(kS3ChartBallCentre, 'f', 6) + QStringLiteral(", 0.0, 0.0); }\n"
+        "const float CHART_CENTRE = ")
+        + QString::number(kS3ChartBallCentre, 'f', 6) + QStringLiteral(";\n"
+        "vec3 chartPoint(vec3 x) {\n"
+        "    return (g_image > 0.5) ? vec3(CHART_CENTRE - x.x, x.yz) : vec3(x.x - CHART_CENTRE, x.yz);\n"
+        "}\n"
+        "vec3 chartVector(vec3 v) { return (g_image > 0.5) ? vec3(-v.x, v.yz) : v; }\n"
         // In R3 (euclid.x) i punti hanno w = 1 e la proiezione e' quella di
         // sempre, anche ortogonale: niente palla di Poincare'. La vista da
         // fuori di H3 e di S3 (params.w) e' la stessa formula, x / (1 + w):
@@ -6884,7 +6889,7 @@ bool GLWidget::createLatticePipeline()
         // l'altra immagine (sphericalClip di surface.vert).
         "vec4 toClip(vec4 h) {\n"
         "    if (ub.euclid.x > 0.5) return ub.proj * h;\n"
-        "    if (ub.sphere.z > 0.5) return ub.proj * vec4(h.xyz + chartShift(), 1.0);\n"
+        "    if (ub.sphere.z > 0.5) return ub.proj * vec4(chartPoint(h.xyz), 1.0);\n"
         "    if (ub.params.w > 0.5) return ub.proj * vec4(h.xyz, 1.0 + h.w);\n"
         "    if (ub.sphere.x < 0.5) return hyperbolicPerspectiveClip(ub.proj, h);\n"
         "    vec4 clip = ub.proj * vec4(h.xyz, 1.0);\n"
@@ -6948,8 +6953,8 @@ bool GLWidget::createLatticePipeline()
         // punto e normale nella carta (sphericalViewNormalOf di surface.vert).
         "    if (spherical) {\n"
         "        if (ub.sphere.z > 0.5) {\n"
-        "            v_normal = vec4(v_normal.w * p.xyz - p.w * v_normal.xyz, 0.0);\n"
-        "            v_pos = p.xyz + chartShift();\n"
+        "            v_normal = vec4(chartVector(v_normal.w * p.xyz - p.w * v_normal.xyz), 0.0);\n"
+        "            v_pos = chartPoint(p.xyz);\n"
         "            v_side = (g_image > 0.5) ? -p.w : p.w;\n"
         "        } else if (ub.params.w > 0.5) {\n"
         "            v_normal = vec4(v_normal.xyz - p.xyz * (v_normal.w / (1.0 + p.w)), 0.0);\n"
@@ -8167,11 +8172,11 @@ bool GLWidget::viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const
     // vista da fuori, xyz / (1 + w). In S3 in prospettiva conta la sola
     // direzione (sphericalClip), e un punto dietro la camera si vede davanti
     // con l'altra immagine, -p; nella carta ortogonale xyz nella palla della
-    // sua semisfera (sphericalChartShift).
+    // sua semisfera, specchiato in quella di destra (sphericalChartPoint).
     Space4::Vec4 q = p;
     double d = q.w;
     if (sphericalChartView()) {
-        q.x += (q.w >= 0.0 ? -1.0 : 1.0) * kS3ChartBallCentre;
+        q.x = q.w >= 0.0 ? q.x - kS3ChartBallCentre : kS3ChartBallCentre - q.x;
         d = 1.0;
     } else if (curvedOutsideView()) {
         d = 1.0 + q.w;
@@ -8229,14 +8234,52 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
     }
     const Curved::Space space = curvedGeometry();
     if (sphericalChartView()) {
-        // LA CARTA ORTOGONALE: il centro si sposta nella sua palla, sul piano
-        // dello schermo (xyz e' la vista stessa, a meno dello spostamento
-        // della palla), e resta nella sua semisfera; il bordo della palla e'
-        // l'equatore, che il trascinamento non passa.
-        const H3::Vec3 b2{ p.x + ndcX / double(proj(0, 0)), p.y + ndcY / double(proj(1, 1)), p.z };
-        const double r2 = b2.x * b2.x + b2.y * b2.y + b2.z * b2.z;
-        if (!(r2 < 1.0)) return false;
-        moved = { b2.x, b2.y, b2.z, (p.w >= 0.0 ? 1.0 : -1.0) * std::sqrt(1.0 - r2) };
+        // LA CARTA ORTOGONALE (decisione dell'utente, 2026-12-02): il centro
+        // segue il puntatore (m_s3ChartDrag), nella vista: x e y dello
+        // schermo, la profondita' sua. Dentro una palla va sotto il
+        // puntatore; fuori dalle palle aspetta sul bordo della sua, cioe'
+        // sull'equatore; nell'altra palla ci passa. La palla di destra e'
+        // specchiata (sphericalChartPoint di surface.vert): i due bordi che si
+        // guardano sono lo stesso punto dell'equatore, e li' il passaggio e'
+        // continuo in S3. Il centro resta a un millesimo dal bordo: w non
+        // arriva a zero, e la semisfera resta certa anche coi float della
+        // posizione.
+        constexpr double kRim = 0.999;
+        const double c = kS3ChartBallCentre;
+        SphericalChartDrag &drag = m_s3ChartDrag;
+        const bool same = drag.object == k && std::abs(drag.centre.x - p.x) < 1e-7 && std::abs(drag.centre.y - p.y) < 1e-7
+                          && std::abs(drag.centre.z - p.z) < 1e-7 && std::abs(drag.centre.w - p.w) < 1e-7;
+        if (!same) {
+            drag.object = k;
+            drag.right = p.w < 0.0;
+            drag.x = drag.right ? c - p.x : p.x - c;
+            drag.y = p.y;
+        }
+        drag.x += ndcX / double(proj(0, 0));
+        drag.y += ndcY / double(proj(1, 1));
+        const auto inside = [&](double centreX) {
+            const double dx = drag.x - centreX;
+            return dx * dx + drag.y * drag.y < kRim * kRim;
+        };
+        // Il centro nella carta della sua palla (prima dello specchio) e la palla.
+        double bx = 0.0, by = 0.0, bz = 0.0;
+        if (inside(-c) || inside(c)) {
+            drag.right = inside(c);
+            bx = drag.right ? c - drag.x : drag.x + c;
+            by = drag.y;
+            // La profondita' resta, dentro la palla.
+            const double zMax = std::sqrt(std::max(0.0, kRim * kRim - bx * bx - by * by));
+            bz = std::clamp(p.z, -zMax, zMax);
+        } else {
+            // Sul bordo della sua palla, dalla parte del puntatore.
+            const double dx = drag.x - (drag.right ? c : -c);
+            const double len = std::hypot(dx, drag.y);
+            if (len < 1e-12) return false;
+            bx = kRim * (drag.right ? -dx : dx) / len;
+            by = kRim * drag.y / len;
+        }
+        const double w = std::sqrt(std::max(0.0, 1.0 - bx * bx - by * by - bz * bz));
+        moved = { bx, by, bz, drag.right ? -w : w };
     } else if (curvedOutsideView()) {
         const H3::Vec3 b = space.toOutsideChart(p);
         const H3::Vec3 b2{ b.x + ndcX / double(proj(0, 0)), b.y + ndcY / double(proj(1, 1)), b.z };
@@ -8261,6 +8304,9 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
     if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z) || unit <= 0.0) return false;
     const QVector3D centre(float(t.x / unit), float(t.y / unit), float(t.z / unit));
     placeObjectByUser(o.position + (centre - effectivePosition(o)));
+    // Il centro che il puntatore della carta ortogonale ha prodotto: al
+    // prossimo passo, se e' ancora lui, il puntatore prosegue.
+    if (sphericalChartView()) m_s3ChartDrag.centre = objectCentreInView(k);
     return true;
 }
 

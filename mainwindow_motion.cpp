@@ -1651,7 +1651,9 @@ void MainWindow::updateProjectionButtonText()
             "circles and each object is also seen the other way round, behind the fog. Stereographic: from "
             "outside, S³ projected from the point opposite the centre of the scene, which goes to infinity. "
             "Orthogonal: from outside, the two halves of S³, around the centre and around its opposite point, "
-            "each flattened onto a ball, side by side."));
+            "each flattened onto a ball, side by side, the right one seen from the other side, like the southern "
+            "disc of a globe seen from below: the sides facing each other are the same place, where a dragged "
+            "object passes from one ball to the other."));
     }
 
     // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init):

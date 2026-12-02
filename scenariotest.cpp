@@ -12933,6 +12933,143 @@ void ScenarioTest::runSceneS3Scenarios()
               QStringLiteral("Orthogonal, la carta ortogonale: due istanze, il toro nella sola palla di sinistra "
                              "(%1 punti a sinistra, %2 a destra, scene-s3-torus-chart.png)")
                   .arg(chart.first).arg(chart.second));
+        // LA PALLA DI DESTRA E' SPECCHIATA (decisione dell'utente,
+        // 2026-12-02). Il toro, inclinato, al centro della scena (palla di
+        // sinistra) e poi all'antipodo lungo x (palla di destra): la
+        // traslazione di pi lungo x manda (x, y, z, w) in (-x, y, z, -w), e lo
+        // specchio rimette x. Le due immagini devono essere la stessa,
+        // spostata di due centri di palla. Opaco, e trasparente all'80%: un
+        // trasparente solo si disegna in due passate scelte dal verso dei
+        // triangoli. Senza lo specchio la palla di destra rovesciava
+        // l'orientazione, e col verso il davanti e il dietro; con le pipeline
+        // scambiate a destra (una correzione sbagliata, provata) 2266 punti su
+        // 21570 diversi.
+        m_mw->selectSceneObject(1);
+        const QVector3D position0 = gl->m_obj->position;
+        const float alpha0 = gl->m_obj->alpha;
+        const GLWidget::Orientation orientation0 = gl->objectOrientation(1);
+        GLWidget::Orientation tilted = orientation0;
+        tilted.rotation = QQuaternion::fromEulerAngles(55.0f, 20.0f, 0.0f);
+        tilted.userRotated = true;
+        gl->setObjectOrientation(1, tilted);
+        const auto grab = [&](const QString &file) {
+            wait(300);
+            const QImage img = gl->grabFramebuffer();
+            img.save(m_outDir + QLatin1Char('/') + file);
+            return img;
+        };
+        const auto colourGap = [](QRgb a, QRgb b) {
+            return std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b));
+        };
+        // I punti del toro a sinistra confrontati con quelli spostati a destra:
+        // quanti sono, e quanti diversi (oltre 40 livelli: i bordi, a meno
+        // di un pixel, possono esserlo).
+        const auto mirrored = [&](float alpha, const QString &name) {
+            gl->setAlpha(alpha);
+            gl->setObjectPosition(QVector3D());
+            const QImage left = grab(QStringLiteral("scene-s3-chart-%1-left.png").arg(name));
+            gl->setObjectPosition(QVector3D(float(M_PI * gl->curvatureRadius()), 0.0f, 0.0f));
+            const QImage right = grab(QStringLiteral("scene-s3-chart-%1-right.png").arg(name));
+            const int shift = int(std::lround(double(gl->m_projection(0, 0)) * GLWidget::kS3ChartBallCentre
+                                              * double(left.width())));
+            int points = 0, wrong = 0;
+            for (int y = 0; y < left.height(); y += 2)
+                for (int x = 0; x + shift < left.width(); x += 2) {
+                    if (left.pixel(x, y) == background) continue;
+                    ++points;
+                    if (colourGap(left.pixel(x, y), right.pixel(x + shift, y)) > 40) ++wrong;
+                }
+            return QPair<int, int>(points, wrong);
+        };
+        const QPair<int, int> opaque = mirrored(1.0f, QStringLiteral("opaque"));
+        const QPair<int, int> transparent = mirrored(0.8f, QStringLiteral("transparent"));
+        check(opaque.first > 500 && opaque.second < opaque.first / 20,
+              QStringLiteral("carta ortogonale: il toro opaco all'antipodo lungo x, nella palla di destra, e' quello "
+                             "del centro specchiato due volte, cioe' lo stesso (%1 diversi su %2; "
+                             "scene-s3-chart-opaque-left/right.png)").arg(opaque.second).arg(opaque.first));
+        check(transparent.first > 500 && transparent.second < transparent.first / 20,
+              QStringLiteral("lo stesso trasparente: le due passate nella palla di destra restano dietro-poi-davanti "
+                             "(%1 diversi su %2; scene-s3-chart-transparent-left/right.png)")
+                  .arg(transparent.second).arg(transparent.first));
+        // A CAVALLO DELL'EQUATORE, trasparente: il toro sul punto dove le
+        // palle si guardano (pi / 2 lungo x), meta' in una e meta' nell'altra,
+        // le due meta' unite senza salti (scene-s3-chart-transparent-
+        // crossing.png, da guardare).
+        {
+            gl->setAlpha(0.8f);
+            gl->setObjectPosition(QVector3D(float(M_PI / 2.0 * gl->curvatureRadius()), 0.0f, 0.0f));
+            const QPair<int, int> split = halves(QStringLiteral("scene-s3-chart-transparent-crossing.png"));
+            check(split.first > 100 && split.second > 100,
+                  QStringLiteral("il toro trasparente a cavallo dell'equatore si vede nelle due palle (%1 e %2 punti; "
+                                 "scene-s3-chart-transparent-crossing.png)").arg(split.first).arg(split.second));
+        }
+        // IL PASSAGGIO DA UNA PALLA ALL'ALTRA (segnalazione dell'utente,
+        // 2026-12-02: l'oggetto si appiattiva sul bordo senza passare). Dal
+        // centro, trascinato a destra a passi di 4 pixel: arriva al bordo,
+        // aspetta mentre il puntatore attraversa lo spazio fra le palle, ed
+        // entra in quella di destra dal bordo che guarda la sinistra. Sullo
+        // schermo va sempre a destra; in S3 nessun salto (al piu' 0.2 raggi
+        // fra due passi: il passaggio e' sull'equatore). Lo stesso a sinistra,
+        // per tornare.
+        gl->setAlpha(1.0f);
+        gl->setObjectPosition(QVector3D());
+        const auto dragAcross = [&](float dx, bool toRight) {
+            double jump = 0.0;
+            bool monotone = true, crossed = false;
+            QPointF last;
+            gl->objectScreenPoint(1, &last);
+            for (int i = 0; i < 600; ++i) {
+                const H3::Vec4 before = gl->objectCentreInView(1);
+                gl->dragObjectOnScreen(dx, 0.0f);
+                const H3::Vec4 after = gl->objectCentreInView(1);
+                jump = std::max(jump, S3::distance(before, after));
+                QPointF at;
+                gl->objectScreenPoint(1, &at);
+                if ((at.x() - last.x()) * dx < -0.5) monotone = false;
+                last = at;
+                if (toRight ? after.w < -0.5 : after.w > 0.5) {
+                    crossed = true;
+                    break;
+                }
+            }
+            return std::make_tuple(crossed, monotone, jump);
+        };
+        const auto [rightCrossed, rightMonotone, rightJump] = dragAcross(4.0f, true);
+        const QPair<int, int> inRight = halves(QStringLiteral("scene-s3-chart-dragged-right.png"));
+        // Il clic (objectScreenPoint) trova il toro dove si vede: nella palla
+        // di destra, specchiata.
+        QPointF pointed;
+        gl->objectScreenPoint(1, &pointed);
+        double sumX = 0.0;
+        int count = 0;
+        {
+            const QImage img = gl->grabFramebuffer();
+            const double ratio = double(img.width()) / double(gl->width());
+            for (int y = 0; y < img.height(); y += 2)
+                for (int x = img.width() / 2; x < img.width(); x += 2)
+                    if (img.pixel(x, y) != background) {
+                        sumX += x / ratio;
+                        ++count;
+                    }
+        }
+        const double seenX = count > 0 ? sumX / count : 0.0;
+        check(rightCrossed && rightMonotone && rightJump < 0.2 && inRight.first == 0 && inRight.second > 100
+                  && std::abs(pointed.x() - seenX) < 0.03 * gl->width(),
+              QStringLiteral("trascinato a destra il toro passa nella palla di destra (%1), sempre verso destra (%2), "
+                             "senza salti in S3 (al piu' %3 raggi per passo), si vede solo li' (%4 e %5 punti) e il "
+                             "clic lo trova dove si vede (x %6 contro %7; scene-s3-chart-dragged-right.png)")
+                  .arg(rightCrossed).arg(rightMonotone).arg(rightJump, 0, 'f', 3).arg(inRight.first)
+                  .arg(inRight.second).arg(pointed.x(), 0, 'f', 0).arg(seenX, 0, 'f', 0));
+        const auto [leftCrossed, leftMonotone, leftJump] = dragAcross(-4.0f, false);
+        const QPair<int, int> inLeft = halves(QStringLiteral("scene-s3-chart-dragged-back.png"));
+        check(leftCrossed && leftMonotone && leftJump < 0.2 && inLeft.first > 100 && inLeft.second == 0,
+              QStringLiteral("e trascinato a sinistra torna nella palla di sinistra (%1), sempre verso sinistra (%2), "
+                             "al piu' %3 raggi per passo (%4 e %5 punti; scene-s3-chart-dragged-back.png)")
+                  .arg(leftCrossed).arg(leftMonotone).arg(leftJump, 0, 'f', 3).arg(inLeft.first).arg(inLeft.second));
+        gl->setObjectPosition(position0);
+        gl->setAlpha(alpha0);
+        gl->setObjectOrientation(1, orientation0);
+        m_mw->selectSceneObject(0);
         gl->setProjectionMode(GLWidget::Perspective4D);
     }
     // Il trascinamento gira il mondo attorno al centro: distanza uguale, posizione nuova.

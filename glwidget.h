@@ -1639,10 +1639,17 @@ public:
     // (w <= 0), proiettate sulla palla unitaria (le prime tre coordinate) e
     // affiancate nella vista, la prima a sinistra e l'altra a destra, coi
     // centri a kS3ChartBallCentre dal centro della vista (surface.vert,
-    // sphericalChartShift); come i due dischi di una sfera vista da sopra e
-    // da sotto. Ogni draw ha due istanze: le due palle. La camera euclidea
-    // ortogonale le guarda dalla parte della camera di S3 (curvedViewer),
-    // con la finestra che le contiene (sphericalChartHalfHeight).
+    // sphericalChartPoint); come i due dischi di una sfera vista da sopra e
+    // da sotto: la palla di destra e' specchiata lungo x (decisione
+    // dell'utente, 2026-12-02), e i due bordi che si guardano sono lo stesso
+    // punto dell'equatore. Lo specchio raddrizza l'orientazione: la sola
+    // proiezione xyz della semisfera w <= 0 la rovescia (e' quella di w >= 0
+    // dopo la riflessione w -> -w), e la palla di destra mostrava gli oggetti
+    // allo specchio, coi trasparenti col davanti e il dietro scambiati (le
+    // due passate le sceglie il verso dei triangoli). Ogni draw ha due
+    // istanze: le due palle. La camera euclidea ortogonale le guarda dalla
+    // parte della camera di S3 (curvedViewer), con la finestra che le
+    // contiene (sphericalChartHalfHeight).
     bool sphericalChartView() const { return m_spherical && projectionMode == Ortho4D; }
     static constexpr double kS3ChartBallCentre = 1.1;
     float sphericalChartHalfHeight(float aspect) const;
@@ -2846,6 +2853,21 @@ private:
     // Una sede per lo spostamento col mouse e per la sua verifica (scenario
     // object-drag).
     H3::Vec4 objectCentreInView(int index);
+    // IL TRASCINAMENTO NELLA CARTA ORTOGONALE DI S3 (dragObjectOnScreen,
+    // decisione dell'utente, 2026-12-02): il puntatore che il mouse porta,
+    // nelle coordinate della vista (palle centrate in -kS3ChartBallCentre e
+    // +kS3ChartBallCentre), la palla in cui ha lasciato l'oggetto e il centro
+    // che ne e' venuto. Il centro segue il puntatore dentro le palle; col
+    // puntatore fuori aspetta sul bordo della sua (l'equatore); col puntatore
+    // nell'altra palla ci passa. Un altro oggetto, o un centro che si e' mosso
+    // da se' (un moto, la vista che gira), rimette il puntatore sul centro.
+    struct SphericalChartDrag {
+        int object = -1;
+        bool right = false;
+        H3::Vec4 centre{};
+        double x = 0.0, y = 0.0;
+    };
+    SphericalChartDrag m_s3ChartDrag;
     // Lo stesso punto a schermo, in pixel della vista dall'alto a sinistra.
     // Falso dietro la camera.
     bool objectScreenPoint(int index, QPointF *pixel);
