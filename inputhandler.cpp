@@ -214,8 +214,11 @@ bool InputHandler::dragView(bool left, bool right, float dx, float dy, bool towa
     if (m_glWidget->dragOrbitsCurvedCamera()) {
         // Scena in H3 o in S3: gira il mondo attorno al centro, cielo compreso.
         // Con le Maiuscole (towardW) attorno alla camera: si guarda intorno
-        // restando dove si e' (richiesta dell'utente, 2026-12-01).
-        if (towardW) m_glWidget->turnCurvedCamera(dx * sensitivity, dy * sensitivity);
+        // restando dove si e' (richiesta dell'utente, 2026-12-01). Nella carta
+        // ortogonale di S3, dove della camera conta solo l'orientamento,
+        // S3 scorre invece fra le due palle (decisione dell'utente, 2026-12-02).
+        if (towardW && m_glWidget->sphericalChartView()) m_glWidget->slideSphericalChart(dx, dy);
+        else if (towardW) m_glWidget->turnCurvedCamera(dx * sensitivity, dy * sensitivity);
         else m_glWidget->orbitCurvedCamera(dx * sensitivity, dy * sensitivity);
     } else {
         // Il terzo argomento (Spin) resta 0.
@@ -351,7 +354,8 @@ bool InputHandler::handleTouch(QEvent* e)
             } else if (m_glWidget->objectZoomActive() || !m_glWidget->isPathAnimating()) {
                 // Modalità 3D: ZOOM della camera (bloccato durante un path) o,
                 // con un oggetto della scena selezionato, la sua scala.
-                m_glWidget->zoomCamera(deltaDist * 0.05f);
+                // Nella carta ortogonale di S3 attorno al centro delle dita.
+                m_glWidget->zoomCamera(deltaDist * 0.05f, centre);
                 m_touchMovedView = true;
             }
         }
@@ -374,10 +378,10 @@ bool InputHandler::handleWheel(QWheelEvent* event)
         if (event->phase() != Qt::ScrollMomentum) c->wheelSteps += delta / 120.0f;
         return false;
     }
-    return wheelView(delta, false);
+    return wheelView(delta, false, event->position());
 }
 
-bool InputHandler::wheelView(float delta, bool continuous)
+bool InputHandler::wheelView(float delta, bool continuous, std::optional<QPointF> anchor)
 {
     if (delta == 0) return false;
 
@@ -403,7 +407,8 @@ bool InputHandler::wheelView(float delta, bool continuous)
     // Con un oggetto della scena selezionato e' la sua scala, path o no.
     else if (m_glWidget->objectZoomActive() || !m_glWidget->isPathAnimating()) {
         float zoomSpeed = 0.01f;
-        m_glWidget->zoomCamera(delta * zoomSpeed);
+        // anchor: nella carta ortogonale di S3 lo zoom e' attorno al puntatore.
+        m_glWidget->zoomCamera(delta * zoomSpeed, anchor);
         return true;
     }
     return false;

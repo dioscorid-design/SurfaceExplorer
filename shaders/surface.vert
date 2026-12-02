@@ -370,8 +370,9 @@ float sphericalImage() {
 bool sphericalInside() { return ubuf.u_projMode == 1; }
 bool sphericalChart() { return ubuf.u_projMode == 0; }
 // Il centro delle due palle della carta ortogonale, a sinistra e a destra del
-// centro della vista: GLWidget::kS3ChartBallCentre.
-const float S3_CHART_BALL_CENTRE = 1.1;
+// centro della vista: GLWidget::kS3ChartBallCentre, che il segnaposto riceve
+// da createVertexShaderSource.
+const float S3_CHART_BALL_CENTRE = %S3_CHART_BALL_CENTRE%;
 // Il punto xyz della semisfera nella sua palla: a sinistra com'e', a destra
 // specchiato (x cambia segno) attorno al centro della palla.
 vec3 sphericalChartPoint(vec3 x) {

@@ -13094,6 +13094,195 @@ void ScenarioTest::runSceneS3Scenarios()
               QStringLiteral("e trascinato a sinistra torna nella palla di sinistra (%1), sempre verso sinistra (%2), "
                              "al piu' %3 raggi per passo (%4 e %5 punti; scene-s3-chart-dragged-back.png)")
                   .arg(leftCrossed).arg(leftMonotone).arg(leftJump, 0, 'f', 3).arg(inLeft.first).arg(inLeft.second));
+        // ZOOM E PAN DELLA CARTA, COME UNA MAPPA (decisione dell'utente,
+        // 2026-12-02; prima la rotella spostava la camera senza che si vedesse
+        // niente e il destro non faceva nulla). Il toro al centro della scena,
+        // l'ambiente selezionato. Tre scatti di rotella sopra il toro: la carta
+        // si ingrandisce di 1.15^3 attorno al puntatore (il toro resta sotto di
+        // lui, piu' grande); il destro la fa scorrere col mouse; i tasti del
+        // dock avanti e indietro la ingrandiscono e la rimpiccioliscono; lo zoom
+        // sta fra 1 e kS3ChartMaxZoom; RESET View torna alle due palle. La
+        // camera di S3 intanto non si muove.
+        gl->setAlpha(1.0f);
+        gl->setObjectPosition(QVector3D());
+        m_mw->selectSceneObject(0);
+        {
+            const S3::Matrix camera0 = gl->curvedCamera();
+            const auto cameraMoved = [&]() {
+                double worst = 0.0;
+                for (int i = 0; i < 4; ++i)
+                    for (int j = 0; j < 4; ++j)
+                        worst = std::max(worst, std::abs(gl->curvedCamera().m[i][j] - camera0.m[i][j]));
+                return worst;
+            };
+            const auto torusAt = [&]() {
+                QPointF at;
+                gl->objectScreenPoint(1, &at);
+                return at;
+            };
+            const auto wheelAt = [&](const QPointF &a, int delta) {
+                QWheelEvent e(a, gl->mapToGlobal(a), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(gl, &e);
+                wait(100);
+            };
+            const int whole = drawn(QStringLiteral("scene-s3-chart-zoom-1.png"));
+            const QPointF before = torusAt();
+            for (int i = 0; i < 3; ++i) wheelAt(before, 120);
+            const int zoomed = drawn(QStringLiteral("scene-s3-chart-zoom-in.png"));
+            const QPointF after = torusAt();
+            check(std::abs(gl->sphericalChartZoom() - std::pow(1.15, 3.0)) < 1e-6
+                      && QLineF(before, after).length() < 2.0 && zoomed > whole * 2 && cameraMoved() < 1e-12,
+                  QStringLiteral("carta ortogonale: tre scatti di rotella sopra il toro la ingrandiscono di %1 attorno al "
+                                 "puntatore (il toro si sposta di %2 pixel, %3 punti contro %4), la camera resta "
+                                 "(scarto %5; scene-s3-chart-zoom-in.png)")
+                      .arg(gl->sphericalChartZoom(), 0, 'f', 3).arg(QLineF(before, after).length(), 0, 'f', 2)
+                      .arg(zoomed).arg(whole).arg(cameraMoved()));
+            const QPointF beforePan = torusAt();
+            gl->dragSceneOnScreen(60.0f, -30.0f);
+            wait(100);
+            const QPointF panned = torusAt();
+            check(std::abs(panned.x() - beforePan.x() - 60.0) < 1.5 && std::abs(panned.y() - beforePan.y() + 30.0) < 1.5
+                      && cameraMoved() < 1e-12,
+                  QStringLiteral("il destro fa scorrere la carta col mouse: il toro si sposta di (%1, %2) pixel per "
+                                 "(60, -30), la camera resta")
+                      .arg(panned.x() - beforePan.x(), 0, 'f', 1).arg(panned.y() - beforePan.y(), 0, 'f', 1));
+            const double zoomBefore = gl->sphericalChartZoom();
+            gl->virtualMove(GLWidget::MoveForward, 0.05f, 0.0f);
+            const double forward = gl->sphericalChartZoom();
+            gl->virtualMove(GLWidget::MoveBack, 0.05f, 0.0f);
+            const double back = gl->sphericalChartZoom();
+            check(forward > zoomBefore && std::abs(back - zoomBefore) < 1e-9 && cameraMoved() < 1e-12,
+                  QStringLiteral("i tasti del dock: avanti ingrandisce la carta (%1 -> %2), indietro torna (%3), la "
+                                 "camera resta").arg(zoomBefore, 0, 'f', 3).arg(forward, 0, 'f', 3).arg(back, 0, 'f', 3));
+            for (int i = 0; i < 60; ++i) wheelAt(before, 120);
+            const double most = gl->sphericalChartZoom();
+            for (int i = 0; i < 80; ++i) wheelAt(before, -120);
+            const double least = gl->sphericalChartZoom();
+            check(std::abs(most - GLWidget::kS3ChartMaxZoom) < 1e-9 && std::abs(least - 1.0) < 1e-9,
+                  QStringLiteral("lo zoom sta fra 1 e %1 (%2 e %3)").arg(GLWidget::kS3ChartMaxZoom).arg(most).arg(least));
+            // LA CARTA NON ESCE DALLA FINESTRA (segnalazione dell'utente,
+            // 2026-12-02: il destro portava le palle fuori dallo schermo).
+            // Intera non scorre; ingrandita 4 volte e trascinata lontano in
+            // ogni verso, il bordo delle palle arriva al bordo della finestra
+            // e non oltre: si vede sempre carta in tutti e quattro gli angoli.
+            gl->dragSceneOnScreen(400.0f, 300.0f);
+            const QVector2D still = gl->sphericalChartCentre();
+            const int stillSeen = drawn(QStringLiteral("scene-s3-chart-pan-whole.png"));
+            wheelAt(QPointF(gl->width() / 2.0, gl->height() / 2.0), int(std::lround(120.0 * std::log(4.0) / std::log(1.15))));
+            bool corners = true;
+            QString cornerText;
+            const float swings[4][2] = {{40000.0f, 40000.0f}, {-40000.0f, 40000.0f}, {40000.0f, -40000.0f}, {-40000.0f, -40000.0f}};
+            for (const auto &sw : swings) {
+                gl->dragSceneOnScreen(sw[0], sw[1]);
+                wait(150);
+                const QImage img = gl->grabFramebuffer();
+                // L'angolo della carta verso cui si e' trascinato: le palle
+                // ci arrivano (il punto sul bordo della palla piu' vicina e'
+                // dentro la finestra, a meno di un pixel).
+                const QVector2D c = gl->sphericalChartCentre();
+                const double aspect = double(gl->width()) / double(gl->height());
+                const double halfH = double(gl->sphericalChartHalfHeight(float(aspect)));
+                const double roomX = GLWidget::kS3ChartBallCentre + 1.0 - halfH * aspect;
+                const double roomY = 1.0 - halfH;
+                const bool atEdge = std::abs(std::abs(c.x()) - roomX) < 1e-4 && std::abs(std::abs(c.y()) - roomY) < 1e-4;
+                corners = corners && atEdge && !img.isNull();
+                cornerText += QStringLiteral(" (%1, %2)").arg(c.x(), 0, 'f', 3).arg(c.y(), 0, 'f', 3);
+            }
+            check(still.isNull() && std::abs(stillSeen - whole) < whole / 20 && corners,
+                  QStringLiteral("la carta intera non scorre (centro %1, %2; %3 punti contro %4); ingrandita 4 volte "
+                                 "scorre fino ai bordi delle palle e non oltre, centri%5")
+                      .arg(still.x()).arg(still.y()).arg(stillSeen).arg(whole).arg(cornerText));
+            wheelAt(before, 360);
+            m_mw->resetView();
+            const int reset = drawn(QStringLiteral("scene-s3-chart-reset.png"));
+            check(gl->sphericalChartZoom() == 1.0 && gl->sphericalChartCentre().isNull() && std::abs(reset - whole) < whole / 20,
+                  QStringLiteral("RESET View: le due palle intere (zoom %1, %2 punti contro %3)")
+                      .arg(gl->sphericalChartZoom()).arg(reset).arg(whole));
+            // In prospettiva la rotella torna a muovere la camera.
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            const S3::Matrix inside0 = gl->curvedCamera();
+            wheelAt(QPointF(gl->width() / 2.0, gl->height() / 2.0), 120);
+            check(S3::distance(inside0 * S3::origin(), gl->curvedCamera() * S3::origin()) > 1e-3,
+                  QStringLiteral("fuori dalla carta la rotella muove ancora la camera"));
+            gl->m_s3Camera = start;
+            gl->setProjectionMode(GLWidget::Ortho4D);
+        }
+        // MAIUSCOLE + TRASCINAMENTO NELLA CARTA: S3 SCORRE FRA LE PALLE
+        // (decisione dell'utente, 2026-12-02: prima era uguale al trascinamento
+        // semplice). Col mouse vero, l'ambiente selezionato, il toro al centro
+        // della scena (al centro della palla di sinistra). Senza Maiuscole il
+        // mondo gira attorno al centro: il toro resta li'. Con le Maiuscole, 200
+        // pixel a destra: il toro li segue (al centro della palla il contenuto
+        // va col puntatore). Continuando passa nella palla di destra, sempre
+        // verso destra. Il toro e la camera restano dove sono nella scena;
+        // RESET View lo riporta al centro della palla di sinistra.
+        {
+            m_mw->resetView();
+            wait(200);
+            const auto mouseDrag = [&](const QPointF &from, const QPointF &by, Qt::KeyboardModifiers mods) {
+                QMouseEvent press(QEvent::MouseButtonPress, from, gl->mapToGlobal(from), Qt::LeftButton, Qt::LeftButton,
+                                  mods);
+                QCoreApplication::sendEvent(gl, &press);
+                for (int i = 1; i <= 10; ++i) {
+                    const QPointF p = from + by * (i / 10.0);
+                    QMouseEvent move(QEvent::MouseMove, p, gl->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, mods);
+                    QCoreApplication::sendEvent(gl, &move);
+                    wait(15);
+                }
+                const QPointF to = from + by;
+                QMouseEvent release(QEvent::MouseButtonRelease, to, gl->mapToGlobal(to), Qt::LeftButton, Qt::NoButton,
+                                    mods);
+                QCoreApplication::sendEvent(gl, &release);
+                wait(150);
+            };
+            const auto torusAt = [&]() {
+                QPointF at;
+                gl->objectScreenPoint(1, &at);
+                return at;
+            };
+            const QVector3D placed = gl->m_objects[1]->position;
+            const QPointF start0 = torusAt();
+            const QPointF from(gl->width() * 0.3, gl->height() * 0.75);
+            mouseDrag(from, QPointF(200.0, 0.0), Qt::NoModifier);
+            const QPointF plain = torusAt();
+            // Da qui la camera non si muove piu' (il trascinamento semplice l'ha girata).
+            const S3::Matrix camera0 = gl->curvedCamera();
+            mouseDrag(from, QPointF(200.0, 0.0), Qt::ShiftModifier);
+            const QPointF slid = torusAt();
+            check(QLineF(start0, plain).length() < 1.5 && slid.x() - plain.x() > 150.0 && slid.x() - plain.x() < 205.0
+                      && std::abs(slid.y() - plain.y()) < 2.0,
+                  QStringLiteral("carta ortogonale: il trascinamento gira il mondo attorno al centro, il toro resta (%1 "
+                                 "pixel); con le Maiuscole S3 scorre e il toro segue il mouse (%2 pixel per 200)")
+                      .arg(QLineF(start0, plain).length(), 0, 'f', 2).arg(slid.x() - plain.x(), 0, 'f', 1));
+            bool rightward = true, crossed = false;
+            double lastX = slid.x();
+            for (int i = 0; i < 400 && !crossed; ++i) {
+                gl->slideSphericalChart(8.0f, 0.0f);
+                const QPointF at = torusAt();
+                if (at.x() < lastX - 0.5) rightward = false;
+                lastX = at.x();
+                crossed = gl->objectCentreInView(1).w < -0.5;
+            }
+            const QPair<int, int> side = halves(QStringLiteral("scene-s3-chart-slid.png"));
+            double cameraGap = 0.0;
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j)
+                    cameraGap = std::max(cameraGap, std::abs(gl->curvedCamera().m[i][j] - camera0.m[i][j]));
+            check(crossed && rightward && side.first == 0 && side.second > 100 && cameraGap < 1e-12
+                      && (gl->m_objects[1]->position - placed).length() < 1e-6f,
+                  QStringLiteral("continuando a destra il toro passa nella palla di destra (%1), sempre verso destra "
+                                 "(%2), si vede solo li' (%3 e %4 punti); toro e camera fermi nella scena "
+                                 "(scene-s3-chart-slid.png)")
+                      .arg(crossed).arg(rightward).arg(side.first).arg(side.second));
+            m_mw->resetView();
+            wait(200);
+            const QPointF back = torusAt();
+            check(QLineF(back, start0).length() < 1.5 && gl->sphericalChartSlide().m[3][3] == 1.0,
+                  QStringLiteral("RESET View: il centro della scena torna al centro della palla di sinistra (%1 pixel)")
+                      .arg(QLineF(back, start0).length(), 0, 'f', 2));
+        }
+        m_mw->selectSceneObject(1);
         gl->setObjectPosition(position0);
         gl->setAlpha(alpha0);
         gl->setObjectOrientation(1, orientation0);

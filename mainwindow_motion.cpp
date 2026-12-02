@@ -1653,7 +1653,8 @@ void MainWindow::updateProjectionButtonText()
             "Orthogonal: from outside, the two halves of S³, around the centre and around its opposite point, "
             "each flattened onto a ball, side by side, the right one seen from the other side, like the southern "
             "disc of a globe seen from below: the sides facing each other are the same place, where a dragged "
-            "object passes from one ball to the other."));
+            "object passes from one ball to the other. There the wheel magnifies the map, the right button "
+            "moves it, and Shift with the left button slides the sphere from one ball to the other."));
     }
 
     // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init):

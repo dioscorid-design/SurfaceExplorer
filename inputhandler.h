@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QPoint>
 #include <QPointF>
+#include <optional>
 #include <QElapsedTimer>
 #include <QHash>
 
@@ -84,7 +85,8 @@ private:
     // angleDelta().y() (120 = uno scatto). In 2D la rotella del mouse zooma di
     // un passo fisso per evento; `continuous` (pad) in proporzione a delta.
     // true = ha zoomato la vista o scalato la traiettoria del path.
-    bool wheelView(float delta, bool continuous);
+    // anchor: il puntatore (la rotella del mouse); il pad non ne ha.
+    bool wheelView(float delta, bool continuous, std::optional<QPointF> anchor = std::nullopt);
 
     GLWidget* m_glWidget;
     // La guida: dove sono stati premuti il sinistro (cloche) e il destro (rollio).

@@ -2208,22 +2208,28 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         // (Stereographic) arriva lontano, fino a 50 (2 atan 50 = 177.7 gradi
         // dal centro; oltre, l'antipodo del centro e' il punto all'infinito);
         // la carta ortogonale (Orthogonal) sono le due palle di raggio 1,
-        // nella finestra che le contiene (sphericalChartHalfHeight), centrata.
+        // nella finestra che le contiene (sphericalChartHalfHeight), col suo
+        // zoom e il suo centro (zoomSphericalChart, panSphericalChart).
         if (curvedSpace()) {
             m_projection.setToIdentity();
             double d = curvedGeometry().distance(Curved::Space::origin(), curvedCamera() * Curved::Space::origin());
             if (d < 0.1 * curvedK()) d = 4.0 * curvedK();   // come camDist sopra
-            const float farPlane = !m_spherical          ? 1.001f
-                                 : sphericalChartView()  ? 1.001f
-                                 : curvedOutsideView()   ? 50.0f
-                                                         : float(2.0 * M_PI * 1.001);
-            if (curvedOutsideView()) {
-                const float halfH = sphericalChartView() ? sphericalChartHalfHeight(aspect) : curvedOrthoHalfHeight();
-                const QVector2D q = sphericalChartView() ? QVector2D() : curvedOutsideOffset();
+            const auto outside = [&](float halfH, QVector2D q, float farPlane) {
                 m_projection.ortho(q.x() - halfH * aspect, q.x() + halfH * aspect, q.y() - halfH, q.y() + halfH,
                                    -farPlane, farPlane);
-            } else {
-                m_projection.perspective(effectiveCameraFov(), aspect, float(std::min(0.0025 * d, 0.01)), farPlane);
+            };
+            switch (curvedView()) {
+            case CurvedView::None:
+            case CurvedView::Inside:
+                m_projection.perspective(effectiveCameraFov(), aspect, float(std::min(0.0025 * d, 0.01)),
+                                         m_spherical ? float(2.0 * M_PI * 1.001) : 1.001f);
+                break;
+            case CurvedView::OutsideBall:
+                outside(curvedOrthoHalfHeight(), curvedOutsideOffset(), m_spherical ? 50.0f : 1.001f);
+                break;
+            case CurvedView::TwoBalls:
+                outside(sphericalChartHalfHeight(aspect), m_s3ChartCentre, 1.001f);
+                break;
             }
         }
         // IL RIQUADRO SPOSTATO di una cattura d'immagine (setCaptureShift): la
@@ -6025,7 +6031,11 @@ void GLWidget::setSphericalSpace(bool on)
     m_s3StartCamera = m_s3Camera;
     m_s3StartRadiiPerSceneUnit = m_s3RadiiPerSceneUnit;
     // ...dalla nebbia di default e dal {4,3,3} diviso in 3 (il meno fitto che
-    // dalla camera d'avvio si vede).
+    // dalla camera d'avvio si vede), e con la carta ortogonale sulle due palle
+    // intere.
+    m_s3ChartZoom = 1.0;
+    m_s3ChartCentre = QVector2D();
+    m_s3ChartSlide = Space4::Matrix::identity();
     m_s3FogDensity = kS3DefaultFogDensity;
     m_s3Tiling = S3::Tiling::Cubes8;
     m_s3Subdivisions = kS3DefaultLatticeSubdivisions;
@@ -6190,12 +6200,56 @@ float GLWidget::curvedOrthoHalfHeight() const
 float GLWidget::sphericalChartHalfHeight(float aspect) const
 {
     // Le due palle stanno in [-c - 1, c + 1] x [-1, 1]: la finestra le
-    // contiene, col margine del 5% della stereografica. Nelle catture piu'
-    // larghe della vista la fascia, come in curvedOrthoHalfHeight.
+    // contiene, col margine del 5% della stereografica, divisa per lo zoom.
+    // Nelle catture piu' larghe della vista la fascia, come in
+    // curvedOrthoHalfHeight.
     constexpr double kMargin = 1.05;
     const double halfWidth = kS3ChartBallCentre + 1.0;
     const double a = aspect > 0.0f ? double(aspect) : 1.0;
-    return float(kMargin * std::max(1.0, halfWidth / a) * double(m_captureVerticalScale));
+    return float(kMargin * std::max(1.0, halfWidth / a) / m_s3ChartZoom * double(m_captureVerticalScale));
+}
+
+void GLWidget::zoomSphericalChart(double factor, std::optional<QPointF> anchor)
+{
+    if (!(factor > 0.0) || width() <= 0 || height() <= 0) return;
+    const double zoom = std::clamp(m_s3ChartZoom * factor, 1.0, kS3ChartMaxZoom);
+    if (zoom == m_s3ChartZoom) return;
+    // Il punto della carta sotto il puntatore resta li': si avvicina al
+    // centro nel rapporto degli zoom (la finestra si stringe attorno a lui).
+    if (anchor && m_projection(0, 0) != 0.0f && m_projection(1, 1) != 0.0f) {
+        const double ndcX = 2.0 * anchor->x() / double(width()) - 1.0;
+        const double ndcY = 1.0 - 2.0 * anchor->y() / double(height());
+        const QVector2D under(float((ndcX - double(m_projection(0, 3))) / double(m_projection(0, 0))),
+                              float((ndcY - double(m_projection(1, 3))) / double(m_projection(1, 1))));
+        m_s3ChartCentre = under + (m_s3ChartCentre - under) * float(m_s3ChartZoom / zoom);
+    }
+    m_s3ChartZoom = zoom;
+    panSphericalChart(0.0, 0.0);   // il centro resta sulle palle
+}
+
+void GLWidget::panSphericalChart(double ndcX, double ndcY)
+{
+    // La finestra va al contrario del puntatore, che si porta dietro la carta.
+    if (m_projection(0, 0) != 0.0f && m_projection(1, 1) != 0.0f)
+        m_s3ChartCentre -= QVector2D(float(ndcX / double(m_projection(0, 0))), float(ndcY / double(m_projection(1, 1))));
+    // LA CARTA NON ESCE DALLA FINESTRA (segnalazione dell'utente, 2026-12-02:
+    // il destro portava le palle fuori dallo schermo). Su ogni asse, finche'
+    // le palle ci stanno intere la carta resta al centro; ingrandita, scorre
+    // finche' il bordo delle palle arriva al bordo della finestra.
+    const double aspect = height() > 0 ? double(width()) / double(height()) : 1.0;
+    const double halfH = double(sphericalChartHalfHeight(float(aspect))) / double(m_captureVerticalScale);
+    const double roomX = std::max(0.0, kS3ChartBallCentre + 1.0 - halfH * aspect);
+    const double roomY = std::max(0.0, 1.0 - halfH);
+    m_s3ChartCentre = QVector2D(float(std::clamp(double(m_s3ChartCentre.x()), -roomX, roomX)),
+                                float(std::clamp(double(m_s3ChartCentre.y()), -roomY, roomY)));
+    update();
+}
+
+void GLWidget::resetSphericalChartWindow()
+{
+    m_s3ChartZoom = 1.0;
+    m_s3ChartCentre = QVector2D();
+    update();
 }
 
 QVector2D GLWidget::curvedOutsideOffset() const
@@ -6217,7 +6271,34 @@ QVector2D GLWidget::curvedOutsideOffset() const
 
 Space4::Matrix GLWidget::curvedViewer(const Space4::Matrix &camera) const
 {
-    return curvedOutsideView() ? Curved::transportedToCentre(curvedGeometry(), camera) : camera;
+    switch (curvedView()) {
+    case CurvedView::None:
+    case CurvedView::Inside:
+        return camera;
+    case CurvedView::OutsideBall:
+        return Curved::transportedToCentre(curvedGeometry(), camera);
+    case CurvedView::TwoBalls: {
+        // Nella vista P' = G P: chi guarda e' l'orientamento trasportato, poi G^-1.
+        const Curved::Space space = curvedGeometry();
+        return Curved::transportedToCentre(space, camera) * space.inverse(m_s3ChartSlide);
+    }
+    }
+    return camera;
+}
+
+void GLWidget::slideSphericalChart(float dx, float dy)
+{
+    if (!sphericalChartView() || width() <= 0 || height() <= 0) return;
+    if (m_projection(0, 0) == 0.0f || m_projection(1, 1) == 0.0f) return;
+    // Lo spostamento sullo schermo nelle unita' della carta (raggi, al centro
+    // della palla): la traslazione di S3 lungo gli assi della vista di tanto
+    // porta il centro della palla di sinistra sotto il puntatore.
+    const double sx = 2.0 * double(dx) / double(width()) / double(m_projection(0, 0));
+    const double sy = -2.0 * double(dy) / double(height()) / double(m_projection(1, 1));
+    if (sx == 0.0 && sy == 0.0) return;
+    const Curved::Space space = curvedGeometry();
+    m_s3ChartSlide = space.renormalized(space.translation({sx, sy, 0.0}) * m_s3ChartSlide);
+    update();
 }
 
 QMatrix4x4 GLWidget::curvedSkyRotation() const
@@ -7504,13 +7585,20 @@ void GLWidget::releaseSceneLattice()
 }
 
 
-void GLWidget::zoomCamera(float delta) {
+void GLWidget::zoomCamera(float delta, std::optional<QPointF> anchor) {
     // Con un oggetto della scena selezionato lo zoom e' il SUO: la scala, in
     // proporzione (avvicinare di 1 = +10%), cosi' rotella e pinch hanno lo
     // stesso passo a ogni grandezza.
     if (objectZoomActive()) {
         setObjectScale(m_obj->scale * std::exp(delta * 0.1f));
         emit objectScaleChangedByUser();
+        return;
+    }
+    // Nella carta ortogonale di S3 lo zoom e' della carta, attorno al
+    // puntatore: uno scatto di rotella (1.2) la ingrandisce del 15%, come la
+    // vista 2D della texture. La camera non si muove.
+    if (sphericalChartView()) {
+        zoomSphericalChart(std::pow(1.15, double(delta) / 1.2), anchor);
         return;
     }
     // In H3 e in S3: avanti lungo la geodetica di vista (virtualMove, MoveForward).
@@ -7881,6 +7969,11 @@ void GLWidget::resetFraming(const Framing &f)
     // euclidee. La Framing e' della camera euclidea e qui non conta.
     if (curvedSpace())
         curvedCameraRef() = curvedStartCamera();
+    // ...e la carta ortogonale di S3 torna alle due palle intere, col centro
+    // della scena al centro della palla di sinistra.
+    m_s3ChartZoom = 1.0;
+    m_s3ChartCentre = QVector2D();
+    m_s3ChartSlide = Space4::Matrix::identity();
 
     // Azzera le memorie di backup
     m_viewStates[0] = ViewState();
@@ -8013,6 +8106,21 @@ void GLWidget::virtualMove(MoveDir dir, float speed3D, float speed4D)
 
     // In H3 e in S3 la camera si muove nel SUO riferimento: avanti e' -z, lungo
     // la geodetica di vista; il rollio gira attorno all'asse di vista.
+    // Nella carta ortogonale di S3 avanti e indietro la ingrandiscono, gli
+    // spostamenti la fanno scorrere (un passo = un quarto della finestra per
+    // unita' di velocita'); il rollio gira ancora la camera, e con lei le palle.
+    if (sphericalChartView()) {
+        const double pan = 0.5 * double(speed);
+        switch (dir) {
+        case MoveForward: zoomCamera(speed); return;
+        case MoveBack:    zoomCamera(-speed); return;
+        case MoveLeft:    panSphericalChart(pan, 0.0); return;
+        case MoveRight:   panSphericalChart(-pan, 0.0); return;
+        case MoveUp:      panSphericalChart(0.0, -pan); return;
+        case MoveDown:    panSphericalChart(0.0, pan); return;
+        default: break;
+        }
+    }
     if (curvedSpace()) {
         const Curved::Space space = curvedGeometry();
         const double step = speed * curvedK();
@@ -8182,14 +8290,22 @@ bool GLWidget::viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const
     // sua semisfera, specchiato in quella di destra (sphericalChartPoint).
     Space4::Vec4 q = p;
     double d = q.w;
-    if (sphericalChartView()) {
+    switch (curvedView()) {
+    case CurvedView::None:
+        break;
+    case CurvedView::Inside:
+        if (m_spherical) {
+            if (q.z > 0.0) q = { -q.x, -q.y, -q.z, -q.w };
+            d = 1.0;
+        }
+        break;
+    case CurvedView::OutsideBall:
+        d = 1.0 + q.w;
+        break;
+    case CurvedView::TwoBalls:
         q.x = q.w >= 0.0 ? q.x - kS3ChartBallCentre : kS3ChartBallCentre - q.x;
         d = 1.0;
-    } else if (curvedOutsideView()) {
-        d = 1.0 + q.w;
-    } else if (m_spherical) {
-        if (q.z > 0.0) q = { -q.x, -q.y, -q.z, -q.w };
-        d = 1.0;
+        break;
     }
     const QVector4D clip = m_projection * QVector4D(float(q.x / d), float(q.y / d), float(q.z / d), 1.0f);
     if (!(clip.w() > 1e-6f)) return false;
@@ -8226,7 +8342,7 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
     H3::Vec4 p = objectCentreInView(k);
     // In S3 un centro dietro la camera si vede davanti con l'altra immagine
     // (-p): si sposta quella, poi si torna al punto.
-    const bool antipodal = m_spherical && !curvedOutsideView() && p.z > 0.0;
+    const bool antipodal = m_spherical && curvedView() == CurvedView::Inside && p.z > 0.0;
     if (antipodal) p = { -p.x, -p.y, -p.z, -p.w };
 
     H3::Vec4 moved;   // nella scena curva: il centro nuovo, nel riferimento di chi guarda
@@ -8240,7 +8356,10 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         return true;
     }
     const Curved::Space space = curvedGeometry();
-    if (sphericalChartView()) {
+    switch (curvedView()) {
+    case CurvedView::None:
+        return false;   // non c'e': curvedSpace() qui sopra
+    case CurvedView::TwoBalls: {
         // LA CARTA ORTOGONALE (decisione dell'utente, 2026-12-02): il centro
         // segue il puntatore (m_s3ChartDrag), nella vista: x e y dello
         // schermo, la profondita' sua. Dentro una palla va sotto il
@@ -8287,12 +8406,16 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         }
         const double w = std::sqrt(std::max(0.0, 1.0 - bx * bx - by * by - bz * bz));
         moved = { bx, by, bz, drag.right ? -w : w };
-    } else if (curvedOutsideView()) {
+        break;
+    }
+    case CurvedView::OutsideBall: {
         const H3::Vec3 b = space.toOutsideChart(p);
         const H3::Vec3 b2{ b.x + ndcX / double(proj(0, 0)), b.y + ndcY / double(proj(1, 1)), b.z };
         if (!space.inOutsideChart(b2)) return false;   // oltre il bordo
         moved = space.fromOutsideChart(b2);
-    } else {
+        break;
+    }
+    case CurvedView::Inside: {
         // La direzione dalla camera: x/(-z), y/(-z) sono cio' che la
         // prospettiva moltiplica per P00 e P11. La distanza resta: sinh (sin in
         // S3) nella parte spaziale, cosh (cos) in w.
@@ -8302,6 +8425,8 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         const double ay = p.y / -p.z + ndcY / double(proj(1, 1));
         const double n = std::sqrt(ax * ax + ay * ay + 1.0);
         moved = { s * ax / n, s * ay / n, -s / n, p.w };
+        break;
+    }
     }
     if (antipodal) moved = { -moved.x, -moved.y, -moved.z, -moved.w };
     SurfaceObject &o = *m_obj;
@@ -8346,11 +8471,18 @@ bool GLWidget::dragSceneOnScreen(float dx, float dy)
     const double ndcX = 2.0 * double(dx) / double(width());
     const double ndcY = -2.0 * double(dy) / double(height());   // lo schermo scende, la NDC sale
     if (ndcX == 0.0 && ndcY == 0.0) return false;
-    // Nella carta ortogonale di S3 la camera non si vede (le palle sono
-    // sempre quelle): niente da far scorrere.
-    if (sphericalChartView()) return false;
-    if (curvedSpace())
-        return curvedOutsideView() ? panCurvedOutsideView(ndcX, ndcY) : panCurvedCamera(ndcX, ndcY);
+    switch (curvedView()) {
+    case CurvedView::None:
+        break;
+    case CurvedView::Inside:
+        return panCurvedCamera(ndcX, ndcY);
+    case CurvedView::OutsideBall:
+        return panCurvedOutsideView(ndcX, ndcY);
+    case CurvedView::TwoBalls:
+        // La carta ortogonale scorre come una mappa (la camera non si vede).
+        panSphericalChart(ndcX, ndcY);
+        return true;
+    }
 
     const QVector3D right = m_view.row(0).toVector3D();
     const QVector3D up = m_view.row(1).toVector3D();
@@ -10446,6 +10578,9 @@ QString GLWidget::createVertexShaderSource(SurfaceObject &o, const QString &xEq,
     if (sphericalObject(o)) {
         source.replace("#version 450", "#version 450\n#define SPHERICAL\n");
     }
+    // Il centro delle palle della carta ortogonale di S3 (sphericalChartPoint):
+    // dal codice, un valore solo con lo shader del reticolo e il clic.
+    source.replace(QStringLiteral("%S3_CHART_BALL_CENTRE%"), QString::number(kS3ChartBallCentre, 'f', 6));
 
     return source;
 }

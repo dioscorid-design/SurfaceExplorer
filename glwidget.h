@@ -16,6 +16,7 @@
 #include <memory>
 #include <limits>
 #include <functional>
+#include <optional>
 #include <QMatrix4x4>
 #include <QMouseEvent>
 #include <QElapsedTimer>
@@ -1255,7 +1256,9 @@ public:
     // l'ALTRO path era attivo al click.
     void beginPathHandoff();
 
-    void zoomCamera(float delta);
+    // anchor: dove sta il puntatore (rotella, pinch), in pixel della vista;
+    // lo usa solo lo zoom della carta ortogonale di S3 (zoomSphericalChart).
+    void zoomCamera(float delta, std::optional<QPointF> anchor = std::nullopt);
     void addCameraRotation(float dYaw, float dPitch);
     // Inquadratura e orientamento neutri (salvavita sulle distanze 3D e 4D),
     // FOV 45: la vista di partenza del reset di scena.
@@ -1644,8 +1647,23 @@ public:
     // (Curved::Space::toOutsideChart), tutto lo spazio tranne quel punto, con
     // la stessa camera ortogonale, ogni punto una volta sola (niente doppia
     // immagine); Orthogonal, la carta ortogonale (sphericalChartView).
+    // QUALE VISTA DI UNA SCENA CURVA, in un posto solo (revisione del
+    // 2026-12-02: "da fuori" in S3 sono due viste diverse, e i punti che le
+    // trattano le distinguono con uno switch su questo, cosi' una vista
+    // dimenticata la segnala il compilatore). None fuori dalle scene curve;
+    // Inside la prospettiva da dentro; OutsideBall il modello in una palla
+    // (Poincare' in H3, la stereografica in S3); TwoBalls la carta ortogonale
+    // di S3, le due semisfere su due palle.
+    enum class CurvedView { None, Inside, OutsideBall, TwoBalls };
+    CurvedView curvedView() const {
+        if (m_hyperbolic) return projectionMode == Ortho4D ? CurvedView::OutsideBall : CurvedView::Inside;
+        if (!m_spherical) return CurvedView::None;
+        return projectionMode == Ortho4D             ? CurvedView::TwoBalls
+               : projectionMode == PerspectiveWide4D ? CurvedView::OutsideBall
+                                                     : CurvedView::Inside;
+    }
     bool curvedOutsideView() const {
-        return curvedSpace() && (m_spherical ? projectionMode != Perspective4D : projectionMode == Ortho4D);
+        return curvedView() == CurvedView::OutsideBall || curvedView() == CurvedView::TwoBalls;
     }
     // LA CARTA ORTOGONALE DI S3 (Projection Orthogonal): le due semisfere,
     // attorno al centro della scena (w >= 0) e attorno al suo antipodo
@@ -1663,9 +1681,43 @@ public:
     // istanze: le due palle. La camera euclidea ortogonale le guarda dalla
     // parte della camera di S3 (curvedViewer), con la finestra che le
     // contiene (sphericalChartHalfHeight).
-    bool sphericalChartView() const { return m_spherical && projectionMode == Ortho4D; }
+    bool sphericalChartView() const { return curvedView() == CurvedView::TwoBalls; }
+    // Il centro delle palle, a sinistra e a destra del centro della carta.
+    // Passa allo shader dal segnaposto %S3_CHART_BALL_CENTRE% di surface.vert
+    // (createVertexShaderSource) e a quello del reticolo: un valore solo.
     static constexpr double kS3ChartBallCentre = 1.1;
     float sphericalChartHalfHeight(float aspect) const;
+    // ZOOM E PAN DELLA CARTA (decisione dell'utente, 2026-12-02): come una
+    // mappa. La rotella e il pinch la ingrandiscono attorno al puntatore (o al
+    // centro delle dita), il trascinamento col destro e le due dita la
+    // spostano, i tasti del dock avanti e indietro la ingrandiscono e gli altri
+    // la spostano. Da 1 (le due palle intere) a kS3ChartMaxZoom; la carta
+    // non esce dalla finestra: intera resta ferma al centro, ingrandita scorre
+    // fino ai bordi delle palle. RESET View e ogni scena S3 nuova
+    // tornano alle due palle. La camera di S3 intanto non si muove (prima la
+    // rotella la spostava senza che si vedesse niente); girare il mondo o la
+    // camera gira ancora le palle.
+    static constexpr double kS3ChartMaxZoom = 64.0;
+    double sphericalChartZoom() const { return m_s3ChartZoom; }
+    QVector2D sphericalChartCentre() const { return m_s3ChartCentre; }
+    // factor > 1 ingrandisce; anchor in pixel della vista (senza: il centro).
+    void zoomSphericalChart(double factor, std::optional<QPointF> anchor = std::nullopt);
+    // Sposta la carta di (ndcX, ndcY) dello schermo: cio' che si vede segue il puntatore.
+    void panSphericalChart(double ndcX, double ndcY);
+    void resetSphericalChartWindow();
+    // MAIUSCOLE + TRASCINAMENTO NELLA CARTA ORTOGONALE (decisione dell'utente,
+    // 2026-12-02: prima era uguale al trascinamento, perche' la carta prende
+    // dalla camera solo l'orientamento): S3 SCORRE FRA LE DUE PALLE. Uno
+    // scorrimento della carta (m_s3ChartSlide), rotazioni nei piani xw e yw
+    // della vista: trascinando a destra, cio' che sta nella palla di sinistra
+    // va a destra ed entra in quella di destra dal bordo che la guarda; al
+    // centro della palla di sinistra il contenuto segue il puntatore. Gli
+    // oggetti e la camera restano dove sono: cambia quale meta' di S3 sta in
+    // ciascuna palla. curvedViewer lo mette in fondo alla vista, cosi' oggetti,
+    // reticolo, clic e trascinamenti lo vedono. RESET View e ogni scena S3
+    // nuova lo azzerano. dx, dy in pixel della vista.
+    void slideSphericalChart(float dx, float dy);
+    const Space4::Matrix &sphericalChartSlide() const { return m_s3ChartSlide; }
     // L'oggetto e' disegnato in H3 (shader con HYPERBOLIC, posa di
     // hyperbolicObjectMatrices): le mesh nel vertex shader, il ray marching nel
     // suo fragment (raymarch_template.txt, h3RayAt), con le stesse matrici.
@@ -1683,7 +1735,7 @@ public:
     // massimo, surface.vert, sphericalImage) e nella carta ortogonale (le due
     // palle), 1 altrove.
     quint32 objectImageCount(const SurfaceObject &o) const {
-        return (sphericalObject(o) && !m_isFlatView && (!curvedOutsideView() || sphericalChartView())) ? 2u : 1u;
+        return (sphericalObject(o) && !m_isFlatView && curvedView() != CurvedView::OutsideBall) ? 2u : 1u;
     }
     // Il trascinamento col mouse o col dito gira il mondo (non un oggetto).
     // Anche con un oggetto fisso selezionato: ai gesti risponde come l'ambiente.
@@ -2539,6 +2591,9 @@ private:
     S3::Matrix m_s3StartCamera = S3::Matrix::identity();
     double m_s3StartRadiiPerSceneUnit = 1.0 / kS3DefaultCurvatureRadius;
     double m_s3FogDensity = kS3DefaultFogDensity;   // la nebbia (setSphericalFogDensity)
+    double m_s3ChartZoom = 1.0;          // la carta ortogonale: ingrandimento (zoomSphericalChart)
+    QVector2D m_s3ChartCentre;           // e centro della finestra, nelle coordinate della carta
+    Space4::Matrix m_s3ChartSlide = Space4::Matrix::identity();   // e scorrimento (slideSphericalChart)
     // LA SCENA CURVA ACCESA (vedi curvedCamera): lo spazio, i raggi per unita'
     // della scena, la camera da scrivere.
     Curved::Space curvedGeometry() const {
@@ -2688,8 +2743,9 @@ private:
     QVector2D curvedOutsideOffset() const;
     // Il riferimento da cui si guarda: in prospettiva la camera stessa; nella
     // vista da fuori il suo orientamento trasportato nel centro della scena
-    // (la carta e' centrata li'). camera e' curvedCamera() per gli oggetti,
-    // curvedWorldCamera() per reticolo e cielo.
+    // (la carta e' centrata li'), nella carta ortogonale di S3 anche lo
+    // scorrimento fra le palle (slideSphericalChart). camera e'
+    // curvedCamera() per gli oggetti, curvedWorldCamera() per reticolo e cielo.
     Space4::Matrix curvedViewer(const Space4::Matrix &camera) const;
     // I PATH DELLA CAMERA nella scena curva: la posa che il path consegna
     // (posizione, bersaglio, alto e rollio, in unita' della scena, come per la
