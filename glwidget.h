@@ -1507,21 +1507,38 @@ public:
     // di default il {4,3,3}, l'ipercubo: otto cubi con angoli diedri di 120
     // gradi, tre attorno a ogni spigolo, lato pi / 3 raggi). E' finito: si
     // disegna tutto, ogni spigolo con le sue due immagini come gli oggetti; la
-    // densita' ne divide le celle (sphericalLatticeSubdivisions).
+    // sua densita' ne divide le celle (sphericalLatticeSubdivisions).
     bool sceneLatticeShown() const { return m_sceneLattice && (m_hyperbolic || m_spherical || m_scene3D); }
     // IL RETICOLO DI S3 (richiesta dell'utente, 2026-12-01): quale dei
     // quattro regolari (il menu Cells del pannello; chiave "latticeCells" del
-    // blocco s3: 8, 24, 120, 600), e in quante parti la densita' divide gli
-    // spigoli delle celle: da 1, il reticolo regolare, a
-    // sphericalLatticeMaxSubdivisions con la densita' a 1 (i dodecaedri non si
-    // dividono). Ogni scena S3 riparte dal {4,3,3}.
+    // blocco s3: 8, 24, 120, 600). Ogni scena S3 riparte dal {4,3,3}.
     void setSphericalLatticeTiling(S3::Tiling tiling);
     S3::Tiling sphericalLatticeTiling() const { return m_s3Tiling; }
-    int sphericalLatticeSubdivisions() const;
+    // LA DENSITA' DI S3 (decisione dell'utente, 2026-12-02): in quante parti
+    // si divide ogni spigolo delle celle, da 1 (il reticolo regolare, il
+    // default di ogni scena S3) a sphericalLatticeMaxSubdivisions. E' DI S3,
+    // non la densita' della scena (sceneLatticeDensity, la portata di H3 e R3):
+    // in S3 quella non conta, e il cambio di spazio non porta l'una nell'altra
+    // (misurano cose diverse). Chiave "latticeSubdivisions" del blocco s3.
+    // La richiesta resta com'e' cambiando reticolo; quella disegnata
+    // (sphericalLatticeSubdivisions) e' la piu' vicina che il reticolo di
+    // adesso ammette: entro il suo massimo, i cubi solo in parti dispari (con
+    // n pari i piani per il centro della cella sono pareti, e gli assi della
+    // scena, dove sta e guarda la camera d'avvio, sono spigoli: la camera
+    // finiva dentro un tubo), i dodecaedri mai divisi.
+    void setSphericalLatticeSubdivisions(int subdivisions);
+    int sphericalLatticeSubdivisions() const { return sphericalLatticeSubdivisionsFor(m_s3Tiling, m_s3Subdivisions); }
+    static int sphericalLatticeSubdivisionsFor(S3::Tiling tiling, int subdivisions);
     // Il massimo, con gli spigoli entro ~16000 (~6000 sui dispositivi), due
     // immagini ciascuno: cubi 7 (8288 spigoli; solo dispari, 1 3 5 7),
     // ottaedri 5 (12000), tetraedri 3 (16560); sui dispositivi 5, 4 e 2.
     static int sphericalLatticeMaxSubdivisions(S3::Tiling tiling);
+    // I LIVELLI DEL CURSORE Density in S3, una tacca per suddivisione ammessa:
+    // il livello 0 e' il reticolo regolare; i cubi 1 3 5 7 (livello k: 2k + 1
+    // parti), gli altri 1 2 3... (k + 1); i dodecaedri un livello solo.
+    static int sphericalLatticeLevels(S3::Tiling tiling);
+    static int sphericalLatticeSubdivisionsAtLevel(S3::Tiling tiling, int level);
+    static int sphericalLatticeLevelOf(S3::Tiling tiling, int subdivisions);
     // Gli spigoli disegnati (una immagine), generando il reticolo se serve.
     int sphericalLatticeEdgeCount();
     // I default di una scena nuova: spento, densita' 1, colore e spessore di
@@ -1556,7 +1573,9 @@ public:
     // (tutto il pezzo, il default). Si disegnano gli spigoli che stanno entro
     // una distanza dal centro della cella (hyperbolicLatticeReach, in raggi di
     // curvatura; flatLatticeReach in R3). Ogni scena riparte da 1. Conteggi e
-    // reach generano il pezzo del modo attuale se ancora non c'e'.
+    // reach generano il pezzo del modo attuale se ancora non c'e'. In S3 non
+    // conta (la densita' di S3 e' sphericalLatticeSubdivisions): resta della
+    // scena, per H3 e R3.
     void setSceneLatticeDensity(double t);
     double sceneLatticeDensity() const { return m_sceneLatticeDensity; }
     // IL COLORE DEL RETICOLO: il colore base delle pareti, indipendente dallo
@@ -2567,6 +2586,7 @@ private:
         int subdivisions = 0;   // 0: non ancora generato
     };
     S3::Tiling m_s3Tiling = S3::Tiling::Cubes8;
+    int m_s3Subdivisions = 1;   // la richiesta (setSphericalLatticeSubdivisions)
     QRhiBuffer *m_s3LatticeInstances = nullptr;
     int m_s3LatticeInstanceImages = 0;   // 0: da ricaricare
     // Molti spigoli (oltre kS3DenseLatticeEdges): tubi corti a 4 anelli e

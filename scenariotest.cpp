@@ -12544,12 +12544,21 @@ void ScenarioTest::runSceneSwitchScenarios()
             check(changed > 1000, QStringLiteral("in S3 la scena si vede curva: %1 pixel diversi da R3 "
                                                  "(scene-switch-s3-from-r3/s3.png)").arg(changed));
         }
-        // Lo stato di S3: raggio 6, nebbia 0.8, reticolo acceso.
+        // Lo stato di S3: raggio 6, nebbia 0.8, reticolo acceso, i cubi divisi
+        // in 3 (la seconda tacca della densita' di S3). LA DENSITA' DI S3 E'
+        // SUA (decisione dell'utente, 2026-12-02): non tocca quella della
+        // scena, la portata di H3 e R3, che passa intatta in H3; tornando in
+        // S3 le celle sono ancora divise in 3.
         m_mw->m_h3CurvatureSlider->setValue(MainWindow::h3CurvatureSliderFromRadius(6.0));
         m_mw->m_s3FogSlider->setValue(40);
         m_mw->m_latticeCheck->setChecked(true);
+        const double sceneDensity = gl->sceneLatticeDensity();
+        m_mw->m_latticeDensity->setValue(1);
         const double radiusS3 = gl->curvatureRadius();
         const double fogS3 = gl->sphericalFogDensity();
+        check(gl->sphericalLatticeSubdivisions() == 3 && std::abs(gl->sceneLatticeDensity() - sceneDensity) < 1e-12,
+              QStringLiteral("in S3 la densita' divide i cubi in %1 parti, la densita' della scena resta %2")
+                  .arg(gl->sphericalLatticeSubdivisions()).arg(gl->sceneLatticeDensity()));
         {
             m_mw->switchSceneSpace(Space::SpaceH3);
             wait(300);
@@ -12559,6 +12568,11 @@ void ScenarioTest::runSceneSwitchScenarios()
                       && gl->sceneLattice() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,5}"),
                   QStringLiteral("S3 -> H3: la scena e' H3, la camera dov'era (scarto %1), il reticolo ora {4,3,5}, "
                                  "niente Fog").arg(g, 0, 'g', 3));
+            check(std::abs(gl->sceneLatticeDensity() - sceneDensity) < 1e-12 && m_mw->m_latticeDensity->maximum() == 100
+                      && m_mw->m_latticeDensity->value() == int(std::lround(sceneDensity * 100.0)),
+                  QStringLiteral("S3 -> H3: la densita' di H3 e' quella della scena (%1, cursore %2 su 0..%3), non le "
+                                 "parti di S3").arg(gl->sceneLatticeDensity()).arg(m_mw->m_latticeDensity->value())
+                      .arg(m_mw->m_latticeDensity->maximum()));
         }
         {
             m_mw->switchSceneSpace(Space::SpaceS3);
@@ -12567,10 +12581,13 @@ void ScenarioTest::runSceneSwitchScenarios()
             check(gl->sphericalSpace() && std::abs(gl->curvatureRadius() - radiusS3) < 1e-9
                       && std::abs(gl->sphericalFogDensity() - fogS3) < 1e-12 && m_mw->m_s3FogSlider->value() == 40
                       && gl->sceneLattice() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,3}")
-                      && g < 1e-4,
-                  QStringLiteral("H3 -> S3: tornano il raggio %1 e la nebbia %2 di S3, il reticolo {4,3,3}, la camera "
-                                 "dov'era (scarto %3)").arg(gl->curvatureRadius()).arg(gl->sphericalFogDensity())
-                      .arg(g, 0, 'g', 3));
+                      && gl->sphericalLatticeSubdivisions() == 3 && m_mw->m_latticeDensity->value() == 1
+                      && m_mw->m_latticeDensity->maximum() == 3
+                      && m_mw->m_latticeDensityValue->text() == QStringLiteral("3")
+                      && std::abs(gl->sceneLatticeDensity() - sceneDensity) < 1e-12 && g < 1e-4,
+                  QStringLiteral("H3 -> S3: tornano il raggio %1 e la nebbia %2 di S3, il reticolo {4,3,3} coi cubi "
+                                 "divisi in %3, la camera dov'era (scarto %4)").arg(gl->curvatureRadius())
+                      .arg(gl->sphericalFogDensity()).arg(gl->sphericalLatticeSubdivisions()).arg(g, 0, 'g', 3));
             shot(QStringLiteral("s3-lattice"));
         }
         {
@@ -12673,13 +12690,17 @@ void ScenarioTest::runSceneS3Scenarios()
     // 45 gradi), e il tubo passa per il centro dello schermo.
     {
         const S3::Matrix before = gl->curvedCamera();
+        // Acceso cosi' com'e': il default di una scena S3 e' il reticolo
+        // regolare, non diviso (la densita' della scena, la portata di H3 e
+        // R3, e' 1 e qui non conta).
         m_mw->m_latticeCheck->setChecked(true);
-        m_mw->m_latticeDensity->setValue(0);   // il reticolo regolare, non diviso
         const int seen = drawn(QStringLiteral("scene-s3-lattice.png"));
         check(gl->sceneLattice() && gl->sceneLatticeShown() && gl->m_latticeDrawn == 64
-                  && gl->m_latticeVerticesDrawn == 32 && seen > 1000,
-              QStringLiteral("reticolo acceso: 32 spigoli e 16 vertici con le due immagini (%1 e %2 istanze), "
-                             "si vede (%3 punti, scene-s3-lattice.png)")
+                  && gl->m_latticeVerticesDrawn == 32 && seen > 1000 && gl->sphericalLatticeSubdivisions() == 1
+                  && m_mw->m_latticeDensity->value() == 0 && m_mw->m_latticeDensityValue->text() == QStringLiteral("1"),
+              QStringLiteral("reticolo acceso: il {4,3,3} regolare (densita' %1, %2 parti), 32 spigoli e 16 vertici "
+                             "con le due immagini (%3 e %4 istanze), si vede (%5 punti, scene-s3-lattice.png)")
+                  .arg(m_mw->m_latticeDensity->value()).arg(gl->sphericalLatticeSubdivisions())
                   .arg(gl->m_latticeDrawn).arg(gl->m_latticeVerticesDrawn).arg(seen));
         gl->m_s3Camera = S3::rotation({0.0, 1.0, 0.0}, M_PI / 4.0);
         const int centre = drawn(QStringLiteral("scene-s3-lattice-centre.png"));
@@ -12706,9 +12727,13 @@ void ScenarioTest::runSceneS3Scenarios()
         // spigoli del reticolo regolare, a densita' piena le celle divise
         // (S3::regularLattice, contato in spherical-test). Due istanze per
         // spigolo. I dodecaedri non si dividono: la densita' e' spenta.
-        struct Tiling { int cells; const char *symbol; int edges; int densest; };
-        const Tiling tilings[] = {{8, "{4,3,3}", 32, 8288}, {24, "{3,4,3}", 96, 12000},
-                                  {120, "{5,3,3}", 1200, 1200}, {600, "{3,3,5}", 720, 16560}};
+        // LA DENSITA' E' DI S3 (decisione dell'utente, 2026-12-02): il cursore
+        // ha una tacca per livello (cubi 1 3 5 7, ottaedri 1..5, tetraedri
+        // 1..3) e non tocca la densita' della scena, la portata di H3 e R3.
+        const double sceneDensity = gl->sceneLatticeDensity();
+        struct Tiling { int cells; const char *symbol; int edges; int densest; int levels; };
+        const Tiling tilings[] = {{8, "{4,3,3}", 32, 8288, 4}, {24, "{3,4,3}", 96, 12000, 5},
+                                  {120, "{5,3,3}", 1200, 1200, 1}, {600, "{3,3,5}", 720, 16560, 3}};
         for (const Tiling &t : tilings) {
             const int row = m_mw->m_latticeCells->findData(t.cells);
             m_mw->m_latticeCells->setCurrentIndex(row);
@@ -12716,27 +12741,56 @@ void ScenarioTest::runSceneS3Scenarios()
             m_mw->m_latticeDensity->setValue(0);
             const int sparse = drawn(QStringLiteral("scene-s3-lattice-%1.png").arg(t.cells));
             const int sparseEdges = gl->m_latticeDrawn / 2;
-            m_mw->m_latticeDensity->setValue(100);
+            const int levels = m_mw->m_latticeDensity->maximum() + 1;
+            m_mw->m_latticeDensity->setValue(m_mw->m_latticeDensity->maximum());
             const int dense = drawn(QStringLiteral("scene-s3-lattice-%1-dense.png").arg(t.cells));
             const int denseEdges = gl->m_latticeDrawn / 2;
             const bool divides = t.cells != 120;
             const int top = GLWidget::sphericalLatticeMaxSubdivisions(gl->sphericalLatticeTiling());
-            // I cubi solo in parti dispari: a densita' 0.4 (2.4 parti) 3, non 2.
+            // I cubi solo in parti dispari: la seconda tacca e' 3, non 2.
             bool odd = true;
             if (t.cells == 8) {
-                m_mw->m_latticeDensity->setValue(40);
+                m_mw->m_latticeDensity->setValue(1);
                 odd = gl->sphericalLatticeSubdivisions() == 3;
-                m_mw->m_latticeDensity->setValue(100);
+                m_mw->m_latticeDensity->setValue(m_mw->m_latticeDensity->maximum());
             }
             check(odd && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice ") + QLatin1String(t.symbol)
                       && S3::tilingCells(gl->sphericalLatticeTiling()) == t.cells && sparseEdges == t.edges
-                      && denseEdges == t.densest
+                      && denseEdges == t.densest && levels == t.levels
                       && m_mw->m_latticeDensityRow->isEnabled() == divides
                       && m_mw->m_latticeDensityValue->text() == QString::number(top)
+                      && std::abs(gl->sceneLatticeDensity() - sceneDensity) < 1e-12
                       && gl->m_latticeVerticesDrawn % 2 == 0 && sparse > 1000 && dense > 1000,
-                  QStringLiteral("%1 celle %2: %3 spigoli, con la densita' piena divisi in %4 parti, %5 spigoli "
-                                 "(scene-s3-lattice-%1.png, -dense.png)")
-                      .arg(t.cells).arg(QLatin1String(t.symbol)).arg(sparseEdges).arg(top).arg(denseEdges));
+                  QStringLiteral("%1 celle %2: %3 spigoli; %4 tacche di densita', all'ultima divisi in %5 parti, %6 "
+                                 "spigoli; la densita' della scena resta %7 (scene-s3-lattice-%1.png, -dense.png)")
+                      .arg(t.cells).arg(QLatin1String(t.symbol)).arg(sparseEdges).arg(levels).arg(top)
+                      .arg(denseEdges).arg(gl->sceneLatticeDensity()));
+        }
+        // LA RICHIESTA RESTA cambiando celle: 3 parti nei tetraedri, poi nei
+        // cubi 3, negli ottaedri 3; 4 negli ottaedri, nei cubi 3 (dispari, per
+        // difetto), di nuovo negli ottaedri 4.
+        {
+            const auto chooseCells = [&](int cells) {
+                const int row = m_mw->m_latticeCells->findData(cells);
+                m_mw->m_latticeCells->setCurrentIndex(row);
+                emit m_mw->m_latticeCells->activated(row);
+                return gl->sphericalLatticeSubdivisions();
+            };
+            chooseCells(600);
+            m_mw->m_latticeDensity->setValue(2);
+            const int tetra = gl->sphericalLatticeSubdivisions();
+            const int cubes = chooseCells(8);
+            const int octa = chooseCells(24);
+            m_mw->m_latticeDensity->setValue(3);
+            const int octa4 = gl->sphericalLatticeSubdivisions();
+            const int cubesOdd = chooseCells(8);
+            const int cubesSlider = m_mw->m_latticeDensity->value();
+            const int octaBack = chooseCells(24);
+            check(tetra == 3 && cubes == 3 && octa == 3 && octa4 == 4 && cubesOdd == 3 && cubesSlider == 1
+                      && octaBack == 4,
+                  QStringLiteral("cambiando celle la densita' di S3 resta: tetraedri %1 parti, cubi %2, ottaedri %3; "
+                                 "ottaedri %4, cubi %5 (tacca %6), di nuovo ottaedri %7")
+                      .arg(tetra).arg(cubes).arg(octa).arg(octa4).arg(cubesOdd).arg(cubesSlider).arg(octaBack));
         }
         // Di nuovo il {4,3,3}, non diviso, per il resto della sezione.
         m_mw->m_latticeCells->setCurrentIndex(0);
@@ -12980,6 +13034,7 @@ void ScenarioTest::runSceneS3Scenarios()
             m_mw->m_latticeCells->setCurrentIndex(row);
             emit m_mw->m_latticeCells->activated(row);
         }
+        m_mw->m_latticeDensity->setValue(1);   // gli ottaedri divisi in 2
         const S3::Matrix cam = gl->curvedCamera();
         const double radius = gl->curvatureRadius();
         PresetSerializer::MotionRunState run;
@@ -12991,8 +13046,9 @@ void ScenarioTest::runSceneS3Scenarios()
                   && std::abs(s3.value(QStringLiteral("fog")).toDouble() - fog) < 1e-12
                   && s3.value(QStringLiteral("lattice")).toBool()
                   && std::abs(s3.value(QStringLiteral("latticeThickness")).toDouble() - thickness) < 1e-12
-                  && s3.value(QStringLiteral("latticeCells")).toInt() == 24,
-              QStringLiteral("Save: space S3, raggio, camera, nebbia e reticolo nel blocco s3"));
+                  && s3.value(QStringLiteral("latticeCells")).toInt() == 24
+                  && s3.value(QStringLiteral("latticeSubdivisions")).toInt() == 2,
+              QStringLiteral("Save: space S3, raggio, camera, nebbia e reticolo (celle e parti) nel blocco s3"));
         const QString path = m_outDir + QStringLiteral("/scene-s3.json");
         {
             QFile f(path);
@@ -13014,7 +13070,8 @@ void ScenarioTest::runSceneS3Scenarios()
                   && gl->sceneLattice() && m_mw->m_latticeCheck->isChecked()
                   && std::abs(gl->sceneLatticeThickness() - thickness) < 1e-12
                   && gl->sphericalLatticeTiling() == S3::Tiling::Octahedra24
-                  && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {3,4,3}"),
+                  && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {3,4,3}")
+                  && gl->sphericalLatticeSubdivisions() == 2 && m_mw->m_latticeDensity->value() == 1,
               QStringLiteral("la scena S3 riaperta: spazio, oggetto, raggio, camera (scarto %1), nebbia (%2) e reticolo")
                   .arg(worst).arg(gl->sphericalFogDensity()));
         drawn(QStringLiteral("scene-s3-reopened.png"));

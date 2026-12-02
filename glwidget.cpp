@@ -6024,9 +6024,10 @@ void GLWidget::setSphericalSpace(bool on)
     // ...ed e' la camera a cui la riporta il RESET View (curvedStartCamera).
     m_s3StartCamera = m_s3Camera;
     m_s3StartRadiiPerSceneUnit = m_s3RadiiPerSceneUnit;
-    // ...dalla nebbia di default e dal {4,3,3}.
+    // ...dalla nebbia di default e dal {4,3,3} regolare, non diviso.
     m_s3FogDensity = kS3DefaultFogDensity;
     m_s3Tiling = S3::Tiling::Cubes8;
+    m_s3Subdivisions = 1;
     update();
 }
 
@@ -7273,17 +7274,37 @@ int GLWidget::sphericalLatticeMaxSubdivisions(S3::Tiling tiling)
     return 1;
 }
 
-int GLWidget::sphericalLatticeSubdivisions() const
+void GLWidget::setSphericalLatticeSubdivisions(int subdivisions)
 {
-    // La densita' della scena (da 0 a 1, la stessa di H3 e R3) sulle
-    // suddivisioni, da 1 al massimo del reticolo. I CUBI SOLO IN PARTI
-    // DISPARI: con n pari i piani per il centro della cella sono pareti, e gli
-    // assi della scena, dove sta e guarda la camera d'avvio, sono spigoli (la
-    // camera finiva dentro un tubo).
-    const int top = sphericalLatticeMaxSubdivisions(m_s3Tiling);
-    if (m_s3Tiling == S3::Tiling::Cubes8)
-        return 1 + 2 * int(std::lround(m_sceneLatticeDensity * double(top - 1) / 2.0));
-    return 1 + int(std::lround(m_sceneLatticeDensity * double(top - 1)));
+    // La richiesta, entro il massimo di tutti i reticoli (i cubi).
+    subdivisions = std::clamp(subdivisions, 1, sphericalLatticeMaxSubdivisions(S3::Tiling::Cubes8));
+    if (subdivisions == m_s3Subdivisions) return;
+    m_s3Subdivisions = subdivisions;
+    update();
+}
+
+int GLWidget::sphericalLatticeSubdivisionsFor(S3::Tiling tiling, int subdivisions)
+{
+    // Entro il massimo del reticolo; i cubi in parti dispari, per difetto.
+    const int n = std::clamp(subdivisions, 1, sphericalLatticeMaxSubdivisions(tiling));
+    return (tiling == S3::Tiling::Cubes8 && n % 2 == 0) ? n - 1 : n;
+}
+
+int GLWidget::sphericalLatticeLevels(S3::Tiling tiling)
+{
+    return sphericalLatticeLevelOf(tiling, sphericalLatticeMaxSubdivisions(tiling)) + 1;
+}
+
+int GLWidget::sphericalLatticeSubdivisionsAtLevel(S3::Tiling tiling, int level)
+{
+    const int k = std::clamp(level, 0, sphericalLatticeLevels(tiling) - 1);
+    return tiling == S3::Tiling::Cubes8 ? 2 * k + 1 : k + 1;
+}
+
+int GLWidget::sphericalLatticeLevelOf(S3::Tiling tiling, int subdivisions)
+{
+    const int n = sphericalLatticeSubdivisionsFor(tiling, subdivisions);
+    return tiling == S3::Tiling::Cubes8 ? (n - 1) / 2 : n - 1;
 }
 
 const GLWidget::SphericalLatticePiece &GLWidget::sphericalLatticePiece()

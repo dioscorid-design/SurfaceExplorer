@@ -2155,10 +2155,12 @@ private:
     QLabel *m_s3FogValue = nullptr;
     static double s3FogDensityFromSlider(int v);
     static int s3FogSliderFromDensity(double density);
-    // IL PANNELLO DEL RETICOLO DELLA SCENA, visibile in H3 ({4,3,5}) e nelle
-    // scene 3D ({4,3,4}): la casella (GLWidget::setSceneLattice), poi una riga
-    // ciascuno per densita' (0..100 -> setSceneLatticeDensity; accanto la
-    // distanza raggiunta, in raggi in H3, in unita' della scena in R3),
+    // IL PANNELLO DEL RETICOLO DELLA SCENA, visibile in H3 ({4,3,5}), in S3 e
+    // nelle scene 3D ({4,3,4}): la casella (GLWidget::setSceneLattice), in S3
+    // le celle, poi una riga ciascuno per densita' (0..100 ->
+    // setSceneLatticeDensity; accanto la distanza raggiunta, in raggi in H3, in
+    // unita' della scena in R3; in S3 una tacca per livello ->
+    // setSphericalLatticeSubdivisions, accanto le parti),
     // spessore dei tubi (latticeThicknessFromSlider -> setSceneLatticeThickness;
     // accanto quello disegnato, in unita' della scena), in R3 il lato
     // (latticeSideFromSlider -> setFlatLatticeSide) e colore. Le righe accese
@@ -2205,7 +2207,8 @@ private:
     // IL RAGGIO DI CURVATURA MESSO DA PARTE uscendo da H3 col cambio di spazio
     // (switchSceneSpace; il reticolo no, e' della scena e passa con lei).
     // Rientrando torna; vuoto = il default. Dura quanto la scena: lo svuota
-    // setSceneSpace(None). Lo stesso per S3, col raggio e la nebbia.
+    // setSceneSpace(None). Lo stesso per S3, col raggio, la nebbia, le celle
+    // del reticolo e le loro parti (la densita' di S3).
     QJsonObject m_h3SceneMemory;
     QJsonObject m_s3SceneMemory;
     static double h3CurvatureRadiusFromSlider(int v);

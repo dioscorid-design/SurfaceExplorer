@@ -811,11 +811,12 @@ QString MainWindow::sceneRefusesCurved(SceneSpace space) const
 // scrive lo spazio. Non passa da se' la camera, che negli spazi curvi e'
 // un'isometria: la porta GLWidget (cameraPlacement, carryCameraTo), con
 // quella d'apertura del RESET View. Lo stato di uno spazio curvo (raggio; in
-// S3 la nebbia) uscendo resta da parte e rientrando torna (m_h3SceneMemory,
-// m_s3SceneMemory); il reticolo e' della scena e passa. Entrare in H3 o in S3
-// ha le regole delle loro scene (sceneRefusesCurved; in S3 niente ray
-// marching). Il 4D resta fuori: ha regole sue (la P, il ray marching), e i
-// suoi oggetti negli altri spazi non entrerebbero.
+// S3 la nebbia, le celle del reticolo e le loro parti) uscendo resta da parte
+// e rientrando torna (m_h3SceneMemory, m_s3SceneMemory); il resto del reticolo
+// e' della scena e passa. Entrare in H3 o in S3 ha le regole delle loro scene
+// (sceneRefusesCurved; in S3 niente ray marching). Il 4D resta fuori: ha
+// regole sue (la P, il ray marching), e i suoi oggetti negli altri spazi non
+// entrerebbero.
 void MainWindow::switchSceneSpace(SceneSpace space)
 {
     GLWidget *gl = ui->glWidget;
@@ -863,7 +864,9 @@ void MainWindow::switchSceneSpace(SceneSpace space)
                                                       : GLWidget::framingPlacement(m_startFraming);
     // IL RETICOLO E' DELLA SCENA (decisione dell'utente, 2026-11-16): acceso,
     // densita', spessore e colore passano allo spazio nuovo, {4,3,5} in H3,
-    // {4,3,3} in S3 e {4,3,4} in R3.
+    // quello scelto in S3 e {4,3,4} in R3. La densita' della scena e' la
+    // portata di H3 e R3; quella di S3 (in quante parti si dividono le celle)
+    // e' sua, e resta da parte con le celle (decisione dell'utente, 2026-12-02).
     const bool lattice = gl->sceneLattice();
     const double latticeDensity = gl->sceneLatticeDensity();
     const double latticeThickness = gl->sceneLatticeThickness();
@@ -877,6 +880,7 @@ void MainWindow::switchSceneSpace(SceneSpace space)
         if (from == SceneSpace::SpaceS3) {
             state[QStringLiteral("fog")] = gl->sphericalFogDensity();
             state[QStringLiteral("latticeCells")] = S3::tilingCells(gl->sphericalLatticeTiling());
+            state[QStringLiteral("latticeSubdivisions")] = gl->sphericalLatticeSubdivisions();
             m_s3SceneMemory = state;
         } else {
             m_h3SceneMemory = state;
@@ -1891,7 +1895,14 @@ void MainWindow::setupObjectsDock()
     });
     connect(m_latticeDensity, &QSlider::valueChanged, this, [this](int v) {
         if (m_refreshingObjects) return;
-        ui->glWidget->setSceneLatticeDensity(v / 100.0);
+        // In S3 una tacca per livello, la densita' di S3; altrove la portata,
+        // la densita' della scena.
+        GLWidget *gl = ui->glWidget;
+        if (m_sceneSpace == SceneSpace::SpaceS3)
+            gl->setSphericalLatticeSubdivisions(
+                GLWidget::sphericalLatticeSubdivisionsAtLevel(gl->sphericalLatticeTiling(), v));
+        else
+            gl->setSceneLatticeDensity(v / 100.0);
         refreshLatticeControls();
         m_sceneObjectsChanged = true;
     });
@@ -2041,9 +2052,10 @@ void MainWindow::refreshLatticeControls()
 {
     if (!m_latticePanel || !ui->glWidget) return;
     GLWidget *gl = ui->glWidget;
-    // In H3 il {4,3,5}, in S3 il {4,3,3}, in una scena 3D il {4,3,4}: le
-    // impostazioni sono le stesse (della scena), il lato solo in R3, la
-    // densita' non in S3 (il reticolo e' finito, si disegna tutto).
+    // In H3 il {4,3,5}, in S3 uno dei quattro regolari (Cells), in una scena
+    // 3D il {4,3,4}: acceso, spessore e colore sono della scena, il lato solo
+    // in R3. La densita' in H3 e R3 e' la portata (della scena), in S3 in
+    // quante parti si dividono le celle (di S3, un livello per tacca).
     const bool h3 = m_sceneSpace == SceneSpace::SpaceH3;
     const bool s3 = m_sceneSpace == SceneSpace::SpaceS3;
     const bool flat = m_sceneSpace == SceneSpace::Space3D;
@@ -2079,13 +2091,24 @@ void MainWindow::refreshLatticeControls()
     const QSignalBlocker thicknessBlocker(m_latticeThickness);
     const QSignalBlocker sideBlocker(m_latticeSide);
     m_latticeCheck->setChecked(on);
-    m_latticeDensity->setValue(int(std::lround(gl->sceneLatticeDensity() * 100.0)));
+    // Il cursore della densita': in S3 una tacca per livello del reticolo
+    // scelto (GLWidget::sphericalLatticeLevels), altrove 0..100.
+    const S3::Tiling tiling = gl->sphericalLatticeTiling();
+    if (s3) {
+        m_latticeDensity->setRange(0, GLWidget::sphericalLatticeLevels(tiling) - 1);
+        m_latticeDensity->setPageStep(1);
+        m_latticeDensity->setValue(GLWidget::sphericalLatticeLevelOf(tiling, gl->sphericalLatticeSubdivisions()));
+    } else {
+        m_latticeDensity->setRange(0, 100);
+        m_latticeDensity->setPageStep(10);
+        m_latticeDensity->setValue(int(std::lround(gl->sceneLatticeDensity() * 100.0)));
+    }
     // In S3 il menu delle celle, e la densita' le divide: i dodecaedri no.
     const QSignalBlocker cellsBlocker(m_latticeCells);
     m_latticeCellsRow->setVisible(s3);
     m_latticeCellsRow->setEnabled(on);
-    if (s3) m_latticeCells->setCurrentIndex(m_latticeCells->findData(S3::tilingCells(gl->sphericalLatticeTiling())));
-    const bool s3Divides = S3::tilingSubdivides(gl->sphericalLatticeTiling());
+    if (s3) m_latticeCells->setCurrentIndex(m_latticeCells->findData(S3::tilingCells(tiling)));
+    const bool s3Divides = S3::tilingSubdivides(tiling);
     m_latticeDensityRow->setEnabled(on && (!s3 || s3Divides));
     // La distanza raggiunta, in raggi in H3 e in unita' della scena in R3:
     // solo col reticolo acceso (chiederla genera il pezzo, che a reticolo
@@ -2101,10 +2124,12 @@ void MainWindow::refreshLatticeControls()
              ? QStringLiteral("Dodecahedra can't be divided into smaller dodecahedra: the 120-cell is drawn as it is. "
                               "It is already the tiling with the smallest cells.")
         : s3 ? QStringLiteral("Lattice density: into how many parts each edge of the cells is divided, from 1 (the "
-                              "regular tiling) to %1. Cubes become smaller cubes (in odd numbers of parts, so that "
-                              "no edge runs along the axes of the scene, where the camera starts); tetrahedra and "
-                              "octahedra become smaller tetrahedra and octahedra. The new walls are great spheres.")
-                   .arg(GLWidget::sphericalLatticeMaxSubdivisions(gl->sphericalLatticeTiling()))
+                              "regular tiling, leftmost) to %1; the number on the right. Cubes become smaller cubes "
+                              "(in odd numbers of parts, so that no edge runs along the axes of the scene, where the "
+                              "camera starts); tetrahedra and octahedra become smaller tetrahedra and octahedra. The "
+                              "new walls are great spheres. It belongs to S³: switching space keeps it for when you "
+                              "come back.")
+                   .arg(GLWidget::sphericalLatticeMaxSubdivisions(tiling))
         : h3 ? QStringLiteral("Lattice density: how far the lattice reaches, in radii of curvature from the centre of "
                               "the cube around the camera (in Orthogonal, the central cube). Leftmost, that cube alone.")
              : QStringLiteral("Lattice density: how far the lattice reaches, in scene units from the centre of the cube "
@@ -2119,9 +2144,13 @@ void MainWindow::refreshLatticeControls()
                                                             : gl->sceneLatticeThickness(), 'f', 3));
     m_latticeThicknessRow->setToolTip(
         !on  ? QStringLiteral("Turn the Lattice on to choose its thickness.")
-        : h3 || s3 ? QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5. Changing "
+        : h3 ? QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5. Changing "
                               "the radius of curvature leaves it as it is, except that a tube never exceeds 0.3 radii of "
                               "curvature, or it would close the cubes: the number on the right is the radius actually drawn.")
+        : s3 ? QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5. Changing "
+                              "the radius of curvature leaves it as it is, except that a tube never exceeds 0.3 radii of "
+                              "curvature, nor a fifth of the shortest edge drawn (smaller cells, thinner tubes), or it "
+                              "would close the cells: the number on the right is the radius actually drawn.")
              : QStringLiteral("Lattice thickness: the radius of the tubes, in scene units, from 0.005 to 0.5."));
     // Il lato, solo in R3 (in H3 lo fissa la geometria).
     m_latticeSideRow->setVisible(flat);
@@ -2210,8 +2239,10 @@ void MainWindow::applySphericalSceneJson(const QJsonObject &s3)
     if (s3.contains(QStringLiteral("fog")))
         gl->setSphericalFogDensity(s3.value(QStringLiteral("fog")).toDouble());
     // Il reticolo, con le chiavi di H3: senza, i default (resetSceneLattice);
-    // quale dei quattro, dalle sue celle (senza: il {4,3,3}).
+    // quale dei quattro, dalle sue celle (senza: il {4,3,3}), e in quante
+    // parti se ne dividono gli spigoli (senza: 1, il reticolo regolare).
     gl->setSphericalLatticeTiling(s3TilingFromCells(s3.value(QStringLiteral("latticeCells")).toInt(8)));
+    gl->setSphericalLatticeSubdivisions(s3.value(QStringLiteral("latticeSubdivisions")).toInt(1));
     gl->setSceneLattice(s3.value(QStringLiteral("lattice")).toBool(false));
     gl->setSceneLatticeDensity(qBound(0.0, s3.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
     gl->setSceneLatticeThickness(s3.value(QStringLiteral("latticeThickness"))
@@ -2234,13 +2265,15 @@ QJsonObject MainWindow::sphericalSceneJson() const
         for (int j = 0; j < 4; ++j) camera.append(c.m[i][j]);
     spherical["camera"] = camera;
     spherical["fog"] = gl->sphericalFogDensity();
-    // Il reticolo {4,3,3}, con le chiavi di H3 (la densita' e' della scena:
-    // in S3 non conta, ma il cambio di spazio la porta con se').
+    // Il reticolo, con le chiavi di H3. latticeDensity e' la densita' della
+    // scena, la portata di H3 e R3: in S3 non conta, ma il cambio di spazio la
+    // porta con se'. Quella di S3 sono le celle e le loro parti.
     spherical["lattice"] = gl->sceneLattice();
     spherical["latticeDensity"] = gl->sceneLatticeDensity();
     spherical["latticeColor"] = gl->sceneLatticeColor().name();
     spherical["latticeThickness"] = gl->sceneLatticeThickness();
     spherical["latticeCells"] = S3::tilingCells(gl->sphericalLatticeTiling());
+    spherical["latticeSubdivisions"] = gl->sphericalLatticeSubdivisions();
     return spherical;
 }
 
