@@ -2155,6 +2155,9 @@ private:
     QLabel *m_s3FogValue = nullptr;
     static double s3FogDensityFromSlider(int v);
     static int s3FogSliderFromDensity(double density);
+    // La riga: visibile in S3, accesa solo da dentro (Perspective), col
+    // valore della scena e il tooltip della vista.
+    void refreshFogControls();
     // IL PANNELLO DEL RETICOLO DELLA SCENA, visibile in H3 ({4,3,5}), in S3 e
     // nelle scene 3D ({4,3,4}): la casella (GLWidget::setSceneLattice), in S3
     // le celle, poi una riga ciascuno per densita' (0..100 ->

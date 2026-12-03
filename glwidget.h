@@ -1628,7 +1628,10 @@ public:
     // Lo stesso in S3, con lo stesso tetto: la camera al centro di una cella
     // dista 0.96 raggi dagli spigoli (atan sqrt 2).
     // In S3 il tetto e' anche un quinto dello spigolo piu' corto del
-    // reticolo disegnato: con le celle divise i tubi non le chiudono.
+    // reticolo disegnato: con le celle divise i tubi non le chiudono. Non e'
+    // una semplice lettura: lo spigolo viene dal reticolo, che si genera
+    // (sphericalLatticePiece) se celle o parti sono cambiate; per questo non
+    // e' const, e il dock lo chiede solo a reticolo acceso.
     double sphericalLatticeTubeRadius();
     double sphericalLatticeEffectiveThickness() { return sphericalLatticeTubeRadius() / m_s3RadiiPerSceneUnit; }
     double hyperbolicLatticeReach();

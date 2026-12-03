@@ -1657,10 +1657,11 @@ void MainWindow::updateProjectionButtonText()
             "moves it, and Shift with the left button slides the sphere from one ball to the other."));
     }
 
-    // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init):
-    // in Ortho gli slider FOV si spengono.
-    // In H3 la distanza raggiunta dal reticolo dipende dalla proiezione.
+    // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init).
+    // In H3 la distanza raggiunta dal reticolo dipende dalla proiezione; in S3
+    // la nebbia c'e' solo da dentro.
     refreshLatticeControls();
+    refreshFogControls();
 }
 
 

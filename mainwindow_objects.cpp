@@ -592,7 +592,7 @@ void MainWindow::setSceneSpace(SceneSpace space)
             "positions and sizes in scene units.")
             .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic")));
     }
-    if (m_s3FogRow) m_s3FogRow->setVisible(space == SceneSpace::SpaceS3);
+    refreshFogControls();
     updateProjectionButtonText();   // il tooltip delle tre viste di S3
     // Il pannello del reticolo dello spazio nuovo: nascosto fuori dalle scene
     // e nel 4D, il suo reticolo in 3D, H3 e S3.
@@ -1776,12 +1776,7 @@ void MainWindow::setupObjectsDock()
     m_s3FogValue->setMinimumWidth(m_s3FogValue->fontMetrics().horizontalAdvance(QStringLiteral("00.00")));
     m_s3FogValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     fogRow->addWidget(m_s3FogValue);
-    m_s3FogRow->setToolTip(QStringLiteral(
-        "Fog of the spherical space, in the background colour. In S³ there is no sky: every ray of "
-        "light comes back to the camera, so what is far away along the ray fades into the fog. The "
-        "second image of each object, seen the other way round the great circle, is veiled more than "
-        "the direct one. The value is how much fog per radius of curvature; 0 = no fog."));
-    m_s3FogRow->setVisible(false);
+    m_s3FogRow->setVisible(false);   // stato e tooltip: refreshFogControls
     lay->addWidget(m_s3FogRow);
     // IL RETICOLO DELLA SCENA (non dell'oggetto): il {4,3,5} in H3, le sue
     // pareti, e il {4,3,4} in una scena 3D (richiesta dell'utente,
@@ -2126,11 +2121,17 @@ void MainWindow::refreshLatticeControls()
     m_latticeThickness->setValue(latticeSliderFromThickness(gl->sceneLatticeThickness()));
     m_latticeThicknessRow->setEnabled(on);
     // Accanto il livello disegnato (lo spessore effettivo / 0.005, almeno 1):
-    // lo stesso del cursore, salvo il tetto in raggi degli spazi curvi.
-    const double drawnThickness = h3   ? gl->hyperbolicLatticeEffectiveThickness()
-                                : s3 ? gl->sphericalLatticeEffectiveThickness()
-                                     : gl->sceneLatticeThickness();
-    m_latticeThicknessValue->setText(!on ? QString() : QString::number(latticeSliderFromThickness(drawnThickness)));
+    // lo stesso del cursore, salvo il tetto in raggi degli spazi curvi. Solo
+    // col reticolo acceso: in S3 il tetto viene dallo spigolo piu' corto, e
+    // chiederlo genera il reticolo, che a reticolo spento non serve.
+    if (!on) {
+        m_latticeThicknessValue->clear();
+    } else {
+        const double drawnThickness = h3   ? gl->hyperbolicLatticeEffectiveThickness()
+                                    : s3 ? gl->sphericalLatticeEffectiveThickness()
+                                         : gl->sceneLatticeThickness();
+        m_latticeThicknessValue->setText(QString::number(latticeSliderFromThickness(drawnThickness)));
+    }
     const QString thicknessScale = QStringLiteral(
         "Lattice thickness: the radius of the tubes, from 1, the thinnest and the default (0.005 scene units, drawn as "
         "fine lines), to 100 (0.5), in steps of 0.005 scene units.");
@@ -2285,6 +2286,34 @@ int MainWindow::s3FogSliderFromDensity(double density)
     return qBound(0, int(std::lround(100.0 * density / GLWidget::kS3MaxFogDensity)), 100);
 }
 
+// LA RIGA DELLA NEBBIA: visibile nelle scene S3, accesa solo nella vista da
+// dentro (Perspective). Da fuori (Stereographic, Orthogonal) non c'e' un
+// raggio di luce lungo cui la luce si perda, e la nebbia non c'e'
+// (surface.frag, sphericalFog): la riga spenta lo dice, come gli altri
+// comandi che in una vista non fanno niente. Da setSceneSpace,
+// refreshObjectsUi e a ogni cambio di proiezione (updateProjectionButtonText).
+void MainWindow::refreshFogControls()
+{
+    GLWidget *gl = ui->glWidget;
+    if (!m_s3FogRow || !gl) return;
+    m_s3FogRow->setVisible(m_sceneSpace == SceneSpace::SpaceS3);
+    const bool inside = gl->curvedView() == GLWidget::CurvedView::Inside;
+    m_s3FogRow->setEnabled(inside);
+    const QString about = QStringLiteral(
+        "Fog of the spherical space, in the background colour. In S³ there is no sky: every ray of "
+        "light comes back to the camera, so what is far away along the ray fades into the fog. The "
+        "second image of each object, seen the other way round the great circle, is veiled more than "
+        "the direct one. The value is how much fog per radius of curvature; 0 = no fog.");
+    m_s3FogRow->setToolTip(inside ? about
+                                  : about + QStringLiteral("\n\nOnly in the view from inside (Projection: Perspective): "
+                                                           "seen from outside, in Stereographic and Orthogonal, there "
+                                                           "is no fog."));
+    // Il valore a segnali fermi: allinearlo non e' un gesto dell'utente.
+    const QSignalBlocker blocker(m_s3FogSlider);
+    m_s3FogSlider->setValue(s3FogSliderFromDensity(gl->sphericalFogDensity()));
+    m_s3FogValue->setText(QString::number(s3FogDensityFromSlider(m_s3FogSlider->value()), 'f', 2));
+}
+
 double MainWindow::h3CurvatureRadiusFromSlider(int v)
 {
     return 0.5 * std::pow(10.0, double(v) / 100.0);   // 0 -> 0.5, 100 -> 5, 200 -> 50
@@ -2436,11 +2465,7 @@ void MainWindow::refreshObjectsUi()
         const double radius = gl->curvatureRadius();
         m_h3CurvatureValue->setText(QString::number(radius, 'f', radius < 10.0 ? 2 : 1));
     }
-    if (m_s3FogRow) {
-        m_s3FogRow->setVisible(m_sceneSpace == SceneSpace::SpaceS3);
-        m_s3FogSlider->setValue(s3FogSliderFromDensity(gl->sphericalFogDensity()));
-        m_s3FogValue->setText(QString::number(s3FogDensityFromSlider(m_s3FogSlider->value()), 'f', 2));
-    }
+    refreshFogControls();
     if (m_btnObjectSelector) {
         const QString name = QFontMetrics(m_btnObjectSelector->font())
                                  .elidedText(nameOf(selected), Qt::ElideRight, 110);

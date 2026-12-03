@@ -12928,6 +12928,28 @@ void ScenarioTest::runSceneS3Scenarios()
         check(off > 0.0 && on / off > 0.55 && on / off < 0.9,
               QStringLiteral("nebbia di default: l'immagine diretta a ~1 raggio si stacca dallo sfondo %1 volte "
                              "quanto senza (scene-s3-fog.png)").arg(off > 0.0 ? on / off : 0.0));
+        // LA NEBBIA SOLO DA DENTRO: col tasto Projection vero, da Perspective
+        // a Stereographic, Orthogonal e di nuovo Perspective. La riga Fog e'
+        // accesa solo in Perspective, e spenta il tooltip dice perche'; la
+        // densita' resta quella.
+        {
+            const double density = gl->sphericalFogDensity();
+            bool ok = gl->projectionMode == GLWidget::Perspective4D && m_mw->m_s3FogRow->isEnabled()
+                      && !m_mw->m_s3FogRow->toolTip().contains(QLatin1String("Only in the view from inside"));
+            QStringList seen;
+            for (int i = 0; i < 3; ++i) {
+                m_mw->m_btnProjection->click();
+                wait(100);
+                const bool inside = gl->projectionMode == GLWidget::Perspective4D;
+                const bool enabled = m_mw->m_s3FogRow->isEnabled();
+                const bool says = m_mw->m_s3FogRow->toolTip().contains(QLatin1String("Only in the view from inside"));
+                ok = ok && enabled == inside && says == !inside;
+                seen << QStringLiteral("%1 %2").arg(m_mw->m_btnProjection->text(), enabled ? "on" : "off");
+            }
+            check(ok && gl->projectionMode == GLWidget::Perspective4D && gl->sphericalFogDensity() == density,
+                  QStringLiteral("riga Fog accesa solo da dentro, col tooltip che lo dice da fuori (%1), la densita' "
+                                 "resta %2").arg(seen.join(QStringLiteral(", "))).arg(gl->sphericalFogDensity()));
+        }
         // LO SFONDO NON SI DIPINGE: in S3 ogni raggio finisce nella nebbia.
         // Con lo sfondo a texture acceso l'angolo resta del colore di fondo, e
         // i radio della forma sono spenti.
@@ -13611,6 +13633,58 @@ void ScenarioTest::runSceneH3Scenarios()
         check(std::abs(distance() - d0) < 1e-9 && H3::distance(before, camera()) > 0.1,
               QStringLiteral("trascinamento: la camera gira attorno al centro (spostata di %1)")
                   .arg(H3::distance(before, camera())));
+    }
+    // MAIUSCOLE + TRASCINAMENTO, col mouse vero, come in S3 (scene-s3): la
+    // camera gira su se stessa, resta dov'e' e guarda altrove (60 e 25 pixel
+    // a 0.3 gradi: ~19.5 gradi). Anche nella vista da fuori, dove gira la
+    // palla come il trascinamento semplice (della camera conta
+    // l'orientamento), ma la camera non si sposta.
+    {
+        const auto drag = [&](Qt::KeyboardModifiers mods) {
+            const QPointF a(gl->width() / 2.0, gl->height() / 2.0), b = a + QPointF(60.0, 25.0);
+            QMouseEvent press(QEvent::MouseButtonPress, a, gl->mapToGlobal(a), Qt::LeftButton, Qt::LeftButton, mods);
+            QCoreApplication::sendEvent(gl, &press);
+            for (int i = 1; i <= 6; ++i) {
+                const QPointF p = a + (b - a) * (i / 6.0);
+                QMouseEvent move(QEvent::MouseMove, p, gl->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, mods);
+                QCoreApplication::sendEvent(gl, &move);
+                wait(20);
+            }
+            QMouseEvent release(QEvent::MouseButtonRelease, b, gl->mapToGlobal(b), Qt::LeftButton, Qt::NoButton, mods);
+            QCoreApplication::sendEvent(gl, &release);
+            wait(200);
+        };
+        // Il giro fra due camere nello stesso punto: l'angolo della rotazione
+        // c0^-1 c1, che lascia ferma l'origine.
+        const auto turnAngle = [](const H3::Matrix &c0, const H3::Matrix &c1) {
+            const H3::Matrix r = H3::inverse(c0) * c1;
+            const double trace = r.m[0][0] + r.m[1][1] + r.m[2][2];
+            return qRadiansToDegrees(std::acos(std::clamp((trace - 1.0) / 2.0, -1.0, 1.0)));
+        };
+        m_mw->selectSceneObject(0);
+        // La camera di prima, rimessa alla fine: le prove dopo la vogliono
+        // rivolta verso il centro.
+        const H3::Matrix saved = gl->hyperbolicCamera();
+        for (const int projection : { 1, 0 }) {
+            gl->setProjectionMode(projection);
+            wait(200);
+            const H3::Matrix c0 = gl->hyperbolicCamera();
+            const H3::Vec4 where = camera();
+            drag(Qt::ShiftModifier);
+            const double moved = H3::distance(where, camera());
+            const double turned = turnAngle(c0, gl->hyperbolicCamera());
+            check(moved < 1e-9 && std::abs(turned - 19.5) < 1.0,
+                  QStringLiteral("%1, Maiuscole + trascinamento: la camera gira su se stessa (spostata di %2, girata "
+                                 "di %3 gradi)")
+                      .arg(projection == 1 ? "da dentro" : "da fuori").arg(moved).arg(turned));
+            drag(Qt::NoModifier);
+            check(H3::distance(where, camera()) > 0.1,
+                  QStringLiteral("%1, senza Maiuscole lo stesso gesto sposta la camera attorno al centro (di %2)")
+                      .arg(projection == 1 ? "da dentro" : "da fuori").arg(H3::distance(where, camera())));
+        }
+        gl->setProjectionMode(1);
+        gl->m_h3Camera = saved;
+        wait(200);
     }
 
     // Tasti del dock 3D: Left trasla di lato, Roll gira senza spostare.
