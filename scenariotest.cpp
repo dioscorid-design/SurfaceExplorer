@@ -13231,6 +13231,74 @@ void ScenarioTest::runSceneS3Scenarios()
                       .arg(right.first).arg(right.second).arg(seen.first).arg(seen.second).arg(left.first)
                       .arg(left.second));
         }
+        // IL WIREFRAME SPESSO NELLE CATTURE (le strisce di triangoli,
+        // GLWidget::prepareWireQuads): come le linee native, anche nell'altra
+        // immagine (da dentro) e nella palla di destra (Orthogonal). Prima le
+        // strisce usavano le istanze per i segmenti e disegnavano la sola
+        // immagine diretta e la sola palla di sinistra. Il toro in wireframe,
+        // senza nebbia; la cattura a 1 pixel (linee native) e a 3 (strisce).
+        {
+            m_mw->selectSceneObject(1);
+            const bool wasPhong = m_mw->ui->radioPhong->isChecked();
+            const bool wasBasic = m_mw->ui->radioBasic->isChecked();
+            m_mw->ui->radioWF->click();
+            const double fog = gl->sphericalFogDensity();
+            gl->setSphericalFogDensity(0.0);
+            const S3::Matrix camera = gl->m_s3Camera;
+            const int projectionBefore = int(gl->projectionMode);
+            const QSize size(1200, 600);
+            const auto capture = [&](int width, const QString &file) {
+                gl->setCaptureLineWidth(width);
+                gl->beginHiResCapture(size.width(), size.height());
+                const QImage im = gl->getFrameForVideo(size.width(), size.height(), true).convertToFormat(QImage::Format_RGB32);
+                gl->setCaptureLineWidth(1);
+                gl->endHiResCapture();
+                im.save(m_outDir + QLatin1Char('/') + file);
+                return im;
+            };
+            // I punti di linea (diversi dallo sfondo, l'angolo) in una meta'
+            // dell'immagine: 0 la sinistra, 1 la destra, -1 tutta.
+            const auto ink = [](const QImage &im, int half) {
+                const QRgb bg = im.pixel(1, 1);
+                int n = 0;
+                const int x0 = half == 1 ? im.width() / 2 : 0, x1 = half == 0 ? im.width() / 2 : im.width();
+                for (int y = 0; y < im.height(); y += 2)
+                    for (int x = x0; x < x1; x += 2) {
+                        const QRgb p = im.pixel(x, y);
+                        if (std::abs(qRed(p) - qRed(bg)) + std::abs(qGreen(p) - qGreen(bg)) + std::abs(qBlue(p) - qBlue(bg)) > 30)
+                            ++n;
+                    }
+                return n;
+            };
+            // Da dentro, la camera girata: davanti c'e' l'altra immagine del toro.
+            gl->setObjectPosition(QVector3D());
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            gl->m_s3Camera = start * S3::rotation({0.0, 1.0, 0.0}, M_PI);
+            wait(300);
+            const int behindNative = ink(capture(1, QStringLiteral("scene-s3-wire-behind-native.png")), -1);
+            const int behindThick = ink(capture(3, QStringLiteral("scene-s3-wire-behind-thick.png")), -1);
+            gl->m_s3Camera = camera;
+            // Orthogonal, il toro all'antipodo lungo x: nella palla di destra.
+            gl->setProjectionMode(GLWidget::Ortho4D);
+            gl->setObjectPosition(QVector3D(float(M_PI * gl->curvatureRadius()), 0.0f, 0.0f));
+            wait(300);
+            const QImage chartNative = capture(1, QStringLiteral("scene-s3-wire-chart-native.png"));
+            const QImage chartThick = capture(3, QStringLiteral("scene-s3-wire-chart-thick.png"));
+            gl->setObjectPosition(QVector3D());
+            gl->setProjectionMode(projectionBefore);
+            gl->setSphericalFogDensity(fog);
+            if (wasPhong) m_mw->ui->radioPhong->click();
+            else if (wasBasic) m_mw->ui->radioBasic->click();
+            m_mw->selectSceneObject(1);
+            wait(200);
+            const int rightNative = ink(chartNative, 1), rightThick = ink(chartThick, 1);
+            check(behindNative > 200 && behindThick > behindNative && rightNative > 200 && rightThick > rightNative
+                      && ink(chartThick, 0) == 0,
+                  QStringLiteral("wireframe spesso nelle catture: l'altra immagine del toro (%1 punti di linea a 1 "
+                                 "pixel, %2 a 3) e la palla di destra (%3 e %4, nessuno a sinistra: %5); "
+                                 "scene-s3-wire-*.png")
+                      .arg(behindNative).arg(behindThick).arg(rightNative).arg(rightThick).arg(ink(chartThick, 0)));
+        }
         // ZOOM E PAN DELLA CARTA, COME UNA MAPPA (decisione dell'utente,
         // 2026-12-02; prima la rotella spostava la camera senza che si vedesse
         // niente e il destro non faceva nulla). Il toro al centro della scena,

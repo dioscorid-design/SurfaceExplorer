@@ -329,6 +329,10 @@ struct SurfaceObject
     QRhiGraphicsPipeline *wireQuadPipeline = nullptr;
     QRhiGraphicsPipeline *wireQuadDepthPipeline = nullptr;   // la passata di profondita'
     int wireQuadSerial = -1;
+    // I segmenti, e quante copie: una per immagine di S3 (le due immagini da
+    // dentro, le due palle nella carta ortogonale), una sola altrove.
+    int wireQuadSegments = 0;
+    int wireQuadImages = 1;
     std::vector<unsigned int> wireframeIndices;
     bool wireframeNeedsUpdate = true;
     int wireframeIndexCount = 0;

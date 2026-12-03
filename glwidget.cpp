@@ -9195,18 +9195,28 @@ void GLWidget::prepareWireQuads(SurfaceObject &o, QRhiResourceUpdateBatch *resou
         }
     }
 
-    // Le istanze: i due estremi di ogni segmento.
+    // Le istanze: i due estremi di ogni segmento. In S3 una copia dei
+    // segmenti per immagine (objectImageCount: le due immagini da dentro, le
+    // due palle nella carta ortogonale), con l'immagine nella z degli
+    // estremi, che nella griglia parametrica vale 0 (surface.vert,
+    // sphericalImage). Prima le strisce disegnavano la sola immagine diretta
+    // e la sola palla di sinistra: l'istanza e' il segmento, non l'immagine.
     const std::vector<Vertex> &vertices = o.engine->getVertices();
     const size_t segments = o.wireframeIndices.size() / 2;
+    const quint32 images = objectImageCount(o);
     std::vector<float> data;
-    data.reserve(segments * 8);
-    for (size_t k = 0; k < segments; ++k) {
-        for (int e = 0; e < 2; ++e) {
-            const unsigned int i = o.wireframeIndices[2 * k + e];
-            const QVector4D p = i < vertices.size() ? vertices[i].position : QVector4D();
-            data.insert(data.end(), { p.x(), p.y(), p.z(), p.w() });
+    data.reserve(segments * 8 * images);
+    for (quint32 image = 0; image < images; ++image) {
+        for (size_t k = 0; k < segments; ++k) {
+            for (int e = 0; e < 2; ++e) {
+                const unsigned int i = o.wireframeIndices[2 * k + e];
+                const QVector4D p = i < vertices.size() ? vertices[i].position : QVector4D();
+                data.insert(data.end(), { p.x(), p.y(), float(image), p.w() });
+            }
         }
     }
+    o.wireQuadSegments = int(segments);
+    o.wireQuadImages = int(images);
     const quint32 bytes = quint32(data.size() * sizeof(float));
     if (!o.wireQuadVbo || o.wireQuadVbo->size() < bytes) {
         delete o.wireQuadVbo;

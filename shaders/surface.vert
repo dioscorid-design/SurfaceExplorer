@@ -6,6 +6,9 @@
 // e' una istanza con i due estremi (i vertici della griglia, come nel buffer della
 // superficie) e il vertice li legge da qui. Gli altri attributi non servono al
 // wireframe: restano variabili locali, cosi' il resto dello shader non cambia.
+// La z degli estremi, che nella griglia parametrica vale 0 e qui non si legge
+// come coordinata, porta l'immagine di S3 (sphericalImage): una copia dei
+// segmenti per immagine (GLWidget::prepareWireQuads).
 layout(location = 0) in vec4 wireA;
 layout(location = 1) in vec4 wireB;
 vec4 vertex;
@@ -361,8 +364,9 @@ void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
 float sphericalImage() {
 #ifdef HAS_WIRE_QUAD
     // Le strisce del wireframe delle catture usano le istanze per i segmenti:
-    // li' la sola immagine diretta.
-    return 0.0;
+    // l'immagine (o la palla) la porta il segmento, nella z dei suoi estremi
+    // (GLWidget::prepareWireQuads).
+    return wireA.z;
 #else
     return float(gl_InstanceIndex & 1);
 #endif

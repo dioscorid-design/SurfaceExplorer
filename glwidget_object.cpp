@@ -1249,15 +1249,20 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
     if (anyWireframe && linesPhase) {
         if (m_captureLineWidth > 1 && o.wireQuadPipeline && o.wireQuadVbo && o.wireQuadSerial == m_captureSerial
             && o.wireframeIndexCount > 0) {
-            // Cattura di un'immagine: strisce di triangoli, una istanza per segmento.
+            // Cattura di un'immagine: strisce di triangoli, una istanza per
+            // segmento; in S3 una copia dei segmenti per immagine, una dopo
+            // l'altra (prepareWireQuads).
             cb->setGraphicsPipeline(phase == DrawPhase::LinesDepth ? o.wireQuadDepthPipeline : o.wireQuadPipeline);
             cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
             auto drawSegments = [&](int firstSegment, int segments, int meshIndex) {
                 const QRhiCommandBuffer::DynamicOffset ofs(0, meshIndex * o.uboBlockStride);
                 cb->setShaderResources(srb, 1, &ofs);
-                const QRhiCommandBuffer::VertexInput inst(o.wireQuadVbo, quint32(firstSegment) * 8 * sizeof(float));
-                cb->setVertexInput(0, 1, &inst);
-                cb->draw(6, segments);
+                for (int image = 0; image < o.wireQuadImages; ++image) {
+                    const quint32 first = quint32(image * o.wireQuadSegments + firstSegment);
+                    const QRhiCommandBuffer::VertexInput inst(o.wireQuadVbo, first * 8 * sizeof(float));
+                    cb->setVertexInput(0, 1, &inst);
+                    cb->draw(6, segments);
+                }
             };
             if (o.wireframeRanges.size() <= 1) {
                 drawSegments(0, o.wireframeIndexCount / 2, 0);
