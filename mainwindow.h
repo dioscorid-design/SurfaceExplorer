@@ -2158,6 +2158,12 @@ private:
     // La riga: visibile in S3, accesa solo da dentro (Perspective), col
     // valore della scena e il tooltip della vista.
     void refreshFogControls();
+    // La texture dello sfondo nel dock Render quando la vista passa fra
+    // "si dipinge" e "non si dipinge" (in S3 solo in Orthogonal,
+    // GLWidget::backgroundTextureDrawable); m_bgTextureDrawableShown e' la
+    // condizione che il dock mostra.
+    void refreshBackgroundTextureControls();
+    bool m_bgTextureDrawableShown = true;
     // IL PANNELLO DEL RETICOLO DELLA SCENA, visibile in H3 ({4,3,5}), in S3 e
     // nelle scene 3D ({4,3,4}): la casella (GLWidget::setSceneLattice), in S3
     // le celle, poi una riga ciascuno per densita' (0..100 ->

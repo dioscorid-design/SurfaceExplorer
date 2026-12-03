@@ -929,9 +929,11 @@ void MainWindow::onApplyTextureScriptClicked()
         ui->glWidget->setBackgroundTextureEnabled(true);
         refreshTextureCheckbox();
 
-        // I picker Colore servono solo se lo script di sfondo usa quel colore (indipendenti).
-        bool bgCol1 = code.contains("u_col1");
-        bool bgCol2 = code.contains("u_col2");
+        // I picker Colore servono solo se lo script di sfondo usa quel colore
+        // (indipendenti) e lo sfondo si vede (in S3 solo in Orthogonal).
+        const bool bgShown = targetTextureOn();
+        bool bgCol1 = bgShown && code.contains("u_col1");
+        bool bgCol2 = bgShown && code.contains("u_col2");
         ui->radioTexColor1->setEnabled(bgCol1);
         ui->radioTexColor2->setEnabled(bgCol2);
         if ((bgCol1 || bgCol2) && !ui->radioTexColor1->isChecked() && !ui->radioTexColor2->isChecked()) {

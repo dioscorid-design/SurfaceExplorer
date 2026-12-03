@@ -1107,7 +1107,22 @@ public:
     // La forma con cui lo sfondo si disegna: in una scena H3 sempre la
     // palla di Poincare', il cielo vero di H3 (il bordo all'infinito visto dalla
     // camera); la scelta dell'utente resta in m_bgSkyMode e torna fuori da H3.
-    int effectiveBackgroundSkyMode() const { return m_hyperbolic ? int(BgPoincare) : m_bgSkyMode; }
+    // In S3 (dove lo sfondo si dipinge, la carta ortogonale) la scelta
+    // dell'utente, salvo la palla di Poincare', che e' il cielo di H3: li' Sphere.
+    int effectiveBackgroundSkyMode() const {
+        if (m_hyperbolic) return int(BgPoincare);
+        if (m_spherical && m_bgSkyMode == BgPoincare) return int(BgSphere);
+        return m_bgSkyMode;
+    }
+    // LO SFONDO A TEXTURE SI DIPINGE nella vista di adesso (decisione
+    // dell'utente, 2026-12-03): ovunque, salvo in S3 da dentro (Perspective) e
+    // nella stereografica. Da dentro ogni raggio torna alla camera e finisce
+    // nella nebbia; la stereografica porta S3 su tutto lo spazio, e non resta
+    // un fuori per un fondale. Nella carta ortogonale si dipinge dietro le due
+    // palle, con la forma scelta, e gira con la carta (curvedSkyRotation). La
+    // texture resta accesa e si salva: altrove non si vede, e il dock la mostra
+    // spenta (MainWindow::targetTextureOn).
+    bool backgroundTextureDrawable() const { return !m_spherical || sphericalChartView(); }
     // Stato GLOBALE della texture di superficie (quello che le parti senza
     // texture propria ereditano).
     bool isTextureEnabled() const { return m_obj->textureEnabled; }

@@ -2371,7 +2371,8 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             if (effectiveBackgroundSkyMode() != BgFixed && !m_isFlatView) {
                 // In H3 la camera e' m_h3Camera, e il cielo e' il bordo all'infinito
                 // del mondo: l'orientamento trasportato nel centro della scena.
-                // (In S3 lo sfondo non si dipinge: la nebbia, nel render pass.)
+                // In S3 (solo nella carta ortogonale) lo stesso: il cielo dietro
+                // le palle gira con la carta.
                 QMatrix4x4 viewRotInv;
                 viewRotInv.rotate(skyTurnBack);
                 QMatrix4x4 viewRot = m_view;
@@ -2551,10 +2552,12 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             drawFlatObject(*m_obj, cb, outputSize);
         }
     } else {
-        // IN S3 LO SFONDO NON SI DIPINGE: non c'e' un infinito, ogni raggio
-        // torna alla camera e si perde nella nebbia (surface.frag,
-        // sphericalFog), che ha il colore di fondo, quello del clear qui sopra.
-        if (m_useBackgroundTexture && !m_spherical) {
+        // IN S3 LO SFONDO SI DIPINGE SOLO NELLA CARTA ORTOGONALE
+        // (backgroundTextureDrawable): da dentro non c'e' un infinito, ogni
+        // raggio torna alla camera e si perde nella nebbia (surface.frag,
+        // sphericalFog), che ha il colore di fondo, quello del clear qui sopra;
+        // la stereografica copre tutto lo spazio.
+        if (m_useBackgroundTexture && backgroundTextureDrawable()) {
             if (!m_bgPipeline) rebuildBackgroundShader(!m_bgIsScript, m_bgScriptCode);
             if (m_bgPipeline && m_bgVbo) {
                 cb->setGraphicsPipeline(m_bgPipeline);

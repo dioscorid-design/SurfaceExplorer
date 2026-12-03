@@ -1659,9 +1659,11 @@ void MainWindow::updateProjectionButtonText()
 
     // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init).
     // In H3 la distanza raggiunta dal reticolo dipende dalla proiezione; in S3
-    // la nebbia c'e' solo da dentro.
+    // la nebbia c'e' solo da dentro, e la texture dello sfondo solo in
+    // Orthogonal.
     refreshLatticeControls();
     refreshFogControls();
+    refreshBackgroundTextureControls();
 }
 
 

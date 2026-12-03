@@ -160,7 +160,8 @@ void MainWindow::setupRendererDock()
                 updateScriptButtonText();
             }
 
-            bool bgTexActive = ui->glWidget->isBackgroundTextureEnabled();
+            // Accesa e dipinta nella vista di adesso (in S3 solo in Orthogonal).
+            bool bgTexActive = targetTextureOn();
             refreshTextureCheckbox();   // etichetta, abilitazione e spunta dello sfondo
 
             // Surface resta cliccabile anche in editing sfondo: la coppia Surface/Background
