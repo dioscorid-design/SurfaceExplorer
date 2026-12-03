@@ -59,6 +59,7 @@ Matrix scale4Matrix(const Matrix &m, double s)
     return r;
 }
 Vec3 sub(const Vec3 &a, const Vec3 &b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+Vec3 add3(const Vec3 &a, const Vec3 &b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 double dot3(const Vec3 &a, const Vec3 &b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 double len3(const Vec3 &v) { return std::sqrt(dot3(v, v)); }
 Vec3 normalized(const Vec3 &v) { return mul(v, 1.0 / len3(v)); }
@@ -731,6 +732,361 @@ void testShaderFormulas()
                  "all'asse su S3, normale tangente (scarto %.1e)", tubeDistance, tubeNormal));
 }
 
+// IL RAY MARCHING IN S3 (raymarch_template.txt, ramo SPHERICAL), rifatto qui
+// in double con gli stessi passi: chi cambia lo shader cambia anche questa
+// copia. La posa e' quella delle mesh (ShaderPose): M = u_mMatrix, V =
+// u_mvMatrix; sigma = |colonna 0 di M|, raggi per unita' del modello. Il
+// pixel e' un cerchio di S3, X(theta) = E0 + E1 cos theta + E2 sin theta,
+// theta = theta0 + omega t (omega = sigma / raggio del cerchio).
+constexpr double kChartBallCentre = 1.1;   // GLWidget::kS3ChartBallCentre
+struct RmRay {
+    const ShaderPose *pose;
+    int view;          // 1 da dentro, 2 stereografica, 0 carta ortogonale
+    double sigma;
+    double minv[3][3];
+    Vec3 d;            // da dentro: g_s3Dir
+    Vec4 A0, A1, A2;   // V^T E0, V^T E1, V^T E2
+    double theta0, omega;
+};
+Vec4 transposedApply(const Matrix &m, const Vec4 &v)
+{
+    return {m.m[0][0] * v.x + m.m[1][0] * v.y + m.m[2][0] * v.z + m.m[3][0] * v.w,
+            m.m[0][1] * v.x + m.m[1][1] * v.y + m.m[2][1] * v.z + m.m[3][1] * v.w,
+            m.m[0][2] * v.x + m.m[1][2] * v.y + m.m[2][2] * v.z + m.m[3][2] * v.w,
+            m.m[0][3] * v.x + m.m[1][3] * v.y + m.m[2][3] * v.z + m.m[3][3] * v.w};
+}
+void rmPose(RmRay &ray, const ShaderPose &pose)
+{
+    ray.pose = &pose;
+    const double (&m)[3][3] = pose.local;
+    ray.sigma = std::sqrt(m[0][0] * m[0][0] + m[1][0] * m[1][0] + m[2][0] * m[2][0]);
+    // L'inversa di rotazione per scala: la trasposta divisa per sigma^2.
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) ray.minv[i][j] = m[j][i] / (ray.sigma * ray.sigma);
+}
+void rmCircle(RmRay &ray, const Vec4 &E0, const Vec4 &E1, const Vec4 &E2, double radius, double theta0)
+{
+    ray.A0 = transposedApply(ray.pose->view, E0);
+    ray.A1 = transposedApply(ray.pose->view, E1);
+    ray.A2 = transposedApply(ray.pose->view, E2);
+    ray.omega = ray.sigma / radius;
+    ray.theta0 = theta0;
+}
+// Da dentro, la direzione d del pixel; t = 0 alla camera (theta0 = near = 0).
+RmRay rmRay(const ShaderPose &pose, const Vec3 &d)
+{
+    RmRay ray;
+    rmPose(ray, pose);
+    ray.view = 1;
+    ray.d = d;
+    rmCircle(ray, {0.0, 0.0, 0.0, 0.0}, origin(), {d.x, d.y, d.z, 0.0}, 1.0, 0.0);
+    return ray;
+}
+// La stereografica: il pixel b della carta (theta0 = -pi: t = 0 all'infinito).
+RmRay rmRayStereo(const ShaderPose &pose, double bx, double by)
+{
+    RmRay ray;
+    rmPose(ray, pose);
+    ray.view = 2;
+    const double rho2 = bx * bx + by * by, c2 = 1.0 + rho2;
+    rmCircle(ray, {bx / c2, by / c2, 0.0, -rho2 / c2}, {bx / c2, by / c2, 0.0, 1.0 / c2},
+             {0.0, 0.0, -1.0 / std::sqrt(c2), 0.0}, 1.0 / std::sqrt(c2), -kPi);
+    return ray;
+}
+// La carta ortogonale: il pixel (sx, sy) della vista; false fuori dalle palle.
+bool rmRayChart(const ShaderPose &pose, double sx, double sy, RmRay &ray)
+{
+    rmPose(ray, pose);
+    ray.view = 0;
+    const bool right = sx > 0.0;
+    const double x = right ? kChartBallCentre - sx : sx + kChartBallCentre, y = sy;
+    const double h2 = 1.0 - x * x - y * y;
+    if (h2 <= 0.0) return false;
+    const double h = std::sqrt(h2);
+    rmCircle(ray, {x, y, 0.0, 0.0}, {0.0, 0.0, h, 0.0}, {0.0, 0.0, 0.0, right ? -h : h}, h, 0.0);
+    return true;
+}
+// s3RayAt: il punto del modello al parametro t; stepScale = sin r / r.
+Vec3 rmRayAt(const RmRay &ray, double t, double *stepScale = nullptr)
+{
+    const double theta = ray.theta0 + ray.omega * t;
+    const Vec4 q = add4(ray.A0, add4(scale4(ray.A1, std::cos(theta)), scale4(ray.A2, std::sin(theta))));
+    const double lq = len3(spatial(q));
+    const double r = std::atan2(lq, q.w);
+    const Vec3 dir = lq > 1e-12 ? mul(spatial(q), 1.0 / lq) : Vec3{0.0, 0.0, 1.0};
+    if (stepScale) *stepScale = r > 1e-4 ? std::sin(r) / r : 1.0;
+    return apply3(ray.minv, mul(dir, r));
+}
+// s3RayDistance (da dentro): la distanza lungo il raggio (0..2 pi) del punto p.
+double rmRayDistance(const RmRay &ray, const Vec3 &p)
+{
+    const Vec4 P = shaderPoint(*ray.pose, p);
+    double s = std::atan2(dot3(spatial(P), ray.d), P.w);
+    return s < 0.0 ? s + 2.0 * kPi : s;
+}
+Vec3 rmRotateTo(const Vec3 &x, const Vec3 &from, const Vec3 &to)
+{
+    const double c = dot3(from, to);
+    if (c > -0.9999) {
+        const Vec3 axis = cross(from, to);
+        const Vec3 cx = cross(axis, x);
+        const double k = dot3(axis, x) / (1.0 + c);
+        return {x.x * c + cx.x + axis.x * k, x.y * c + cx.y + axis.y * k, x.z * c + cx.z + axis.z * k};
+    }
+    const Vec3 u = normalized(std::abs(from.x) < 0.9 ? cross(from, {1.0, 0.0, 0.0}) : cross(from, {0.0, 1.0, 0.0}));
+    return sub(mul(u, 2.0 * dot3(u, x)), x);
+}
+// s3ShadingVectors: la normale nel riferimento di vista e luci (nc), e vista
+// e una luce negli assi del modello.
+Vec3 rmShadingNormal(const RmRay &ray, const Vec3 &p, const Vec3 &n)
+{
+    const Vec4 N = shaderNormal(*ray.pose, p, normalized(n));
+    const Vec4 P = shaderPoint(*ray.pose, p);
+    if (ray.view == 1) {
+        const double ss = dot3(spatial(P), ray.d), cs = P.w;
+        const double nd = dot3(spatial(N), ray.d);
+        const double a = nd * cs - N.w * ss;
+        return normalized(add3(sub(spatial(N), mul(ray.d, nd)), mul(ray.d, a)));
+    }
+    if (ray.view == 2) return normalized(sub(spatial(N), mul(spatial(P), N.w / (1.0 + P.w))));
+    const Vec3 raw = sub(mul(spatial(N), P.w), mul(spatial(P), N.w));
+    return normalized(P.w < 0.0 ? Vec3{raw.x, -raw.y, -raw.z} : raw);
+}
+void rmShading(const RmRay &ray, const Vec3 &p, const Vec3 &n, const Vec3 &light, Vec3 &viewM, Vec3 &lightM)
+{
+    const Vec3 nc = rmShadingNormal(ray, p, n);
+    const Vec3 viewV = ray.view == 1 ? mul(ray.d, -1.0) : Vec3{0.0, 0.0, 1.0};
+    viewM = rmRotateTo(viewV, nc, n);
+    lightM = rmRotateTo(light, nc, n);
+}
+
+void testRayMarching()
+{
+    // Pose a caso come in testShaderFormulas: rotazione, sigma fra 0.2 e 0.8,
+    // l'oggetto entro 2.5 raggi da chi guarda; meta' delle volte il centro
+    // oltre l'antipodo della camera.
+    const auto randomPose = []() {
+        ShaderPose pose;
+        const Matrix rot = rotation(randomDir(), uniform(-kPi, kPi));
+        const double sigma = uniform(0.2, 0.8);
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) pose.local[i][j] = sigma * rot.m[i][j];
+        pose.view = randomIsometry(2.5);
+        return pose;
+    };
+    // 1. IL RAGGIO RIPORTA IL PUNTO: un punto del modello mandato nella camera,
+    // poi riportato nel modello da s3RayAt lungo il raggio del suo pixel (la
+    // sua direzione d, alla distanza s) e lungo quello opposto (-d, 2 pi - s:
+    // l'altra immagine). s3RayDistance ridà s e 2 pi - s.
+    double back = 0.0, other = 0.0, distErr = 0.0;
+    for (int i = 0; i < 400; ++i) {
+        const ShaderPose pose = randomPose();
+        const Vec3 p = randomVec(2.0);
+        const Vec4 P = shaderPoint(pose, p);
+        const double lp = len3(spatial(P));
+        if (lp < 1e-3) continue;   // sulla camera o sul suo antipodo la direzione non c'e'
+        const Vec3 d = mul(spatial(P), 1.0 / lp);
+        const double s = std::atan2(lp, P.w);
+        const RmRay ray = rmRay(pose, d), rayOther = rmRay(pose, mul(d, -1.0));
+        back = std::max(back, diff3(rmRayAt(ray, s / ray.sigma), p));
+        other = std::max(other, diff3(rmRayAt(rayOther, (2.0 * kPi - s) / ray.sigma), p));
+        distErr = std::max({distErr, std::abs(rmRayDistance(ray, p) - s),
+                            std::abs(rmRayDistance(rayOther, p) - (2.0 * kPi - s))});
+    }
+    check(back < 1e-9 && other < 1e-9 && distErr < 1e-9,
+          format("ray marching in S3: il raggio riporta il punto nel modello (immagine diretta %.1e, l'altra %.1e "
+                 "unita' del modello), e la distanza lungo il raggio e' quella (%.1e)", back, other, distErr));
+
+    // 1b. DA FUORI. La stereografica: la retta del pixel b = (bx, by, -u)
+    // della carta x / (1 + w) e' il cerchio di S3 di rmRayStereo, con
+    // u = c tan(psi / 2), percorso a lunghezza d'arco psi / c; un punto del
+    // modello si ritrova al suo psi. La carta ortogonale: il pixel (x, y) della
+    // palla di sinistra (w >= 0) o di destra (specchiata, w < 0) e la mezza
+    // circonferenza di raggio h, phi = atan2(|w|, z); il punto si ritrova.
+    double onLine = 0.0, arcErr = 0.0, stereoBack = 0.0, chartBack = 0.0;
+    for (int i = 0; i < 400; ++i) {
+        const ShaderPose pose = randomPose();
+        const double bx = uniform(-1.5, 1.5), by = uniform(-1.5, 1.5);
+        const RmRay ray = rmRayStereo(pose, bx, by);
+        const double c = std::sqrt(1.0 + bx * bx + by * by);
+        const double psi = uniform(-3.0, 3.0), dpsi = 1e-6;
+        const auto X = [&](double ps) {
+            const Vec4 E0 = {bx / (c * c), by / (c * c), 0.0, -(c * c - 1.0) / (c * c)};
+            const Vec4 E1 = {bx / (c * c), by / (c * c), 0.0, 1.0 / (c * c)};
+            const Vec4 E2 = {0.0, 0.0, -1.0 / c, 0.0};
+            return add4(E0, add4(scale4(E1, std::cos(ps)), scale4(E2, std::sin(ps))));
+        };
+        const Vec4 x = X(psi);
+        const Vec3 chartPoint = mul(spatial(x), 1.0 / (1.0 + x.w));
+        onLine = std::max({onLine, std::abs(dot(x, x) - 1.0), std::abs(chartPoint.x - bx), std::abs(chartPoint.y - by),
+                           std::abs(-chartPoint.z - c * std::tan(0.5 * psi))});
+        arcErr = std::max(arcErr, std::abs(distance(X(psi), X(psi + dpsi)) - dpsi / c) / (dpsi / c));
+        // Il punto del modello: la sua carta, il suo psi, e indietro.
+        const Vec3 p = randomVec(2.0);
+        const Vec4 P = shaderPoint(pose, p);
+        if (P.w < -0.999) continue;   // vicino all'antipodo del centro la carta scappa all'infinito
+        const Vec3 b = mul(spatial(P), 1.0 / (1.0 + P.w));
+        const RmRay rp = rmRayStereo(pose, b.x, b.y);
+        const double cp = std::sqrt(1.0 + b.x * b.x + b.y * b.y);
+        const double psiP = 2.0 * std::atan(-b.z / cp);
+        stereoBack = std::max(stereoBack, diff3(rmRayAt(rp, (psiP + kPi) / rp.omega), p));
+        // La carta ortogonale: la palla del punto, il pixel e phi.
+        const bool right = P.w < 0.0;
+        const double sx = right ? kChartBallCentre - P.x : P.x - kChartBallCentre;
+        RmRay rc;
+        if (rmRayChart(pose, sx, P.y, rc)) {
+            const double phi = std::atan2(std::abs(P.w), P.z);
+            chartBack = std::max(chartBack, diff3(rmRayAt(rc, phi / rc.omega), p));
+        }
+    }
+    // u = c tan(psi / 2) arriva a ~20 con psi fino a 3: l'errore di onLine e' relativo a lui.
+    check(onLine < 1e-9 && arcErr < 1e-5 && stereoBack < 1e-8 && chartBack < 1e-8,
+          format("da fuori: la retta della stereografica e' il cerchio del raggio, a lunghezza d'arco (errori %.1e, "
+                 "%.1e); il raggio riporta il punto nel modello (stereografica %.1e, carta ortogonale %.1e)",
+                 onLine, arcErr, stereoBack, chartBack));
+
+    // 2. I PASSI: lungo il raggio il punto del modello si sposta al piu' di
+    // t r / sin r, il fattore di passo (RAY_STEP_SCALE) lo compensa.
+    double worstRatio = 0.0;
+    for (int i = 0; i < 400; ++i) {
+        const ShaderPose pose = randomPose();
+        const RmRay ray = rmRay(pose, randomDir());
+        const double t = uniform(0.0, 2.0 * kPi) / ray.sigma, dt = uniform(0.001, 0.05);
+        double k0 = 1.0, k1 = 1.0;
+        const Vec3 a = rmRayAt(ray, t, &k0), b = rmRayAt(ray, t + dt, &k1);
+        // Lontano dall'antipodo del centro dell'oggetto, dove il passo si annulla.
+        if (std::min(k0, k1) < 0.05) continue;
+        worstRatio = std::max(worstRatio, diff3(a, b) * std::min(k0, k1) / dt);
+    }
+    check(worstRatio <= 1.0 + 1e-3,
+          format("i passi del marcher: col fattore sin r / r il punto del modello si sposta al piu' del passo "
+                 "(rapporto massimo %.6f)", worstRatio));
+
+    // 3. LA PALLA DELL'OGGETTO (s3SetupRay): agli estremi della finestra
+    // s0 -/+ h la distanza dal centro dell'oggetto e' il raggio della palla.
+    double bound = 0.0;
+    int hits = 0;
+    for (int i = 0; i < 400; ++i) {
+        const ShaderPose pose = randomPose();
+        const Vec4 centre = pose.view * origin();
+        const double rho = uniform(0.1, 1.5);
+        // Un raggio verso un punto vicino al centro, cosi' che spesso la incontri.
+        const Vec4 near = translationTo(centre) * expAtOrigin(randomVec(1.5 * rho));
+        if (len3(spatial(near)) < 1e-6) continue;
+        const RmRay ray = rmRay(pose, normalized(spatial(near)));
+        // cos(distanza dal centro) = K0 + K1 cos s + K2 sin s (da dentro K0 = 0).
+        const double amp = std::hypot(ray.A1.w, ray.A2.w);
+        const double q = (std::cos(rho) - ray.A0.w) / amp;
+        if (!(q < 1.0 && q > -1.0)) continue;
+        double s0 = std::atan2(ray.A2.w, ray.A1.w);
+        if (s0 < 0.0) s0 += 2.0 * kPi;
+        const double h = std::acos(q);
+        for (double s : {s0 - h, s0 + h}) {
+            const Vec4 at = {std::sin(s) * ray.d.x, std::sin(s) * ray.d.y, std::sin(s) * ray.d.z, std::cos(s)};
+            bound = std::max(bound, std::abs(distance(at, centre) - rho));
+        }
+        ++hits;
+    }
+    check(bound < 1e-9 && hits > 100,
+          format("la palla dell'oggetto lungo il raggio: agli estremi della finestra la distanza dal centro e' il "
+                 "raggio della palla (errore %.1e su %d raggi)", bound, hits));
+
+    // 4. LA LUCE: il prodotto con n_model (il gradiente nel modello) dei
+    // vettori di s3ShadingVectors e' il coseno vero di S3 fra la normale della
+    // superficie e la luce della camera trasportata lungo il raggio (e la
+    // vista, la tangente del raggio verso la camera). La normale vera:
+    // perpendicolare alle immagini delle tangenti, con le differenze finite.
+    // Nell'immagine diretta e nell'altra.
+    double lightErr = 0.0;
+    const Vec3 lightCam = normalized({1.0, 1.5, 1.0});
+    for (int i = 0; i < 300; ++i) {
+        const ShaderPose pose = randomPose();
+        const Vec3 p = randomVec(2.0);
+        const Vec3 n = randomDir();
+        const Vec3 t1 = normalized(cross(n, randomDir()));
+        const Vec3 t2 = cross(n, t1);
+        const Vec4 P = shaderPoint(pose, p);
+        const double lp = len3(spatial(P));
+        if (lp < 1e-3) continue;
+        constexpr double eps = 1e-6;
+        const auto image = [&](const Vec3 &t) {
+            return scale4(add4(shaderPoint(pose, add3(p, mul(t, eps))), scale4(shaderPoint(pose, sub(p, mul(t, eps))), -1.0)),
+                          0.5 / eps);
+        };
+        const Vec4 a1 = image(t1), a2 = image(t2), an = image(n);
+        // La normale vera: an reso tangente in P e perpendicolare a a1, a2 (Gram-Schmidt in R4).
+        Vec4 N = add4(an, scale4(P, -dot(an, P)));
+        const Vec4 b1 = scale4(a1, 1.0 / std::sqrt(dot(a1, a1)));
+        Vec4 b2 = add4(a2, scale4(b1, -dot(a2, b1)));
+        b2 = scale4(b2, 1.0 / std::sqrt(dot(b2, b2)));
+        N = add4(N, scale4(b1, -dot(N, b1)));
+        N = add4(N, scale4(b2, -dot(N, b2)));
+        N = scale4(N, 1.0 / std::sqrt(dot(N, N)));
+        for (int img = 0; img < 2; ++img) {
+            const Vec3 d = mul(spatial(P), (img == 0 ? 1.0 : -1.0) / lp);
+            double s = std::atan2(dot3(spatial(P), d), P.w);
+            if (s < 0.0) s += 2.0 * kPi;
+            // La tangente del raggio in P, e la luce trasportata: la sua
+            // componente lungo d va sulla tangente, il resto resta.
+            const Vec4 T = {std::cos(s) * d.x, std::cos(s) * d.y, std::cos(s) * d.z, -std::sin(s)};
+            const double ld = dot3(lightCam, d);
+            const Vec3 lperp = sub(lightCam, mul(d, ld));
+            const Vec4 L = add4(scale4(T, ld), {lperp.x, lperp.y, lperp.z, 0.0});
+            const double cosLight = dot(N, L), cosView = -dot(N, T);
+            Vec3 viewM, lightM;
+            rmShading(rmRay(pose, d), p, n, lightCam, viewM, lightM);
+            lightErr = std::max({lightErr, std::abs(dot3(n, lightM) - cosLight), std::abs(dot3(n, viewM) - cosView)});
+        }
+    }
+    check(lightErr < 1e-6,
+          format("luce del ray marching in S3: i coseni con n_model sono quelli veri, nelle due immagini "
+                 "(errore %.1e)", lightErr));
+
+    // 5. DA FUORI la luce e' euclidea sulla carta: nc e' perpendicolare alle
+    // immagini delle tangenti nella carta (stereografica x / (1 + w); carta
+    // ortogonale xyz, specchiata nella palla destra) e dalla parte
+    // dell'immagine di n; i coseni con n_model sono quelli con nc.
+    double chartOff = 0.0, chartLight = 0.0;
+    int wrongSide = 0;
+    for (int i = 0; i < 300; ++i) {
+        const ShaderPose pose = randomPose();
+        const Vec3 p = randomVec(2.0);
+        const Vec3 n = randomDir();
+        const Vec3 t1 = normalized(cross(n, randomDir()));
+        const Vec3 t2 = cross(n, t1);
+        const Vec4 P = shaderPoint(pose, p);
+        for (int view : {2, 0}) {
+            if (view == 2 && P.w < -0.99) continue;
+            if (view == 0 && std::abs(P.w) < 0.05) continue;   // sul bordo della palla la carta si piega
+            const auto chart = [&](const Vec3 &q) {
+                const Vec4 Q = shaderPoint(pose, q);
+                if (view == 2) return mul(spatial(Q), 1.0 / (1.0 + Q.w));
+                // La palla di P (vicino a P il segno di w non cambia).
+                return P.w < 0.0 ? Vec3{kChartBallCentre - Q.x, Q.y, Q.z} : Vec3{Q.x - kChartBallCentre, Q.y, Q.z};
+            };
+            constexpr double eps = 1e-6;
+            const auto image = [&](const Vec3 &t) {
+                return mul(sub(chart(add3(p, mul(t, eps))), chart(sub(p, mul(t, eps)))), 0.5 / eps);
+            };
+            RmRay ray;
+            rmPose(ray, pose);
+            ray.view = view;
+            const Vec3 nc = rmShadingNormal(ray, p, n);
+            const Vec3 a1 = image(t1), a2 = image(t2), an = image(n);
+            chartOff = std::max({chartOff, std::abs(dot3(nc, a1)) / len3(a1), std::abs(dot3(nc, a2)) / len3(a2)});
+            if (dot3(nc, an) <= 0.0) ++wrongSide;
+            Vec3 viewM, lightM;
+            rmShading(ray, p, n, lightCam, viewM, lightM);
+            chartLight = std::max({chartLight, std::abs(dot3(n, lightM) - dot3(nc, lightCam)),
+                                   std::abs(dot3(n, viewM) - nc.z)});
+        }
+    }
+    check(chartOff < 1e-6 && chartLight < 1e-9 && wrongSide == 0,
+          format("luce da fuori: la normale della carta e' perpendicolare alla superficie (coseno %.1e), dalla parte "
+                 "di n (%d al contrario, palla destra compresa), e i coseni con n_model sono i suoi (%.1e)",
+                 chartOff, wrongSide, chartLight));
+}
+
 void testRenormalization()
 {
     double before = 0.0, after = 0.0, moved = 0.0;
@@ -787,6 +1143,7 @@ int main()
     testHoneycomb();
     testRegularLattices();
     testShaderFormulas();
+    testRayMarching();
     testRenormalization();
     std::printf("\nesito: %s\n", g_failures == 0 ? "tutte le verifiche passate"
                                                  : format("%d verifiche FALLITE", g_failures).c_str());

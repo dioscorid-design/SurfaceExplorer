@@ -1742,17 +1742,18 @@ public:
         return m_hyperbolic && (o.engineMode == ModeParametric || o.engineMode == ModeImplicit);
     }
     // L'oggetto e' disegnato in S3 (shader con SPHERICAL, posa di
-    // sphericalObjectMatrices): le mesh; il ray marching in S3 non c'e' ancora
-    // (MainWindow non lo fa entrare).
+    // sphericalObjectMatrices): le mesh nel vertex shader, il ray marching nel
+    // suo fragment (raymarch_template.txt, s3RayAt), con le stesse matrici.
     bool sphericalObject(const SurfaceObject &o) const {
-        return m_spherical && o.engineMode == ModeParametric;
+        return m_spherical && (o.engineMode == ModeParametric || o.engineMode == ModeImplicit);
     }
-    // LA DOPPIA IMMAGINE DI S3: quante istanze ha ogni draw dell'oggetto, 2 in
+    // LA DOPPIA IMMAGINE DI S3: quante istanze ha ogni draw di una mesh, 2 in
     // prospettiva (l'istanza 1 e' la luce che fa l'altro arco del cerchio
     // massimo, surface.vert, sphericalImage) e nella carta ortogonale (le due
-    // palle), 1 altrove.
+    // palle), 1 altrove. Il ray marching una: il suo raggio fa il giro intero.
     quint32 objectImageCount(const SurfaceObject &o) const {
-        return (sphericalObject(o) && !m_isFlatView && curvedView() != CurvedView::OutsideBall) ? 2u : 1u;
+        return (sphericalObject(o) && o.engineMode == ModeParametric && !m_isFlatView
+                && curvedView() != CurvedView::OutsideBall) ? 2u : 1u;
     }
     // Il trascinamento col mouse o col dito gira il mondo (non un oggetto).
     // Anche con un oggetto fisso selezionato: ai gesti risponde come l'ambiente.

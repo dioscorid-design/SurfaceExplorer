@@ -782,12 +782,9 @@ QString MainWindow::sceneRefusesCurved(SceneSpace space) const
     // porta la chiave "space".
     for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
         const QString name = m_objectSessions[k].name;
-        // In S3 il ray marching non c'e' ancora (GLWidget::sphericalObject).
-        if (spherical && gl->objectRayMarching(k))
-            return QStringLiteral("%1 is a ray marching shape: a spherical scene takes no ray marching yet.").arg(name);
         if (gl->objectUsesCrossSection(k))
-            return QStringLiteral("%1 is a cross section: a slice of a 4D shape has no meaning in hyperbolic "
-                                  "space.").arg(name);
+            return QStringLiteral("%1 is a cross section: a slice of a 4D shape has no meaning in %2 "
+                                  "space.").arg(name, spaceName);
         const QString path = m_objectSessions[k].libraryPath;
         const LibraryItem *item = m_libraryManager.getSurfaceByPath(path);
         if (!item) item = m_libraryManager.getMotionByPath(path);
@@ -1056,16 +1053,11 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     // un'ipersuperficie di R4 a una quota p non ha un senso geometrico in H3,
     // che non sta in R4. Un oggetto gia' in scena non ci diventa: il cambio di
     // sotto-tab esce dalla scena (resetScene -> resetToSingleObject).
-    // In S3 il ray marching non c'e' ancora (GLWidget::sphericalObject): niente.
-    if (m_sceneSpace == SceneSpace::SpaceS3 && d->isImplicitMode) {
+    // In S3 lo stesso (GLWidget::sphericalObject, dal 2026-12-03).
+    if (sceneSpaceCurved() && d->isImplicitMode && d->usesCrossSection) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
-            QStringLiteral("Ray marching shapes can't be added to a spherical scene yet: add a parametric shape."));
-        return;
-    }
-    if (m_sceneSpace == SceneSpace::SpaceH3 && d->isImplicitMode && d->usesCrossSection) {
-        QMessageBox::information(this, QStringLiteral("Add to Scene"),
-            QStringLiteral("Cross sections cannot be added to a hyperbolic scene: a slice of a 4D shape has no "
-                           "meaning in hyperbolic space. Add a 3D ray marching shape."));
+            QStringLiteral("Cross sections cannot be added to a %1 scene: a slice of a 4D shape has no "
+                           "meaning in %1 space. Add a 3D ray marching shape.").arg(curvedSceneAdjective()));
         return;
     }
     // IN 3D E IN H3 SOLO SUPERFICI DI R3 (decisione dell'utente, 2026-11-30):
@@ -2902,11 +2894,9 @@ QString MainWindow::emptyObjectRefusal(EmptyObjectKind kind) const
     const bool rayMarching = kind == EmptyObjectKind::RayMarching || kind == EmptyObjectKind::CrossSection;
     if (space == SceneSpace::Space4D && rayMarching)
         return QStringLiteral("A 4D scene takes no ray marching, cross sections included.");
-    if (space == SceneSpace::SpaceH3 && kind == EmptyObjectKind::CrossSection)
-        return QStringLiteral("A slice of a 4D shape has no meaning in hyperbolic space.");
-    // In S3 il ray marching non c'e' ancora (GLWidget::sphericalObject).
-    if (space == SceneSpace::SpaceS3 && rayMarching)
-        return QStringLiteral("A spherical scene takes no ray marching yet.");
+    if ((space == SceneSpace::SpaceH3 || space == SceneSpace::SpaceS3) && kind == EmptyObjectKind::CrossSection)
+        return QStringLiteral("A slice of a 4D shape has no meaning in %1 space.")
+            .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic"));
     return QString();
 }
 

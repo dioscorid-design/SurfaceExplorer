@@ -9866,6 +9866,9 @@ QString GLWidget::createImplicitFragmentShader(SurfaceObject &o, int splitPass)
     // Profondita' del punto colpito (writeHitDepth): l'intervallo dell'NDC del
     // backend, lo stesso di u_mvpMatrix (che contiene clipSpaceCorrMatrix).
     templateSource.replace("%CLIP_Z_ZERO_TO_ONE%", rhi() && !rhi()->isClipDepthZeroToOne() ? "0" : "1");
+    // Il centro delle due palle della carta ortogonale di S3 (ramo SPHERICAL),
+    // lo stesso valore di surface.vert e del reticolo.
+    templateSource.replace(QStringLiteral("%S3_CHART_BALL_CENTRE%"), QString::number(kS3ChartBallCentre, 'f', 6));
 
     // safePow (pow sicura per basi negative) vive in common.glsl, iniettato qui sotto.
     QString commonCode = loadShaderSource(":/shaders/common.glsl");
@@ -9883,9 +9886,12 @@ QString GLWidget::createImplicitFragmentShader(SurfaceObject &o, int splitPass)
                               : splitPass > 0 ? QStringLiteral("#define RM_SPLIT_PASS %1\n").arg(splitPass)
                                               : QString();
     // Scena in H3: il raggio e la luce di H3 (raymarch_template.txt, ramo
-    // HYPERBOLIC), con la posa delle mesh (hyperbolicObjectMatrices).
-    const QString hyperbolicDefine = hyperbolicObject(o) ? QStringLiteral("#define HYPERBOLIC\n") : QString();
-    QString finalSource = "#version 450\n" + splitDefine + hyperbolicDefine + "\n" + commonCode + "\n"
+    // HYPERBOLIC), con la posa delle mesh (hyperbolicObjectMatrices). In S3 lo
+    // stesso (ramo SPHERICAL, sphericalObjectMatrices).
+    const QString curvedDefine = hyperbolicObject(o) ? QStringLiteral("#define HYPERBOLIC\n")
+                               : sphericalObject(o) ? QStringLiteral("#define SPHERICAL\n")
+                                                    : QString();
+    QString finalSource = "#version 450\n" + splitDefine + curvedDefine + "\n" + commonCode + "\n"
                           + implicitLib + "\n" + templateSource;
 
     // Variabili iniettate, condivise tra superficie esterna e interna.

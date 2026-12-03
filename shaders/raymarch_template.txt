@@ -46,6 +46,10 @@ layout(std140, binding=0) uniform SceneUBO {
     // Dove comincia la marcia, in unita' del modello (0.3 fuori dalla guida
     // libera, che lo accorcia): vedi UboData::u_rayNear.
     float u_rayNear;
+    // La nebbia della scena S3, colore e densita' per raggio di curvatura
+    // (UboData::u_fog, l'ultimo campo; std140 la allinea a 512 come la struct):
+    // la usa il ramo SPHERICAL (s3Fog).
+    vec4 u_fog;
 } ubuf;
 
 layout(binding=1) uniform sampler2D tex;
@@ -317,12 +321,303 @@ bool h3SetupRay(vec2 ndc, inout float tStart) {
 #define RAY_AT(t) h3RayAt(t)
 #define RAY_T_FAR g_h3TFar
 #define RAY_T(p, tHit) (tHit)
+// I passi: il logaritmo di H3 non allunga (vedi sopra), il passo resta quello.
+#define RAY_STEP_SCALE 1.0
+#define RAY_APPARENT_T(t) (t)
+#elif defined(SPHERICAL)
+// =====================================================================
+// RAY MARCHING IN UNA SCENA S3 (GLWidget::sphericalObject), come in H3.
+// La superficie e' quella delle mesh in S3: il disegno euclideo dell'oggetto
+// portato in S3 con la mappa esponenziale nel suo centro (surface.vert,
+// sphericalPoint). Le matrici sono quelle delle mesh
+// (GLWidget::sphericalObjectMatrices): u_mMatrix = rotazione * scala, in
+// raggi di curvatura; u_mvMatrix = l'isometria intera (SO(4)) dal
+// riferimento dell'oggetto a quello di chi guarda; u_mvpMatrix = la sola
+// proiezione. Il punto del modello p va nella vista come
+// u_mvMatrix * (sin r w, cos r), con v = u_mMatrix p = r w.
+//
+// Il campo resta nelle coordinate del modello; il marcher chiede a RAY_AT(t)
+// il punto del modello al parametro t (in unita' del modello). IL PIXEL E' UN
+// CERCHIO DI S3, nelle tre viste (il tasto Projection), percorso a lunghezza
+// d'arco: X(theta) = E0 + E1 cos theta + E2 sin theta nel riferimento di chi
+// guarda, theta = theta0 + omega t, omega = sigma / raggio del cerchio
+// (sigma = raggi per unita' del modello).
+//   Perspective (da dentro): il cerchio massimo del pixel dalla camera,
+//     X = (sin s d, cos s), s = theta la distanza lungo il raggio. Si marcia
+//     per tutto il giro, fino a 2 pi: oltre pi il raggio ha passato
+//     l'antipodo della camera, e cio' che incontra e' l'altra immagine (le
+//     mesh la fanno con la seconda istanza, surface.vert, sphericalImage).
+//     Lo stesso s e' la profondita' (hitDepth, come sphericalClip) e la
+//     distanza della nebbia (s3Fog, come sphericalFog).
+//   Stereographic: la retta del pixel (bx, by, -u) nella carta x / (1 + w),
+//     che in S3 e' un cerchio di raggio 1 / c, c^2 = 1 + bx^2 + by^2:
+//     X = (b (1 + cos psi), -c sin psi, cos psi - rho^2) / c^2, psi da -pi
+//     (davanti, u = -infinito) a pi; psi = +/- pi e' l'antipodo del centro
+//     della scena, il punto all'infinito della carta.
+//   Orthogonal (la carta: le due palle): il pixel e' (x, y) nella palla
+//     sinistra (w >= 0) o in quella destra, specchiata (w <= 0, come
+//     sphericalChartPoint di surface.vert); sotto di lui la mezza circonferenza
+//     di raggio h = sqrt(1 - x^2 - y^2): X = (x, y, h cos phi, +/- h sin phi),
+//     phi da 0 (davanti, z = h) a pi.
+// I passi: il logaritmo di S3 (curvatura positiva) ALLUNGA le distanze
+// perpendicolari al raggio dal centro dell'oggetto, di r / sin r; spostarsi di
+// t lungo il raggio sposta il punto del modello di al piu' t r / sin r. Il
+// passo si accorcia di sin r / r (RAY_STEP_SCALE, aggiornato da s3RayAt), e
+// resta sicuro come in euclideo.
+// Formule verificate in double contro il nucleo (spherical-test).
+// =====================================================================
+const float S3_PI = 3.14159265;
+const float S3_TWO_PI = 6.28318531;
+// Il centro delle due palle della carta ortogonale, a sinistra e a destra
+// del centro della vista: GLWidget::kS3ChartBallCentre (come surface.vert).
+const float S3_CHART_BALL_CENTRE = %S3_CHART_BALL_CENTRE%;
+
+int   g_s3View;           // 1 da dentro, 2 stereografica, 0 carta ortogonale (u_projMode)
+bool  g_s3Inside;         // la vista da dentro
+float g_s3Sigma;          // raggi di curvatura per unita' del modello
+mat3  g_s3ModelInv;       // inversa di mat3(u_mMatrix)
+// Il cerchio del pixel nel riferimento dell'oggetto: Q = A0 + A1 cos theta +
+// A2 sin theta (A = V^T E), theta = g_s3Theta0 + g_s3Omega t.
+vec4  g_s3A0, g_s3A1, g_s3A2;
+float g_s3Theta0, g_s3Omega;
+vec3  g_s3Dir;            // da dentro: la direzione del pixel nella camera
+float g_s3TFar;           // dove finisce la marcia (unita' del modello)
+float g_s3StepScale = 1.0;   // sin r / r nell'ultimo punto di s3RayAt
+float g_s3ApparentOutside;   // da fuori: la distanza apparente della soglia (RAY_APPARENT_T)
+// Le luci di setupLights, nel riferimento di chi guarda (come in H3).
+vec3  g_s3MainLight, g_s3BackLight;
+
+// Il punto del modello al parametro t del raggio del pixel.
+vec3 s3RayAt(float t) {
+    float theta = g_s3Theta0 + g_s3Omega * t;
+    vec4 q = g_s3A0 + cos(theta) * g_s3A1 + sin(theta) * g_s3A2;
+    float lq = length(q.xyz);
+    // La distanza dal centro dell'oggetto (0..pi) e la sua direzione: il logaritmo.
+    float r = atan(lq, q.w);
+    vec3 dir = (lq > 1.0e-12) ? q.xyz / lq : vec3(0.0, 0.0, 1.0);
+    g_s3StepScale = (r > 1.0e-4) ? sin(r) / r : 1.0;
+    return g_s3ModelInv * (r * dir);
+}
+
+// Il punto del modello in S3, nel riferimento di chi guarda: la STESSA
+// formula del vertex shader (surface.vert, sphericalPoint), da cambiare insieme.
+vec4 s3Point(vec3 p) {
+    vec3 v = mat3(ubuf.u_mMatrix) * p;
+    float r = length(v);
+    vec3 w = (r > 1.0e-6) ? v / r : vec3(0.0, 0.0, 1.0);
+    return ubuf.u_mvMatrix * vec4(sin(r) * w, cos(r));
+}
+
+// Da dentro: la distanza lungo il raggio del pixel (0..2 pi) del punto del
+// modello p, che sta sul raggio: P = (sin s d, cos s).
+float s3RayDistance(vec3 p) {
+    vec4 P = s3Point(p);
+    float s = atan(dot(P.xyz, g_s3Dir), P.w);
+    return (s < 0.0) ? s + S3_TWO_PI : s;
+}
+
+// La carta ortogonale: il punto della semisfera nella sua palla (sinistra per
+// w >= 0, destra e specchiata per w < 0), come sphericalChartPoint di surface.vert.
+vec3 s3ChartPoint(vec4 P) {
+    return (P.w < 0.0) ? vec3(S3_CHART_BALL_CENTRE - P.x, P.y, P.z) : vec3(P.x - S3_CHART_BALL_CENTRE, P.y, P.z);
+}
+
+// LA NEBBIA (surface.frag, sphericalFog): da dentro la luce che arriva da
+// distanza s lungo il raggio ne passa la frazione exp(-densita' s), il resto
+// e' il colore di fondo. Da fuori niente.
+vec3 s3Fog(vec3 rgb, vec3 p) {
+    if (!g_s3Inside) return rgb;
+    return mix(ubuf.u_fog.rgb, rgb, exp(-ubuf.u_fog.a * s3RayDistance(p)));
+}
+
+// La rotazione che porta il versore `from` in `to`, applicata a x (Rodrigues;
+// per from = -to mezzo giro attorno a un asse perpendicolare).
+vec3 s3RotateTo(vec3 x, vec3 from, vec3 to) {
+    float c = dot(from, to);
+    if (c > -0.9999) {
+        vec3 axis = cross(from, to);
+        return x * c + cross(axis, x) + axis * (dot(axis, x) / (1.0 + c));
+    }
+    vec3 u = normalize(abs(from.x) < 0.9 ? cross(from, vec3(1.0, 0.0, 0.0)) : cross(from, vec3(0.0, 1.0, 0.0)));
+    return 2.0 * dot(u, x) * u - x;
+}
+
+// LA LUCE IN S3, come in H3 (h3ShadingVectors), scritta al contrario con lo
+// stesso risultato. La normale vera di S3 nel punto (quella delle mesh,
+// surface.vert, sceneViewNormal: la mappa esponenziale accorcia di sin r / r
+// le direzioni perpendicolari al raggio dal centro, e la parte perpendicolare
+// della normale si allunga di r / sin r) diventa nc, la normale nel
+// riferimento di vista e luci:
+//   da dentro le luci della camera vanno trasportate lungo il raggio fino al
+//     punto; al contrario la normale si riporta alla camera (trasporto
+//     parallelo: la sua componente lungo la tangente del raggio va sulla
+//     direzione del pixel, le altre restano), e la vista e' -d;
+//   da fuori la luce e' euclidea sul modello, come per le mesh: nc e' la
+//     normale della carta (stereografica, conforme: N.xyz - P.xyz N.w /
+//     (1 + P.w); carta ortogonale: P.w N.xyz - N.w P.xyz, orientata come
+//     l'immagine di N e specchiata nella palla destra), la vista e' +z.
+// Vista e luci si girano poi della rotazione che porta nc in n (il gradiente
+// del campo nel modello): ogni prodotto scalare con n_model e' quello vero, e
+// a n_model resta il gradiente (le texture lo usano per le proiezioni sugli
+// assi).
+void s3ShadingVectors(vec3 p, vec3 n, out vec3 viewM, out vec3 mainM, out vec3 backM) {
+    mat3 M = mat3(ubuf.u_mMatrix);
+    vec3 v = M * p;
+    float r = length(v);
+    vec3 w = (r > 1.0e-6) ? v / r : vec3(0.0, 0.0, 1.0);
+    float sr = sin(r), cr = cos(r);
+    // Il gradiente negli assi della carta: M e' rotazione per scala, e M n e'
+    // parallelo a M^-T n.
+    vec3 nl = normalize(M * n);
+    float nr = dot(nl, w);
+    vec3 nt = nl - nr * w;
+    float k = (r > 1.0e-6) ? r / max(sr, 1.0e-4) : 1.0;
+    vec4 N = ubuf.u_mvMatrix * (nr * vec4(cr * w, -sr) + k * vec4(nt, 0.0));
+    N /= max(length(N), 1.0e-12);
+    vec4 P = s3Point(p);
+    vec3 nc;
+    vec3 viewV;
+    if (g_s3Inside) {
+        // Nel punto P(s) la tangente del raggio e' T = (cos s d, -sin s), e
+        // N = a T + N_perp con a = <N, T>; alla camera a d + N_perp.
+        float ss = dot(P.xyz, g_s3Dir), cs = P.w;
+        float nd = dot(N.xyz, g_s3Dir);
+        float a = nd * cs - N.w * ss;
+        nc = N.xyz - nd * g_s3Dir + a * g_s3Dir;
+        viewV = -g_s3Dir;
+    } else if (g_s3View == 2) {
+        nc = N.xyz - P.xyz * (N.w / (1.0 + P.w));
+        viewV = vec3(0.0, 0.0, 1.0);
+    } else {
+        // Orientata come l'immagine di N (con lei il prodotto e' P.w): nella
+        // palla destra (P.w < 0) -raw, specchiato lungo x come la palla.
+        vec3 raw = P.w * N.xyz - N.w * P.xyz;
+        nc = (P.w < 0.0) ? vec3(raw.x, -raw.y, -raw.z) : raw;
+        viewV = vec3(0.0, 0.0, 1.0);
+    }
+    nc /= max(length(nc), 1.0e-12);
+    viewM = s3RotateTo(viewV, nc, n);
+    mainM = s3RotateTo(g_s3MainLight, nc, n);
+    backM = s3RotateTo(g_s3BackLight, nc, n);
+}
+
+// Il raggio del pixel: lo stato di s3RayAt e l'intervallo di t da marciare,
+// [tStart, g_s3TFar]. Il cerchio del pixel va da theta0 a thetaEnd (da
+// dentro dal near del marcher a 2 pi meno lo stesso near: il raggio torna
+// alla camera da dietro; nella stereografica da poco dopo -pi a poco prima di
+// pi; nella carta da 0 a pi). Con un cubo di taglio che sta in una palla di
+// S3 attorno al centro dell'oggetto (la mappa esponenziale conserva le
+// distanze dal centro) si marcia solo dentro di lei: lungo il cerchio
+// cos(distanza dal centro) = <Q, O> = K0 + K1 cos theta + K2 sin theta =
+// K0 + amp cos(theta - thetaC). Una finestra che esce da un capo e rientra
+// dall'altro (da dentro: la camera dentro la palla) e' in due pezzi: allora
+// li si marcia tutti e due, col tratto fra di loro. false = il raggio non la
+// incontra, o il pixel e' fuori dalle palle della carta.
+bool s3SetupRay(vec2 ndc, inout float tStart) {
+    mat3 M = mat3(ubuf.u_mMatrix);
+    g_s3Sigma = length(M[0]);
+    if (!(g_s3Sigma > 1.0e-8)) return false;
+    g_s3ModelInv = inverse(M);
+    g_s3View = ubuf.u_projMode;
+    g_s3Inside = (g_s3View == 1);
+    g_s3MainLight = normalize(vec3(1.0, 1.5, 1.0));
+    g_s3BackLight = normalize(vec3(-1.0, -0.5, -2.0));
+    mat4 invP = inverse(ubuf.u_mvpMatrix);
+    // Il cerchio del pixel nel riferimento di chi guarda, e il suo raggio.
+    vec4 E0 = vec4(0.0), E1, E2;
+    float radius, thetaEnd;
+    if (g_s3Inside) {
+        vec4 mid = invP * vec4(ndc, 0.5, 1.0);
+        g_s3Dir = normalize(mid.xyz / mid.w);
+        E1 = vec4(0.0, 0.0, 0.0, 1.0);
+        E2 = vec4(g_s3Dir, 0.0);
+        radius = 1.0;
+        g_s3Theta0 = tStart * g_s3Sigma;
+        thetaEnd = S3_TWO_PI - g_s3Theta0;
+    } else {
+        vec4 mid = invP * vec4(ndc, 0.0, 1.0);
+        vec2 b = mid.xy / mid.w;
+        if (g_s3View == 2) {
+            float rho2 = dot(b, b);
+            float c2 = 1.0 + rho2;
+            E0 = vec4(b / c2, 0.0, -rho2 / c2);
+            E1 = vec4(b / c2, 0.0, 1.0 / c2);
+            E2 = vec4(0.0, 0.0, -1.0 / sqrt(c2), 0.0);
+            radius = 1.0 / sqrt(c2);
+            // Fin dove arrivano le mesh: la carta fino a 50 in profondita' (il
+            // far della proiezione, GLWidget::render), u = c tan(psi / 2).
+            thetaEnd = 2.0 * atan(50.0 / sqrt(c2));
+            g_s3Theta0 = -thetaEnd;
+        } else {
+            bool right = b.x > 0.0;
+            vec2 xy = right ? vec2(S3_CHART_BALL_CENTRE - b.x, b.y) : vec2(b.x + S3_CHART_BALL_CENTRE, b.y);
+            float h2 = 1.0 - dot(xy, xy);
+            if (h2 <= 0.0) return false;   // fuori dalle palle
+            radius = sqrt(h2);
+            E0 = vec4(xy, 0.0, 0.0);
+            E1 = vec4(0.0, 0.0, radius, 0.0);
+            E2 = vec4(0.0, 0.0, 0.0, right ? -radius : radius);
+            g_s3Theta0 = 0.0;
+            thetaEnd = S3_PI;
+        }
+        // La soglia di contatto: in unita' del modello quanto 1 / P11, la mezza
+        // altezza della finestra (zoom compreso), in raggi.
+        g_s3ApparentOutside = 1.0 / (abs(ubuf.u_mvpMatrix[1][1]) * g_s3Sigma);
+    }
+    g_s3Omega = g_s3Sigma / radius;
+    mat4 Vt = transpose(ubuf.u_mvMatrix);
+    g_s3A0 = Vt * E0;
+    g_s3A1 = Vt * E1;
+    g_s3A2 = Vt * E2;
+    float th0 = g_s3Theta0, th1 = thetaEnd;
+    // La palla del cubo di taglio, in raggi (con il margine dello smax di map()).
+    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);
+    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);
+    float rhoB = g_s3Sigma * (length(max(abs(bMin), abs(bMax))) + 0.05);
+    if (rhoB < S3_PI) {
+        float k0 = g_s3A0.w, k1 = g_s3A1.w, k2 = g_s3A2.w;
+        float amp = length(vec2(k1, k2));
+        float q = (cos(rhoB) - k0) / max(amp, 1.0e-30);
+        if (q >= 1.0) return false;
+        if (q > -1.0) {
+            float thetaC = atan(k2, k1);
+            float h = acos(q);
+            // La finestra e le sue copie a +/- 2 pi, dentro [theta0, thetaEnd].
+            float lo = 1.0e30, hi = -1.0e30;
+            for (int i = -1; i <= 1; ++i) {
+                float w0 = max(thetaC - h + S3_TWO_PI * float(i), g_s3Theta0);
+                float w1 = min(thetaC + h + S3_TWO_PI * float(i), thetaEnd);
+                if (w0 < w1) { lo = min(lo, w0); hi = max(hi, w1); }
+            }
+            if (!(lo < hi)) return false;
+            th0 = lo;
+            th1 = hi;
+        }
+    }
+    tStart = (th0 - g_s3Theta0) / g_s3Omega;
+    g_s3TFar = (th1 - g_s3Theta0) / g_s3Omega;
+    return tStart < g_s3TFar;
+}
+
+#define RAY_AT(t) s3RayAt(t)
+#define RAY_T_FAR g_s3TFar
+#define RAY_T(p, tHit) (tHit)
+#define RAY_STEP_SCALE g_s3StepScale
+// LA SOGLIA DI CONTATTO (marchField) cresce con la distanza perche' resti
+// sotto il pixel: in euclideo la grandezza apparente va come 1 / t, in S3 da
+// dentro come 1 / sin s. L'altra immagine (s oltre pi) si vede grande come la
+// diretta a 2 pi - s: con t la soglia la gonfiava (2.8% della sfera
+// dell'oggetto, scenario scene-s3), con |sin s| no. Da fuori la vista e'
+// ortogonale: la soglia va con la finestra (g_s3ApparentOutside).
+#define RAY_APPARENT_T(t) (g_s3Inside ? abs(sin(g_s3Theta0 + g_s3Omega * (t))) / g_s3Sigma : g_s3ApparentOutside)
 #else
 // In euclideo il raggio e' la retta di sempre: le macro sono le espressioni di
 // prima, testo per testo (l'immagine non cambia di un bit).
 #define RAY_AT(t) (rayPos + rayDir * (t))
 #define RAY_T_FAR 50.0
 #define RAY_T(p, tHit) dot((p) - rayPos, rayDir)
+#define RAY_STEP_SCALE 1.0
+#define RAY_APPARENT_T(t) (t)
 #endif
 
 // Semi-spessore del guscio (modalita' Shell), in unita' di scena: la banda va da
@@ -701,12 +996,14 @@ bool marchField(vec3 rayPos, vec3 rayDir, bool useInner, float tStart, out vec3 
             break;
         }
 
-        float hitThreshold = max(0.0005, 0.001 * t_dist);
+        // RAY_APPARENT_T: t in euclideo e in H3, |sin s| / sigma in S3 (vedi sopra).
+        float hitThreshold = max(0.0005, 0.001 * RAY_APPARENT_T(t_dist));
         if(abs(d) < hitThreshold) { hit = true; break; }
         if(t_dist > RAY_T_FAR) { leftScene = true; break; }
         tPrev = t_dist;
         valPrev = val;
-        t_dist += clamp(abs(d) * stepRelax, 0.0001, 0.5);
+        // RAY_STEP_SCALE: 1 in euclideo e in H3, sin r / r in S3 (vedi sopra).
+        t_dist += clamp(abs(d) * stepRelax * RAY_STEP_SCALE, 0.0001, 0.5);
     }
     // Il gradiente condiviso vale solo dentro questo loop, per il punto del passo
     // corrente. Chi viene dopo (calcNormal sul punto colpito, calcAO, la passata
@@ -783,7 +1080,7 @@ bool marchNextLayer(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit, out f
                          map(pp + e.yxy) - vPrev,
                          map(pp + e.yyx) - vPrev);
         float gradLen = max(length(grad) / e.x, 0.05);
-        float step = clamp(abs(vPrev) / gradLen, FLOOR, CAP);
+        float step = clamp(abs(vPrev) / gradLen * RAY_STEP_SCALE, FLOOR, CAP);
 
         float tNextS = t + step;
         if (tNextS > RAY_T_FAR) break;
@@ -843,7 +1140,7 @@ bool marchInnerExit(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit, out f
                          mapInner(pp + e.yxy) - vPrev,
                          mapInner(pp + e.yyx) - vPrev);
         float gradLen = max(length(grad) / e.x, 0.05);
-        float tNext = t + clamp(abs(vPrev) / gradLen, FLOOR, CAP);
+        float tNext = t + clamp(abs(vPrev) / gradLen * RAY_STEP_SCALE, FLOOR, CAP);
         if (tNext > RAY_T_FAR) break;
         float v = mapInner(RAY_AT(tNext));
         if (v >= 0.0) {
@@ -910,6 +1207,12 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
     h3ShadingVectors(pModel, n_model, viewDir_model, mainLight_model, backLight_model);
 
     float ao = withAO ? calcAO(pModel, n_model) : 1.0;
+#elif defined(SPHERICAL)
+    // In S3 lo stesso (s3ShadingVectors).
+    vec3 viewDir_model, mainLight_model, backLight_model;
+    s3ShadingVectors(pModel, n_model, viewDir_model, mainLight_model, backLight_model);
+
+    float ao = withAO ? calcAO(pModel, n_model) : 1.0;
 #else
     vec3 viewDir_model = -rayDir;
 
@@ -973,7 +1276,12 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
         float specAngle = max(dot(viewDir_model, reflectDir), 0.0);
         spec = pow(specAngle, 64.0) * 0.4 * ubuf.u_lightIntensity;
     }
+#ifdef SPHERICAL
+    // La nebbia di S3, alla distanza del punto lungo il raggio.
+    return s3Fog(baseColor + vec3(spec), pModel);
+#else
     return baseColor + vec3(spec);
+#endif
 }
 
 // Overload storico (con AO): usato dai rami OPACO ed ERGOSFERA, aspetto identico
@@ -1000,6 +1308,19 @@ float hitDepth(vec3 pModel) {
     vec4 P = h3Point(pModel);
     vec4 clip = (ubuf.u_projMode == 0) ? ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w)
                                        : hyperbolicPerspectiveClip(ubuf.u_mvpMatrix, P);
+#elif defined(SPHERICAL)
+    // In S3 come le mesh (surface.vert, sphericalClip): da dentro la
+    // profondita' e' la distanza lungo il raggio, data alla proiezione come un
+    // punto a quella distanza davanti alla camera; da fuori la carta, la
+    // stereografica (la divisione la fa w) o la palla della carta ortogonale.
+    vec4 clip;
+    if (g_s3Inside) {
+        clip = ubuf.u_mvpMatrix * vec4(0.0, 0.0, -max(s3RayDistance(pModel), 1.0e-6), 1.0);
+    } else {
+        vec4 P = s3Point(pModel);
+        clip = (g_s3View == 2) ? ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w)
+                               : ubuf.u_mvpMatrix * vec4(s3ChartPoint(P), 1.0);
+    }
 #else
     vec4 clip = ubuf.u_mvpMatrix * vec4(pModel, 1.0);
 #endif
@@ -1042,6 +1363,14 @@ void main() {
     rayDir = vec3(0.0, 0.0, -1.0);
     float tNear = ubuf.u_rayNear;
     if (!h3SetupRay(ndc, tNear)) { discard; return; }
+#elif defined(SPHERICAL)
+    // IN S3 come in H3: il raggio e' quello di s3RayAt, le luci le porta
+    // shadeSurface (s3ShadingVectors), e un raggio che non incontra la palla
+    // dell'oggetto non marcia.
+    rayPos = vec3(0.0);
+    rayDir = vec3(0.0, 0.0, -1.0);
+    float tNear = ubuf.u_rayNear;
+    if (!s3SetupRay(ndc, tNear)) { discard; return; }
 #else
     // Direzioni luce in spazio modello: calcolate una volta sola per pixel.
     setupLights();

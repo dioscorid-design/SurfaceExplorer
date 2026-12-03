@@ -6576,7 +6576,8 @@ void ScenarioTest::runSceneObjectScenarios()
         using Kind = MainWindow::EmptyObjectKind;
         using Space = MainWindow::SceneSpace;
         const auto usable = [this](Kind k) { return m_mw->emptyObjectRefusal(k).isEmpty(); };
-        for (const Space space : { Space::Space3D, Space::Space4D, Space::SpaceH3 }) {
+        // In S3 il ray marching dal 2026-12-03.
+        for (const Space space : { Space::Space3D, Space::Space4D, Space::SpaceH3, Space::SpaceS3 }) {
             pressNew();
             m_mw->startScene(space);
             wait(300);
@@ -6585,7 +6586,8 @@ void ScenarioTest::runSceneObjectScenarios()
                       && usable(Kind::RayMarching) == rm && usable(Kind::CrossSection) == cs,
                   QStringLiteral("scena %1: Add acceso; Surface e Tube si', Ray Marching %2, Cross Section %3")
                       .arg(space == Space::Space4D ? QStringLiteral("4D")
-                           : space == Space::SpaceH3 ? QStringLiteral("H3") : QStringLiteral("3D"),
+                           : space == Space::SpaceH3 ? QStringLiteral("H3")
+                           : space == Space::SpaceS3 ? QStringLiteral("S3") : QStringLiteral("3D"),
                            onOff(usable(Kind::RayMarching)), onOff(usable(Kind::CrossSection))));
         }
         // Il tipo dell'oggetto selezionato, i suoi campi vuoti, niente a schermo.
@@ -12514,13 +12516,24 @@ void ScenarioTest::runSceneSwitchScenarios()
             m_mw->selectSceneObject(0);
             return on;
         };
+        // Col ray marching dentro (in S3 dal 2026-12-03): entra, col suo shader
+        // di S3; poi di nuovo 3D, e il resto senza di lui.
         int popups = m_popupsClosed;
         m_lastPopup.clear();
         m_mw->switchSceneSpace(Space::SpaceS3);
         wait(300);
-        check(!gl->sphericalSpace() && m_mw->m_sceneSpace == Space::Space3D && gl->objectCount() == 3
-                  && m_popupsClosed == popups + 1 && m_lastPopup.contains(QLatin1String("ray marching")),
-              QStringLiteral("3D -> S3 con un ray marching: un avviso, la scena resta 3D (%1)").arg(m_lastPopup.simplified()));
+        {
+            m_mw->selectSceneObject(2);
+            const bool rmSpherical = gl->m_obj->engineMode == SurfaceObject::ModeImplicit
+                                     && gl->createImplicitFragmentShader(*gl->m_obj).contains(QLatin1String("#define SPHERICAL"));
+            m_mw->selectSceneObject(0);
+            shot(QStringLiteral("s3-with-rm"));
+            check(gl->sphericalSpace() && m_mw->m_sceneSpace == Space::SpaceS3 && gl->objectCount() == 3
+                      && m_popupsClosed == popups && rmSpherical && sphericalShader(),
+                  QStringLiteral("3D -> S3 con un ray marching: entra, col suo shader di S3 (%1)").arg(m_lastPopup.simplified()));
+        }
+        m_mw->switchSceneSpace(Space::Space3D);
+        wait(300);
         m_mw->removeSceneObject(2);
         wait(300);
         popups = m_popupsClosed;
@@ -13667,14 +13680,6 @@ void ScenarioTest::runSceneS3Scenarios()
         drawn(QStringLiteral("scene-s3-torus-radius-min.png"));
         m_mw->m_h3CurvatureSlider->setValue(MainWindow::h3CurvatureSliderFromRadius(8.0));
     }
-    // Il ray marching in S3 non c'e' ancora: Add to Scene lo rifiuta.
-    {
-        const int before = m_popupsClosed;
-        m_mw->addShapeToScene(rmPath);
-        wait(500);
-        check(gl->objectCount() == 2 && m_popupsClosed == before + 1,
-              QStringLiteral("Add to Scene di un ray marching: un avviso, non entra"));
-    }
     // IL SAVE: lo spazio, il raggio e la camera; riaperta, la scena e' la stessa.
     {
         gl->orbitCurvedCamera(-20.0f, 10.0f);
@@ -13729,6 +13734,239 @@ void ScenarioTest::runSceneS3Scenarios()
               QStringLiteral("la scena S3 riaperta: spazio, oggetto, raggio, camera (scarto %1), nebbia (%2) e reticolo")
                   .arg(worst).arg(gl->sphericalFogDensity()));
         drawn(QStringLiteral("scene-s3-reopened.png"));
+    }
+    // IL RAY MARCHING IN S3 (raymarch_template.txt, ramo SPHERICAL, dal
+    // 2026-12-03). La sfera unitaria in ray marching, nel centro della scena a
+    // scala 1, e' la sfera di S3 di raggio sigma = 1 / raggio di curvatura (la
+    // mappa esponenziale conserva le distanze dal centro): dalla camera a D
+    // raggi il semiangolo e' sin(alpha) = sin(sigma) / sin(D), e il raggio a
+    // schermo e' tan(alpha) / tan(fov / 2) della mezza altezza. Girata la
+    // camera, l'altra immagine sta a 2 pi - D, grande uguale (|sin| uguale) e
+    // piu' velata dalla nebbia. La sfera parametrica nella stessa posa copre
+    // gli stessi pixel; la scena salvata e riaperta si rivede uguale.
+    {
+        const QString meshSpherePath = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json"));
+        newScene();
+        m_mw->startScene(Space::SpaceS3);
+        m_mw->refreshSceneTime();
+        wait(300);
+        const S3::Matrix startCamera = gl->curvedCamera();
+        const auto grab = [&](const QString &file) {
+            wait(400);
+            const QImage img = gl->grabFramebuffer();
+            img.save(m_outDir + QLatin1Char('/') + file);
+            return img;
+        };
+        // I pixel che l'oggetto cambia rispetto alla scena vuota.
+        const auto changed = [](const QImage &img, const QImage &empty) {
+            std::vector<bool> m(size_t(img.width()) * size_t(img.height()), false);
+            if (img.size() != empty.size()) return m;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x)
+                    m[size_t(y) * size_t(img.width()) + size_t(x)] = img.pixel(x, y) != empty.pixel(x, y);
+            return m;
+        };
+        const auto overlap = [](const std::vector<bool> &a, const std::vector<bool> &b) {
+            int both = 0, either = 0;
+            for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+                both += (a[i] && b[i]) ? 1 : 0;
+                either += (a[i] || b[i]) ? 1 : 0;
+            }
+            return either > 0 ? double(both) / double(either) : 0.0;
+        };
+        // La larghezza della sagoma lungo la riga di mezzo, in pixel.
+        const auto rowWidth = [](const std::vector<bool> &m, const QImage &img) {
+            const int w = img.width(), row = img.height() / 2;
+            int left = -1, right = -1;
+            for (int x = 0; x < w && !m.empty(); ++x)
+                if (m[size_t(row) * size_t(w) + size_t(x)]) {
+                    if (left < 0) left = x;
+                    right = x;
+                }
+            return left < 0 ? 0 : right - left + 1;
+        };
+        // Quanto la sagoma si stacca dallo sfondo, in media.
+        const auto contrastIn = [](const std::vector<bool> &m, const QImage &img, const QImage &empty) {
+            double sum = 0.0;
+            int n = 0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x) {
+                    if (!m[size_t(y) * size_t(img.width()) + size_t(x)]) continue;
+                    const QRgb p = img.pixel(x, y), q = empty.pixel(x, y);
+                    sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) + std::abs(qBlue(p) - qBlue(q));
+                    ++n;
+                }
+            return n > 0 ? sum / n : 0.0;
+        };
+        const QImage empty = grab(QStringLiteral("scene-s3-rm-empty.png"));
+        const int popupsBefore = m_popupsClosed;
+        m_lastPopup.clear();
+        m_mw->addShapeToScene(rmPath);
+        wait(800);
+        const int objectsAfterAdd = gl->objectCount();
+        m_mw->selectSceneObject(1);
+        SurfaceObject &rmObj = *gl->m_obj;
+        check(objectsAfterAdd == 2 && m_popupsClosed == popupsBefore && rmObj.engineMode == SurfaceObject::ModeImplicit
+                  && gl->createImplicitFragmentShader(rmObj).contains(QLatin1String("#define SPHERICAL")),
+              QStringLiteral("Add to Scene della sfera in ray marching in S3: entra (oggetti %1, popup: %2), shader con "
+                             "SPHERICAL").arg(objectsAfterAdd).arg(m_lastPopup.simplified()));
+        gl->setObjectPosition(QVector3D());
+        gl->setObjectScale(1.0f);
+        m_mw->selectSceneObject(0);
+        const double fog0 = gl->sphericalFogDensity();
+        const double sigma = 1.0 / gl->curvatureRadius();
+        const double D = S3::distance(S3::origin(), gl->curvedCamera() * S3::origin());
+        const double tanHalfFov = std::tan(0.5 * qDegreesToRadians(double(gl->cameraFov())));
+        // Senza nebbia, per la sagoma; con la nebbia di default, per il velo.
+        gl->setSphericalFogDensity(0.0);
+        const QImage front = grab(QStringLiteral("scene-s3-rm-sphere.png"));
+        gl->m_s3Camera = startCamera * S3::rotation({0.0, 1.0, 0.0}, M_PI);
+        const QImage back = grab(QStringLiteral("scene-s3-rm-sphere-other-image.png"));
+        gl->setSphericalFogDensity(fog0);
+        const QImage backFog = grab(QStringLiteral("scene-s3-rm-sphere-other-image-fog.png"));
+        gl->m_s3Camera = startCamera;
+        const QImage frontFog = grab(QStringLiteral("scene-s3-rm-sphere-fog.png"));
+        const std::vector<bool> frontMask = changed(front, empty), backMask = changed(back, empty);
+        // LE VISTE DA FUORI: nella stereografica la sfera di S3 attorno al
+        // centro della scena e' la palla di raggio tan(sigma / 2); nella carta
+        // ortogonale, nella palla di sinistra, il disco di raggio sin(sigma).
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        const double stereoHalf = double(gl->curvedOrthoHalfHeight());
+        const QImage stereo = grab(QStringLiteral("scene-s3-rm-sphere-stereographic.png"));
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        const double chartHalf = double(gl->sphericalChartHalfHeight(float(gl->width()) / float(gl->height())));
+        const QImage chart = grab(QStringLiteral("scene-s3-rm-sphere-chart.png"));
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        const std::vector<bool> stereoMask = changed(stereo, empty), chartMask = changed(chart, empty);
+        {
+            const double halfH = 0.5 * stereo.height();
+            const double expectStereo = 2.0 * halfH * std::tan(0.5 * sigma) / stereoHalf;
+            const double expectChart = 2.0 * halfH * std::sin(sigma) / chartHalf;
+            const int wStereo = rowWidth(stereoMask, stereo), wChart = rowWidth(chartMask, chart);
+            int chartRight = 0;
+            for (int y = 0; y < chart.height(); ++y)
+                for (int x = chart.width() / 2; x < chart.width(); ++x)
+                    chartRight += chartMask[size_t(y) * size_t(chart.width()) + size_t(x)] ? 1 : 0;
+            check(std::abs(wStereo - expectStereo) <= std::max(3.0, 0.02 * expectStereo)
+                      && std::abs(wChart - expectChart) <= std::max(3.0, 0.02 * expectChart) && chartRight == 0,
+                  QStringLiteral("da fuori: nella stereografica la sagoma e' larga %1 px (palla di raggio tan(sigma/2): "
+                                 "%2), nella carta ortogonale %3 px (disco di raggio sin(sigma): %4), nella sola palla "
+                                 "di sinistra (%5 punti a destra); scene-s3-rm-sphere-stereographic/chart.png")
+                      .arg(wStereo).arg(expectStereo, 0, 'f', 1).arg(wChart).arg(expectChart, 0, 'f', 1).arg(chartRight));
+        }
+        {
+            const double halfH = 0.5 * front.height();
+            const double alpha = std::asin(std::sin(sigma) / std::sin(D));
+            const double expect = 2.0 * halfH * std::tan(alpha) / tanHalfFov;
+            const int wFront = rowWidth(frontMask, front), wBack = rowWidth(backMask, back);
+            check(std::abs(wFront - expect) <= std::max(3.0, 0.02 * expect)
+                      && std::abs(wBack - expect) <= std::max(3.0, 0.02 * expect),
+                  QStringLiteral("sfera in ray marching in S3: sagoma larga %1 px (sfera di S3: %2), l'altra immagine, "
+                                 "girata la camera, %3 px (uguale); scene-s3-rm-sphere*.png")
+                      .arg(wFront).arg(expect, 0, 'f', 1).arg(wBack));
+            const double cFront = contrastIn(frontMask, frontFog, empty), cBack = contrastIn(backMask, backFog, empty);
+            check(cFront > 0.0 && cBack > 0.0 && cBack < 0.6 * cFront,
+                  QStringLiteral("la nebbia vela l'altra immagine piu' della diretta (stacco dallo sfondo %1 contro %2)")
+                      .arg(cBack, 0, 'f', 1).arg(cFront, 0, 'f', 1));
+        }
+        // TRASPARENTE (alpha 0.5, la marcia a strati): la stessa sagoma, piu'
+        // vicina allo sfondo.
+        {
+            m_mw->selectSceneObject(1);
+            gl->setAlpha(0.5f);
+            m_mw->selectSceneObject(0);
+            gl->setSphericalFogDensity(0.0);
+            const QImage glass = grab(QStringLiteral("scene-s3-rm-sphere-transparent.png"));
+            const std::vector<bool> glassMask = changed(glass, empty);
+            const double same = overlap(glassMask, frontMask);
+            const double cGlass = contrastIn(glassMask, glass, empty), cOpaque = contrastIn(frontMask, front, empty);
+            m_mw->selectSceneObject(1);
+            gl->setAlpha(1.0f);
+            m_mw->selectSceneObject(0);
+            gl->setSphericalFogDensity(fog0);
+            check(same > 0.97 && cGlass > 0.0 && cGlass < cOpaque,
+                  QStringLiteral("sfera in ray marching trasparente in S3: la stessa sagoma (sovrapposizione %1), piu' "
+                                 "vicina allo sfondo (stacco %2 contro %3); scene-s3-rm-sphere-transparent.png")
+                      .arg(same, 0, 'f', 4).arg(cGlass, 0, 'f', 1).arg(cOpaque, 0, 'f', 1));
+        }
+        // La sfera parametrica nella stessa posa: gli stessi pixel, davanti e dietro.
+        if (!meshSpherePath.isEmpty()) {
+            m_mw->removeSceneObject(1);
+            m_mw->addShapeToScene(meshSpherePath);
+            wait(800);
+            m_mw->selectSceneObject(1);
+            gl->setObjectPosition(QVector3D());
+            gl->setObjectScale(1.0f);
+            m_mw->selectSceneObject(0);
+            gl->setSphericalFogDensity(0.0);
+            const double sameFront = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere.png")), empty), frontMask);
+            gl->m_s3Camera = startCamera * S3::rotation({0.0, 1.0, 0.0}, M_PI);
+            const double sameBack = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere-other-image.png")), empty),
+                                            backMask);
+            gl->m_s3Camera = startCamera;
+            gl->setSphericalFogDensity(fog0);
+            gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+            const double sameStereo = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere-stereographic.png")), empty),
+                                              stereoMask);
+            gl->setProjectionMode(GLWidget::Ortho4D);
+            const double sameChart = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere-chart.png")), empty),
+                                             chartMask);
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            check(sameFront > 0.97 && sameBack > 0.97 && sameStereo > 0.97 && sameChart > 0.97,
+                  QStringLiteral("la sfera parametrica nella stessa posa copre gli stessi pixel (sovrapposizione %1, "
+                                 "l'altra immagine %2, stereografica %3, carta ortogonale %4)")
+                      .arg(sameFront, 0, 'f', 4).arg(sameBack, 0, 'f', 4).arg(sameStereo, 0, 'f', 4).arg(sameChart, 0, 'f', 4));
+            m_mw->removeSceneObject(1);
+            m_mw->addShapeToScene(rmPath);
+            wait(800);
+            m_mw->selectSceneObject(1);
+            gl->setObjectPosition(QVector3D());
+            gl->setObjectScale(1.0f);
+            m_mw->selectSceneObject(0);
+        }
+        // Save e load.
+        {
+            PresetSerializer::MotionRunState run;
+            const QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("S3 RM Scene"), run, false);
+            const QString path = m_outDir + QStringLiteral("/scene-s3-rm.json");
+            QFile f(path);
+            const bool written = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(json).toJson()) > 0;
+            f.close();
+            newScene();
+            const bool loaded = written && m_mw->loadSceneFile(path);
+            wait(800);
+            gl->setSphericalFogDensity(0.0);
+            const double same = overlap(changed(grab(QStringLiteral("scene-s3-rm-sphere-reloaded.png")), empty), frontMask);
+            check(loaded && gl->sphericalSpace() && gl->objectCount() == 2 && same > 0.99,
+                  QStringLiteral("scena S3 con la sfera in ray marching, salvata e riaperta: si rivede uguale (oggetti "
+                                 "%1, sovrapposizione %2)").arg(gl->objectCount()).arg(same, 0, 'f', 4));
+        }
+        // Il Gyroid, da guardare nelle tre viste (scene-s3-rm-gyroid*.png): si disegna.
+        {
+            const QString gyroidPath = shapePath(QStringLiteral("surfaces/Implicit/3D/Gyroid.json"));
+            if (!gyroidPath.isEmpty()) {
+                m_mw->removeSceneObject(1);
+                m_mw->addShapeToScene(gyroidPath);
+                wait(800);
+                m_mw->selectSceneObject(0);
+                gl->setSphericalFogDensity(fog0);
+                int seen = 0;
+                const QImage inside = grab(QStringLiteral("scene-s3-rm-gyroid.png"));
+                gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+                const QImage stereo = grab(QStringLiteral("scene-s3-rm-gyroid-stereographic.png"));
+                gl->setProjectionMode(GLWidget::Ortho4D);
+                const QImage chart = grab(QStringLiteral("scene-s3-rm-gyroid-chart.png"));
+                gl->setProjectionMode(GLWidget::Perspective4D);
+                const auto count = [&](const QImage &img) {
+                    const std::vector<bool> m = changed(img, empty);
+                    return int(std::count(m.begin(), m.end(), true));
+                };
+                seen = std::min({count(inside), count(stereo), count(chart)});
+                check(gl->objectCount() == 2 && seen > 1000,
+                      QStringLiteral("il Gyroid in ray marching in S3 si disegna nelle tre viste (almeno %1 punti; "
+                                     "scene-s3-rm-gyroid*.png)").arg(seen));
+            }
+        }
     }
     newScene();
 }
