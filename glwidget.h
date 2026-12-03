@@ -2484,7 +2484,8 @@ private:
     // Lo slot 4 di ogni binding della superficie: i lati coperti, o la dummy.
     QRhiShaderResourceBinding sharedEdgesBinding(const SurfaceObject &o) const;
     // Il vertex ridotto a libreria per un compute: ingressi e uscite globali,
-    // main rinominato in `mainName`, gl_Position sostituita da `position`.
+    // main rinominato in `mainName`, gl_Position sostituita da `position`,
+    // gl_InstanceIndex a 0 (la doppia immagine di S3: l'immagine diretta).
     // Vuoto se manca #version.
     static QString vertexAsComputeLibrary(const QString &vertexSource, const QString &define,
                                           const QString &mainName, const QString &position);

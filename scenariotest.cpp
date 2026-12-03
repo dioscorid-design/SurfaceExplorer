@@ -12867,6 +12867,11 @@ void ScenarioTest::runSceneS3Scenarios()
                   && !vs.contains(QLatin1String("#define HYPERBOLIC")) && gl->objectImageCount(o) == 2,
               QStringLiteral("Add to Scene del toro: entra, shader con SPHERICAL, due immagini per draw"));
         seenStart = drawn(QStringLiteral("scene-s3-torus.png"));
+        // I LATI COPERTI DEL BORDO (la passata di calcolo dal vertex, gemella
+        // del disegno): in S3 compila anche lei. Prima il numero d'istanza
+        // della doppia immagine la faceva fallire (dal 2026-12-01).
+        check(gl->sharedEdgesActive(),
+              QStringLiteral("bordo in S3: la passata dei lati coperti c'e' (dal vertex, con l'istanza a 0)"));
         check(seenStart > 100, QStringLiteral("il toro si vede (%1 punti diversi dallo sfondo, scene-s3-torus.png)")
                                    .arg(seenStart));
     }

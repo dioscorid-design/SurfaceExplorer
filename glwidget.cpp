@@ -697,6 +697,12 @@ QString GLWidget::vertexAsComputeLibrary(const QString &vertexSource, const QStr
     static const QRegularExpression mainRe(QStringLiteral(R"(\bvoid\s+main\s*\(\s*\))"));
     src.replace(mainRe, QStringLiteral("void ") + mainName + QStringLiteral("()"));
     src.replace(QLatin1String("gl_Position"), position);
+    // IL NUMERO D'ISTANZA in un compute non c'e'. Nel vertex lo legge la
+    // doppia immagine di S3 (surface.vert, sphericalImage): nelle passate di
+    // calcolo vale 0, l'immagine diretta. Prima in S3 queste passate non
+    // compilavano (dal 2026-12-01: i lati coperti del bordo restavano al
+    // test di riserva, i riferimenti dei tubi senza la loro passata).
+    src.replace(QLatin1String("gl_InstanceIndex"), QLatin1String("0"));
     const int versionAt = src.indexOf(QLatin1String("#version"));
     const int eol = (versionAt < 0) ? -1 : src.indexOf(QLatin1Char('\n'), versionAt);
     if (eol < 0) return QString();
