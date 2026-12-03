@@ -558,11 +558,13 @@ void MainWindow::setSceneSpace(SceneSpace space)
 {
     const auto curved = [](SceneSpace s) { return s == SceneSpace::SpaceH3 || s == SceneSpace::SpaceS3; };
     const bool curvedChanged = m_sceneSpace != space && (curved(m_sceneSpace) || curved(space));
-    // IL RETICOLO E' DELLA SCENA: ogni scena che comincia o finisce riparte
-    // dai default (setSceneSpace gira anche annidata nei load, con lo stesso
-    // spazio: allora niente). Il cambio di spazio di una scena avviata lo
-    // rimette dopo (switchSceneSpace), i load dal file.
-    if (space != m_sceneSpace && ui->glWidget) ui->glWidget->resetSceneLattice();
+    // IL RETICOLO E' DELLA SCENA: riparte dai default quando una scena
+    // comincia o finisce, non quando cambia spazio (switchSceneSpace: passa
+    // allo spazio nuovo com'e'). Ogni scena comincia da None, anche quella
+    // aperta da file (resetToSingleObject), che poi rimette il suo;
+    // setSceneSpace gira anche annidata nei load, con lo stesso spazio.
+    const bool sceneBeginsOrEnds = (space == SceneSpace::None) != (m_sceneSpace == SceneSpace::None);
+    if (sceneBeginsOrEnds && ui->glWidget) ui->glWidget->resetSceneLattice();
     m_sceneSpace = space;
     // Finita la scena, lo stato di H3 messo da parte e la camera d'apertura
     // esatta non valgono per la prossima.
@@ -591,7 +593,10 @@ void MainWindow::setSceneSpace(SceneSpace space)
             .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic")));
     }
     if (m_s3FogRow) m_s3FogRow->setVisible(space == SceneSpace::SpaceS3);
-    updateProjectionButtonText();   // il tooltip delle tre viste di S3; chiama refreshLatticeControls
+    updateProjectionButtonText();   // il tooltip delle tre viste di S3
+    // Il pannello del reticolo dello spazio nuovo: nascosto fuori dalle scene
+    // e nel 4D, il suo reticolo in 3D, H3 e S3.
+    refreshLatticeControls();
     // In H3 lo sfondo e' il cielo di H3: i radio della forma lo mostrano, spenti.
     updateBackgroundControlsGate();
     // In H3 il dock 4D e' spento tutto (path 4D, osservatore, scatti 4D, luce
@@ -605,7 +610,6 @@ void MainWindow::setSceneSpace(SceneSpace space)
                                                            "and observer moves don't apply.")
                                                 .arg(curvedSceneAdjective())
                                           : QString());
-        updateRotation4DControls();
     }
     // In una scena 3D (e in H3 e S3, che sono spazi 3D) gli oggetti
     // parametrici sono rigidi (GLWidget::rigidObject).
@@ -862,41 +866,27 @@ void MainWindow::switchSceneSpace(SceneSpace space)
     const QMatrix4x4 start = fromCurved             ? gl->curvedPlacement(gl->curvedStartCamera())
                              : m_startCameraPlacement ? *m_startCameraPlacement
                                                       : GLWidget::framingPlacement(m_startFraming);
-    // IL RETICOLO E' DELLA SCENA (decisione dell'utente, 2026-11-16): acceso,
-    // densita', spessore e colore passano allo spazio nuovo, {4,3,5} in H3,
-    // quello scelto in S3 e {4,3,4} in R3. La densita' della scena e' la
-    // portata di H3 e R3; quella di S3 (in quante parti si dividono le celle)
-    // e' sua, e resta da parte con le celle (decisione dell'utente, 2026-12-02).
-    const bool lattice = gl->sceneLattice();
-    const double latticeDensity = gl->sceneLatticeDensity();
-    const double latticeThickness = gl->sceneLatticeThickness();
-    const QColor latticeColor = gl->sceneLatticeColor();
-    // Lo stato dello spazio curvo che si lascia, messo da parte.
-    double radius = 0.0;
+    // Lo stato dello spazio curvo che si lascia, messo da parte (il raggio; in
+    // S3 la nebbia, le celle del reticolo e le loro parti).
+    const double radius = fromCurved ? gl->curvatureRadius() : 0.0;
     if (fromCurved) {
-        radius = gl->curvatureRadius();
         QJsonObject state;
-        state[QStringLiteral("curvatureRadius")] = radius;
-        if (from == SceneSpace::SpaceS3) {
-            state[QStringLiteral("fog")] = gl->sphericalFogDensity();
-            state[QStringLiteral("latticeCells")] = S3::tilingCells(gl->sphericalLatticeTiling());
-            state[QStringLiteral("latticeSubdivisions")] = gl->sphericalLatticeSubdivisions();
-            m_s3SceneMemory = state;
-        } else {
-            m_h3SceneMemory = state;
-        }
+        writeCurvedSpaceState(state);
+        (from == SceneSpace::SpaceS3 ? m_s3SceneMemory : m_h3SceneMemory) = state;
     }
+    // IL RETICOLO E' DELLA SCENA (decisione dell'utente, 2026-11-16):
+    // setSceneSpace non lo tocca, e acceso, densita', spessore e colore
+    // passano allo spazio nuovo, {4,3,5} in H3, quello scelto in S3 e {4,3,4}
+    // in R3. La densita' della scena e' la portata di H3 e R3; quella di S3
+    // (in quante parti si dividono le celle) e' sua, e resta da parte con le
+    // celle (decisione dell'utente, 2026-12-02).
     setSceneSpace(space);
     if (toCurved) {
         // setSceneSpace ha messo i default dello spazio; ora il suo stato
         // messo da parte, poi la camera, che col raggio decide dove arriva in raggi.
-        if (space == SceneSpace::SpaceH3) {
-            applyHyperbolicSceneJson(m_h3SceneMemory);
-            m_h3SceneMemory = QJsonObject();
-        } else {
-            applySphericalSceneJson(m_s3SceneMemory);
-            m_s3SceneMemory = QJsonObject();
-        }
+        QJsonObject &memory = space == SceneSpace::SpaceS3 ? m_s3SceneMemory : m_h3SceneMemory;
+        applyCurvedSpaceState(memory);
+        memory = QJsonObject();
         gl->setCurvedStartPlacement(start);
         m_startCameraPlacement.reset();
         clampHyperbolicObjectScales();
@@ -910,13 +900,9 @@ void MainWindow::switchSceneSpace(SceneSpace space)
         // erano nello spazio curvo col suo raggio.
         gl->setFlatLatticeSide(GLWidget::flatLatticeSideForRadius(radius, from == SceneSpace::SpaceS3));
     }
-    gl->setSceneLattice(lattice);
-    gl->setSceneLatticeDensity(latticeDensity);
-    gl->setSceneLatticeThickness(latticeThickness);
-    gl->setSceneLatticeColor(latticeColor);
-    refreshLatticeControls();
     gl->carryCameraTo(camera);
     selectSceneObject(selected);
+    // Il dock con lo stato dello spazio nuovo: raggio, nebbia e reticolo.
     refreshObjectsUi();
     // Lo spazio e' della scena: da salvare.
     m_sceneObjectsChanged = true;
@@ -1356,15 +1342,14 @@ bool MainWindow::loadSceneFile(const QString &path)
     // con la direzione salvata e il RESET View guardava fuori dagli oggetti.
     // Una scena aperta da file e' una scena avviata: 3D, 4D o H3 lo dice il
     // file, e quelli di prima, senza la chiave, lo deducono dall'ambiente.
-    // H3 si accende coi suoi default (setHyperbolicSpace), poi il file rimette
-    // raggio, reticolo e camera.
+    // H3 e S3 si accendono coi loro default (setHyperbolicSpace,
+    // setSphericalSpace), poi il file rimette lo stato dello spazio, il
+    // reticolo e la camera.
     const QString space = root.value(QStringLiteral("space")).toString();
-    if (space == QLatin1String("S3")) {
-        setSceneSpace(SceneSpace::SpaceS3);
-        applySphericalSceneJson(root.value(QStringLiteral("s3")).toObject());
-    } else if (space == QLatin1String("H3")) {
-        setSceneSpace(SceneSpace::SpaceH3);
-        applyHyperbolicSceneJson(root.value(QStringLiteral("h3")).toObject());
+    if (space == QLatin1String("S3") || space == QLatin1String("H3")) {
+        const bool spherical = space == QLatin1String("S3");
+        setSceneSpace(spherical ? SceneSpace::SpaceS3 : SceneSpace::SpaceH3);
+        applyCurvedSceneJson(root.value(spherical ? QStringLiteral("s3") : QStringLiteral("h3")).toObject());
     } else {
         const bool scene4D = space.isEmpty() ? environmentHasP() : space == QLatin1String("4D");
         setSceneSpace(scene4D ? SceneSpace::Space4D : SceneSpace::Space3D);
@@ -2166,123 +2151,107 @@ void MainWindow::refreshLatticeControls()
     m_latticeSideValue->setText(on ? QString::number(gl->flatLatticeSide(), 'f', 2) : QString());
 }
 
-// LO STATO DI H3 DA UN FILE DI SCENA (chiave "h3", PresetSerializer::buildSceneJson),
-// a H3 gia' acceso: prima il raggio, che riscalerebbe la camera, poi reticolo
-// e camera. Una chiave che manca lascia il default; la camera che non e'
-// un'isometria resta quella d'avvio. I comandi del dock seguono (il cursore
-// del raggio lo allinea refreshObjectsUi, a segnali fermi).
-void MainWindow::applyHyperbolicSceneJson(const QJsonObject &h3)
-{
-    GLWidget *gl = ui->glWidget;
-    if (!gl || m_sceneSpace != SceneSpace::SpaceH3) return;
-    if (h3.contains(QStringLiteral("curvatureRadius")))
-        gl->setHyperbolicCurvatureRadius(qBound(h3CurvatureRadiusFromSlider(0),
-                                                h3.value(QStringLiteral("curvatureRadius")).toDouble(),
-                                                h3CurvatureRadiusFromSlider(200)));
-    gl->setSceneLattice(h3.value(QStringLiteral("lattice")).toBool(false));
-    gl->setSceneLatticeDensity(qBound(0.0, h3.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
-    // Lo spessore: le scene di prima della chiave hanno il tubo di allora,
-    // kH3LatticeTubeRadius raggi col raggio della scena (gia' letto sopra).
-    gl->setSceneLatticeThickness(h3.value(QStringLiteral("latticeThickness"))
-                                          .toDouble(GLWidget::kH3LatticeTubeRadius * gl->hyperbolicCurvatureRadius()));
-    // Il colore del reticolo: una chiave che manca (scene di prima) o che non
-    // e' un colore da' il default, come le altre chiavi.
-    const QColor latticeColor(h3.value(QStringLiteral("latticeColor")).toString());
-    gl->setSceneLatticeColor(latticeColor.isValid() ? latticeColor : GLWidget::defaultSceneLatticeColor());
-    const QJsonArray camera = h3.value(QStringLiteral("camera")).toArray();
-    if (camera.size() == 16) {
-        H3::Matrix c;
-        for (int k = 0; k < 16; ++k) c.m[k / 4][k % 4] = camera.at(k).toDouble();
-        gl->setHyperbolicCamera(c);
-    }
-    refreshLatticeControls();
-}
-
-// LO STATO DI H3, della scena e non dell'ambiente: raggio di curvatura,
-// reticolo con densita', colore e spessore, e la camera, che in H3 e'
-// un'isometria (la camera euclidea dell'ambiente li' non conta), in double,
-// riga per riga. Lo scrive il Save (PresetSerializer::buildSceneJson) e lo
-// mette da parte il cambio di spazio (switchSceneSpace, senza la camera).
-QJsonObject MainWindow::hyperbolicSceneJson() const
+// LO STATO DI UNO SPAZIO CURVO, suo e non della scena: il raggio di
+// curvatura; in S3 anche la nebbia, le celle del reticolo e in quante parti
+// si dividono (la densita' di S3, decisione dell'utente, 2026-12-02). Lo
+// scrive il Save (curvedSceneJson) e lo mette da parte il cambio di spazio
+// uscendo (switchSceneSpace); lo rimettono il load e il cambio di spazio
+// rientrando, a spazio gia' acceso: una chiave che manca lascia il default
+// dello spazio (GLWidget::setHyperbolicSpace, setSphericalSpace).
+void MainWindow::writeCurvedSpaceState(QJsonObject &json) const
 {
     const GLWidget *gl = ui->glWidget;
-    QJsonObject hyperbolic;
-    hyperbolic["curvatureRadius"] = gl->hyperbolicCurvatureRadius();
-    hyperbolic["lattice"] = gl->sceneLattice();
-    hyperbolic["latticeDensity"] = gl->sceneLatticeDensity();
-    // Colore base del reticolo: #rrggbb. Le scene che non la scrivono
-    // (prima di questa chiave) hanno il colore di default.
-    hyperbolic["latticeColor"] = gl->sceneLatticeColor().name();
-    // Lo spessore dei tubi in unita' della scena. Le scene che non lo
-    // scrivono hanno il tubo di prima col loro raggio (applyHyperbolicSceneJson).
-    hyperbolic["latticeThickness"] = gl->sceneLatticeThickness();
-    QJsonArray camera;
-    const H3::Matrix &c = gl->hyperbolicCamera();
-    for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j) camera.append(c.m[i][j]);
-    hyperbolic["camera"] = camera;
-    return hyperbolic;
+    json["curvatureRadius"] = gl->curvatureRadius();
+    if (m_sceneSpace != SceneSpace::SpaceS3) return;
+    json["fog"] = gl->sphericalFogDensity();
+    json["latticeCells"] = S3::tilingCells(gl->sphericalLatticeTiling());
+    json["latticeSubdivisions"] = gl->sphericalLatticeSubdivisions();
 }
 
-// LO STATO DI S3 DA UN FILE DI SCENA (chiave "s3", PresetSerializer::buildSceneJson),
-// a S3 gia' acceso: prima il raggio, che riscalerebbe la camera, poi la
-// camera. Come per H3 (applyHyperbolicSceneJson): una chiave che manca lascia
-// il default, una camera che non e' un'isometria resta quella d'avvio.
-void MainWindow::applySphericalSceneJson(const QJsonObject &s3)
+void MainWindow::applyCurvedSpaceState(const QJsonObject &json)
 {
     GLWidget *gl = ui->glWidget;
-    if (!gl || m_sceneSpace != SceneSpace::SpaceS3) return;
-    if (s3.contains(QStringLiteral("curvatureRadius")))
+    if (!gl || !sceneSpaceCurved()) return;
+    // Il raggio riscala la camera, che resta dov'e' in unita' della scena.
+    if (json.contains(QStringLiteral("curvatureRadius")))
         gl->setCurvatureRadius(qBound(h3CurvatureRadiusFromSlider(0),
-                                      s3.value(QStringLiteral("curvatureRadius")).toDouble(),
+                                      json.value(QStringLiteral("curvatureRadius")).toDouble(),
                                       h3CurvatureRadiusFromSlider(200)));
-    const QJsonArray camera = s3.value(QStringLiteral("camera")).toArray();
+    if (m_sceneSpace != SceneSpace::SpaceS3) return;
+    if (json.contains(QStringLiteral("fog")))
+        gl->setSphericalFogDensity(json.value(QStringLiteral("fog")).toDouble());
+    if (json.contains(QStringLiteral("latticeCells")))
+        gl->setSphericalLatticeTiling(s3TilingFromCells(json.value(QStringLiteral("latticeCells")).toInt()));
+    if (json.contains(QStringLiteral("latticeSubdivisions")))
+        gl->setSphericalLatticeSubdivisions(json.value(QStringLiteral("latticeSubdivisions")).toInt());
+}
+
+// IL RETICOLO DELLA SCENA nel file: acceso, densita', colore (#rrggbb) e
+// spessore in unita' della scena, con le stesse chiavi nei blocchi "h3", "s3"
+// e "r3". Una chiave che manca, o un colore che non e' un colore, da' il
+// default; lo spessore che manca e' quello delle scene scritte prima della
+// chiave, diverso per spazio (defaultThickness).
+void MainWindow::writeSceneLattice(QJsonObject &json) const
+{
+    const GLWidget *gl = ui->glWidget;
+    json["lattice"] = gl->sceneLattice();
+    json["latticeDensity"] = gl->sceneLatticeDensity();
+    json["latticeColor"] = gl->sceneLatticeColor().name();
+    json["latticeThickness"] = gl->sceneLatticeThickness();
+}
+
+void MainWindow::applySceneLatticeJson(const QJsonObject &json, double defaultThickness)
+{
+    GLWidget *gl = ui->glWidget;
+    gl->setSceneLattice(json.value(QStringLiteral("lattice")).toBool(false));
+    gl->setSceneLatticeDensity(qBound(0.0, json.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
+    gl->setSceneLatticeThickness(json.value(QStringLiteral("latticeThickness")).toDouble(defaultThickness));
+    const QColor latticeColor(json.value(QStringLiteral("latticeColor")).toString());
+    gl->setSceneLatticeColor(latticeColor.isValid() ? latticeColor : GLWidget::defaultSceneLatticeColor());
+}
+
+// LO STATO DI UNA SCENA H3 O S3 DA UN FILE (chiave "h3" o "s3",
+// PresetSerializer::buildSceneJson), a spazio gia' acceso: prima lo stato
+// dello spazio, col raggio che riscalerebbe la camera, poi reticolo e
+// camera. Una camera che non e' un'isometria resta quella d'avvio. I comandi
+// del dock seguono (il cursore del raggio e la nebbia li allinea
+// refreshObjectsUi, a segnali fermi).
+void MainWindow::applyCurvedSceneJson(const QJsonObject &json)
+{
+    GLWidget *gl = ui->glWidget;
+    if (!gl || !sceneSpaceCurved()) return;
+    applyCurvedSpaceState(json);
+    // Lo spessore: le scene H3 di prima della chiave hanno il tubo di allora,
+    // kH3LatticeTubeRadius raggi col raggio della scena (gia' letto sopra).
+    applySceneLatticeJson(json, m_sceneSpace == SceneSpace::SpaceS3
+                                    ? GLWidget::kSceneLatticeDefaultThickness
+                                    : GLWidget::kH3LatticeTubeRadius * gl->curvatureRadius());
+    const QJsonArray camera = json.value(QStringLiteral("camera")).toArray();
     if (camera.size() == 16) {
-        S3::Matrix c;
+        Space4::Matrix c;
         for (int k = 0; k < 16; ++k) c.m[k / 4][k % 4] = camera.at(k).toDouble();
         gl->setCurvedCamera(c);
     }
-    // La nebbia: senza la chiave resta quella di default (setSphericalSpace).
-    if (s3.contains(QStringLiteral("fog")))
-        gl->setSphericalFogDensity(s3.value(QStringLiteral("fog")).toDouble());
-    // Il reticolo, con le chiavi di H3: senza, i default (resetSceneLattice);
-    // quale dei quattro, dalle sue celle (senza: il {4,3,3}), e in quante
-    // parti se ne dividono gli spigoli (senza: il default).
-    gl->setSphericalLatticeTiling(s3TilingFromCells(s3.value(QStringLiteral("latticeCells")).toInt(8)));
-    gl->setSphericalLatticeSubdivisions(s3.value(QStringLiteral("latticeSubdivisions"))
-                                            .toInt(GLWidget::kS3DefaultLatticeSubdivisions));
-    gl->setSceneLattice(s3.value(QStringLiteral("lattice")).toBool(false));
-    gl->setSceneLatticeDensity(qBound(0.0, s3.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
-    gl->setSceneLatticeThickness(s3.value(QStringLiteral("latticeThickness"))
-                                     .toDouble(GLWidget::kSceneLatticeDefaultThickness));
-    const QColor latticeColor(s3.value(QStringLiteral("latticeColor")).toString());
-    gl->setSceneLatticeColor(latticeColor.isValid() ? latticeColor : GLWidget::defaultSceneLatticeColor());
     refreshLatticeControls();
 }
 
-// LO STATO DI S3, della scena e non dell'ambiente: il raggio di curvatura, la
-// camera (un'isometria di S3), in double, riga per riga, la nebbia e il reticolo.
-QJsonObject MainWindow::sphericalSceneJson() const
+// LO STATO DI UNA SCENA H3 O S3, della scena e non dell'ambiente: lo stato
+// dello spazio, il reticolo e la camera, che negli spazi curvi e'
+// un'isometria (la camera euclidea dell'ambiente li' non conta), in double,
+// riga per riga. Lo scrive il Save (PresetSerializer::buildSceneJson).
+QJsonObject MainWindow::curvedSceneJson() const
 {
-    const GLWidget *gl = ui->glWidget;
-    QJsonObject spherical;
-    spherical["curvatureRadius"] = gl->curvatureRadius();
+    QJsonObject json;
+    writeCurvedSpaceState(json);
+    // La densita' della scena e' la portata di H3 e R3: in S3 non conta, ma
+    // il cambio di spazio la porta con se'.
+    writeSceneLattice(json);
     QJsonArray camera;
-    const S3::Matrix &c = gl->curvedCamera();
+    const Space4::Matrix &c = ui->glWidget->curvedCamera();
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j) camera.append(c.m[i][j]);
-    spherical["camera"] = camera;
-    spherical["fog"] = gl->sphericalFogDensity();
-    // Il reticolo, con le chiavi di H3. latticeDensity e' la densita' della
-    // scena, la portata di H3 e R3: in S3 non conta, ma il cambio di spazio la
-    // porta con se'. Quella di S3 sono le celle e le loro parti.
-    spherical["lattice"] = gl->sceneLattice();
-    spherical["latticeDensity"] = gl->sceneLatticeDensity();
-    spherical["latticeColor"] = gl->sceneLatticeColor().name();
-    spherical["latticeThickness"] = gl->sceneLatticeThickness();
-    spherical["latticeCells"] = S3::tilingCells(gl->sphericalLatticeTiling());
-    spherical["latticeSubdivisions"] = gl->sphericalLatticeSubdivisions();
-    return spherical;
+    json["camera"] = camera;
+    return json;
 }
 
 S3::Tiling MainWindow::s3TilingFromCells(int cells)
@@ -2348,17 +2317,13 @@ int MainWindow::latticeSliderFromSide(double side)
 }
 
 // IL RETICOLO DI UNA SCENA 3D (chiave "r3" del file, PresetSerializer::buildSceneJson):
-// le chiavi del blocco h3 piu' il lato. Il Save lo scrive solo col reticolo
-// acceso, cosi' una scena 3D senza reticolo resta scritta come prima.
+// le chiavi del reticolo della scena piu' il lato. Il Save lo scrive solo col
+// reticolo acceso, cosi' una scena 3D senza reticolo resta scritta come prima.
 QJsonObject MainWindow::flatSceneJson() const
 {
-    const GLWidget *gl = ui->glWidget;
     QJsonObject flat;
-    flat["lattice"] = gl->sceneLattice();
-    flat["latticeDensity"] = gl->sceneLatticeDensity();
-    flat["latticeColor"] = gl->sceneLatticeColor().name();
-    flat["latticeThickness"] = gl->sceneLatticeThickness();
-    flat["latticeSide"] = gl->flatLatticeSide();
+    writeSceneLattice(flat);
+    flat["latticeSide"] = ui->glWidget->flatLatticeSide();
     return flat;
 }
 
@@ -2366,13 +2331,8 @@ void MainWindow::applyFlatSceneJson(const QJsonObject &flat)
 {
     GLWidget *gl = ui->glWidget;
     if (!gl || m_sceneSpace != SceneSpace::Space3D || flat.isEmpty()) return;
-    gl->setSceneLattice(flat.value(QStringLiteral("lattice")).toBool(false));
-    gl->setSceneLatticeDensity(qBound(0.0, flat.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
     // Senza la chiave lo spessore di default di allora (le scene di prima).
-    gl->setSceneLatticeThickness(flat.value(QStringLiteral("latticeThickness"))
-                                     .toDouble(GLWidget::kSceneLatticeThicknessBefore));
-    const QColor latticeColor(flat.value(QStringLiteral("latticeColor")).toString());
-    gl->setSceneLatticeColor(latticeColor.isValid() ? latticeColor : GLWidget::defaultSceneLatticeColor());
+    applySceneLatticeJson(flat, GLWidget::kSceneLatticeThicknessBefore);
     gl->setFlatLatticeSide(flat.value(QStringLiteral("latticeSide"))
                                .toDouble(GLWidget::flatLatticeSideForRadius(GLWidget::kH3DefaultCurvatureRadius)));
     refreshLatticeControls();

@@ -6001,8 +6001,8 @@ void GLWidget::setHyperbolicSpace(bool on)
         if (obj->pipelineOpaque || obj->pipelineImplicit) rebuildShader(*obj);
     // La cella della camera si ricerca dalla centrale (la camera e' li' o
     // vicino). Le impostazioni del reticolo sono della scena, non dello spazio:
-    // le rimette ai default MainWindow::setSceneSpace (resetSceneLattice), e il
-    // cambio di spazio le porta con se'.
+    // le rimette ai default MainWindow::setSceneSpace (resetSceneLattice) a
+    // ogni scena che comincia o finisce, e il cambio di spazio non le tocca.
     m_h3LatticeCell = H3::Matrix::identity();
     // Ogni scena H3 parte dal raggio di default, con la camera d'avvio come
     // quella euclidea: a 4 unita' dal centro lungo +z, rivolta verso di lui.
@@ -6102,11 +6102,6 @@ void GLWidget::setCurvedStart(const Space4::Matrix &start)
         m_h3StartCamera = start;
         m_h3StartRadiiPerSceneUnit = m_h3RadiiPerSceneUnit;
     }
-}
-
-bool GLWidget::setHyperbolicCamera(const H3::Matrix &camera)
-{
-    return m_hyperbolic && setCurvedCamera(camera);
 }
 
 bool GLWidget::setCurvedCamera(const Space4::Matrix &camera)

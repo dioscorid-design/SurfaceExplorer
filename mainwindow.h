@@ -2188,27 +2188,33 @@ private:
     QWidget *m_latticeColorRow = nullptr;
     QPushButton *m_latticeColor = nullptr;
     // Il pannello del reticolo: testi e tooltip dello spazio, stato e valori.
-    // La richiama anche updateProjectionButtonText: in H3 la distanza
-    // raggiunta dipende dalla proiezione (il pezzo della vista da fuori e'
-    // piu' grande).
+    // Lo spazio lo cambia setSceneSpace, che lo richiama; anche
+    // updateProjectionButtonText: in H3 la distanza raggiunta dipende dalla
+    // proiezione (il pezzo della vista da fuori e' piu' grande).
     void refreshLatticeControls();
-    // Raggio, reticolo e camera di una scena H3 riaperta da file (loadSceneFile).
-    void applyHyperbolicSceneJson(const QJsonObject &h3);
-    // Lo stesso per una scena S3 (chiave "s3": raggio e camera), e il suo
-    // inverso, che scrive il Save (PresetSerializer::buildSceneJson).
-    void applySphericalSceneJson(const QJsonObject &s3);
-    QJsonObject sphericalSceneJson() const;
-    // Il blocco "h3" della scena a schermo (PresetSerializer::buildSceneJson),
-    // l'inverso di applyHyperbolicSceneJson.
-    QJsonObject hyperbolicSceneJson() const;
+    // Lo stato dello spazio curvo acceso, suo e non della scena: il raggio; in
+    // S3 la nebbia, le celle del reticolo e le loro parti. Nei blocchi "h3" e
+    // "s3" del file, e messo da parte dal cambio di spazio (m_h3SceneMemory,
+    // m_s3SceneMemory). Rimesso: una chiave che manca lascia il default.
+    void writeCurvedSpaceState(QJsonObject &json) const;
+    void applyCurvedSpaceState(const QJsonObject &json);
+    // Il reticolo della scena (acceso, densita', colore, spessore), con le
+    // stesse chiavi nei blocchi "h3", "s3" e "r3"; lo spessore che manca e'
+    // quello delle scene di prima della chiave nello spazio del blocco.
+    void writeSceneLattice(QJsonObject &json) const;
+    void applySceneLatticeJson(const QJsonObject &json, double defaultThickness);
+    // Il blocco "h3" o "s3" della scena a schermo (PresetSerializer::buildSceneJson):
+    // lo stato dello spazio, il reticolo e la camera; e il suo inverso, per
+    // una scena riaperta da file (loadSceneFile), a spazio gia' acceso.
+    QJsonObject curvedSceneJson() const;
+    void applyCurvedSceneJson(const QJsonObject &json);
     // Il blocco "r3" di una scena 3D col reticolo, e il suo inverso.
     QJsonObject flatSceneJson() const;
     void applyFlatSceneJson(const QJsonObject &flat);
-    // IL RAGGIO DI CURVATURA MESSO DA PARTE uscendo da H3 col cambio di spazio
-    // (switchSceneSpace; il reticolo no, e' della scena e passa con lei).
-    // Rientrando torna; vuoto = il default. Dura quanto la scena: lo svuota
-    // setSceneSpace(None). Lo stesso per S3, col raggio, la nebbia, le celle
-    // del reticolo e le loro parti (la densita' di S3).
+    // LO STATO DI UNO SPAZIO CURVO MESSO DA PARTE uscendo col cambio di
+    // spazio (switchSceneSpace, writeCurvedSpaceState; il reticolo no, e'
+    // della scena e passa con lei). Rientrando torna; vuoto = il default. Dura
+    // quanto la scena: lo svuota setSceneSpace(None).
     QJsonObject m_h3SceneMemory;
     QJsonObject m_s3SceneMemory;
     static double h3CurvatureRadiusFromSlider(int v);
@@ -2283,11 +2289,11 @@ private:
     // La scena parte vuota (dopo NEW), con l'ambiente parametrico vuoto; con
     // una superficie a schermo un avviso e tutto resta com'e'.
     void startScene(SceneSpace space);
-    // IL CAMBIO DI SPAZIO DI UNA SCENA AVVIATA, fra 3D e H³, con gli oggetti
-    // dentro: il menu del tasto dello spazio e il cambio. Il 4D resta com'e'.
-    // Un oggetto che in H3 non puo' stare (Cross Section, Shape di una
-    // geometria che non e' R3, P) o un ambiente con una superficie: un
-    // avviso, e la scena resta.
+    // IL CAMBIO DI SPAZIO DI UNA SCENA AVVIATA, fra 3D, H³ e S³, con gli
+    // oggetti dentro: il menu del tasto dello spazio e il cambio. Il 4D resta
+    // com'e'. Un oggetto che in H3 o in S3 non puo' stare (Cross Section,
+    // Shape di una geometria che non e' R3, P; in S3 il ray marching) o un
+    // ambiente con una superficie: un avviso, e la scena resta.
     void showSceneSpaceSwitchMenu();
     void switchSceneSpace(SceneSpace space);
     // Lo spazio che la barra mostra: la scelta, o per una scena senza scelta

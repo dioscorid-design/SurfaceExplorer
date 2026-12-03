@@ -530,7 +530,7 @@ public:
         return !isEnvironment(o) && o.engineMode == ModeParametric && m_scene3D;
     }
     bool selectedObjectRigid() const { return rigidObject(*m_obj); }
-    // La scena e' 3D o H3 (MainWindow::setSceneSpace); false fuori dalle scene.
+    // La scena e' 3D, H3 o S3 (MainWindow::setSceneSpace); false fuori dalle scene e nel 4D.
     void setScene3D(bool on) { if (m_scene3D != on) { m_scene3D = on; update(); } }
     // P+/P- muovono la quota del taglio: col selezionato in ray marching, o
     // sull'ambiente di una scena 3D (il 4D di una scena 3D sono le Cross Section).
@@ -1337,6 +1337,10 @@ public:
     // sotto per H3. Le funzioni col nome di H3 restano di H3 (la guida libera e i
     // test le usano nelle scene H3).
     const Space4::Matrix &curvedCamera() const { return m_spherical ? m_s3Camera : m_h3Camera; }
+    // La camera di una scena H3 o S3 riaperta da file (MainWindow::applyCurvedSceneJson),
+    // dopo il raggio di curvatura, che la riscalerebbe. Rifiuta (false) cio' che
+    // non e' un'isometria o sta oltre la distanza massima dal centro. E' anche
+    // la camera d'apertura della scena.
     bool setCurvedCamera(const Space4::Matrix &camera);
     Space4::Matrix curvedStartCamera() const;
     void setCurvatureRadius(double radius);
@@ -1357,13 +1361,8 @@ public:
     static constexpr double kS3MaxFogDensity = 2.0;
     void setSphericalFogDensity(double density);
     double sphericalFogDensity() const { return m_s3FogDensity; }
-    // La camera di una scena H3 riaperta da file (MainWindow::applyHyperbolicSceneJson),
-    // dopo il raggio di curvatura, che la riscalerebbe. Rifiuta (false) cio' che
-    // non e' un'isometria o sta oltre la distanza massima dal centro. E' anche
-    // la camera d'apertura della scena.
-    bool setHyperbolicCamera(const H3::Matrix &camera);
     // LA CAMERA D'APERTURA di H3, a cui la riporta il RESET View (resetFraming):
-    // quella d'avvio (setHyperbolicSpace) o del file (setHyperbolicCamera),
+    // quella d'avvio (setHyperbolicSpace) o del file (setCurvedCamera),
     // riportata al raggio di curvatura di adesso restando dov'era in unita'
     // della scena, come fa il cursore del raggio con la camera.
     H3::Matrix hyperbolicStartCamera() const;

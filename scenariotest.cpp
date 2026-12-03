@@ -12552,6 +12552,10 @@ void ScenarioTest::runSceneSwitchScenarios()
         m_mw->m_h3CurvatureSlider->setValue(MainWindow::h3CurvatureSliderFromRadius(6.0));
         m_mw->m_s3FogSlider->setValue(40);
         m_mw->m_latticeCheck->setChecked(true);
+        // Spessore e colore della scena: passano in ogni spazio.
+        m_mw->m_latticeThickness->setValue(MainWindow::latticeSliderFromThickness(0.03));
+        gl->setSceneLatticeColor(QColor(40, 160, 200));
+        const double sceneThickness = gl->sceneLatticeThickness();
         const double sceneDensity = gl->sceneLatticeDensity();
         m_mw->m_latticeDensity->setValue(1);
         const double radiusS3 = gl->curvatureRadius();
@@ -12600,6 +12604,13 @@ void ScenarioTest::runSceneSwitchScenarios()
                   QStringLiteral("S3 -> 3D: shader euclidei, il reticolo {4,3,4} col lato %1 (atteso %2: gli angoli del "
                                  "cubo centrale del {4,3,3}), la camera dov'era (scarto %3)")
                       .arg(gl->flatLatticeSide()).arg(side).arg(g, 0, 'g', 3));
+            check(std::abs(gl->sceneLatticeThickness() - sceneThickness) < 1e-12
+                      && gl->sceneLatticeColor() == QColor(40, 160, 200)
+                      && std::abs(gl->sceneLatticeDensity() - sceneDensity) < 1e-12
+                      && m_mw->m_latticeThickness->value() == MainWindow::latticeSliderFromThickness(sceneThickness),
+                  QStringLiteral("3D -> S3 -> H3 -> S3 -> 3D: spessore (%1), colore e densita' della scena passano "
+                                 "intatti, e il cursore dello spessore li segue")
+                      .arg(gl->sceneLatticeThickness()));
         }
     }
     pressNew();

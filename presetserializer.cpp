@@ -982,11 +982,9 @@ QJsonObject PresetSerializer::buildSceneJson(const QString &name, const MotionRu
     const bool h3 = m_mainWindow->m_sceneSpace == MainWindow::SceneSpace::SpaceH3;
     const bool s3 = m_mainWindow->m_sceneSpace == MainWindow::SceneSpace::SpaceS3;
     scene["space"] = h3 ? "H3" : s3 ? "S3" : m_mainWindow->sceneIs4D() ? "4D" : "3D";
-    // LO STATO DI H3, della scena e non dell'ambiente (MainWindow::hyperbolicSceneJson).
-    // Lo rimette MainWindow::applyHyperbolicSceneJson. Quello di S3 allo
-    // stesso modo (sphericalSceneJson, applySphericalSceneJson).
-    if (h3) scene["h3"] = m_mainWindow->hyperbolicSceneJson();
-    if (s3) scene["s3"] = m_mainWindow->sphericalSceneJson();
+    // LO STATO DI H3 O DI S3, della scena e non dell'ambiente
+    // (MainWindow::curvedSceneJson). Lo rimette MainWindow::applyCurvedSceneJson.
+    if (h3 || s3) scene[h3 ? "h3" : "s3"] = m_mainWindow->curvedSceneJson();
     // IL RETICOLO DI UNA SCENA 3D ({4,3,4}, MainWindow::flatSceneJson): solo
     // acceso, cosi' una scena 3D senza reticolo resta scritta come prima. Lo
     // rimette MainWindow::applyFlatSceneJson.
