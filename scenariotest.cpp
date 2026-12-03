@@ -13127,6 +13127,52 @@ void ScenarioTest::runSceneS3Scenarios()
               QStringLiteral("e trascinato a sinistra torna nella palla di sinistra (%1), sempre verso sinistra (%2), "
                              "al piu' %3 raggi per passo (%4 e %5 punti; scene-s3-chart-dragged-back.png)")
                   .arg(leftCrossed).arg(leftMonotone).arg(leftJump, 0, 'f', 3).arg(inLeft.first).arg(inLeft.second));
+        // LE PALLE IN MOVIMENTO (segnalazione dell'utente, 2026-12-03: col pad
+        // l'oggetto passava a palle ferme, ma con le palle che giravano si
+        // appiattiva sul bordo senza andare oltre). Il toro dal centro, lo
+        // stick destro del pad tutto a destra, e a ogni passo la scena gira di
+        // mezzo grado attorno all'alto dello schermo, come col GO
+        // dell'ambiente (sceneRotation). Deve passare nella palla di destra, e
+        // poi, a sinistra, tornare.
+        {
+            Gamepad *pad = m_mw->m_gamepad;
+            const GLWidget::SceneRotation still = gl->sceneRotation();
+            gl->setObjectPosition(QVector3D());
+            const auto padAcross = [&](double stickX, bool toRight) {
+                GamepadState s;
+                s.connected = true;
+                s.name = QStringLiteral("Test pad");
+                s.rightStick = QPointF(stickX, 0.0);
+                pad->setTestState(s);
+                int steps = 0;
+                bool crossed = false;
+                for (; steps < 600 && !crossed; ++steps) {
+                    GLWidget::SceneRotation r = gl->sceneRotation();
+                    r.rotation = (QQuaternion::fromAxisAndAngle(0.0f, 1.0f, 0.0f, 0.5f) * r.rotation).normalized();
+                    gl->setSceneRotation(r);
+                    pad->step(1.0f / 60.0f);
+                    const double w = gl->objectCentreInView(1).w;
+                    crossed = toRight ? w < -0.5 : w > 0.5;
+                }
+                pad->setTestState(GamepadState());
+                return std::make_pair(crossed, steps);
+            };
+            std::pair<bool, int> right{ false, 0 }, left{ false, 0 };
+            QPair<int, int> seen(0, 0);
+            if (pad) {
+                right = padAcross(1.0, true);
+                seen = halves(QStringLiteral("scene-s3-chart-pad-moving-right.png"));
+                left = padAcross(-1.0, false);
+                pad->setTestState(std::nullopt);
+            }
+            gl->setSceneRotation(still);
+            check(pad && right.first && left.first && seen.first == 0 && seen.second > 100,
+                  QStringLiteral("con la scena che gira, il toro spinto dal pad passa nella palla di destra (%1, %2 "
+                                 "passi; %3 e %4 punti, scene-s3-chart-pad-moving-right.png) e torna in quella di "
+                                 "sinistra (%5, %6 passi)")
+                      .arg(right.first).arg(right.second).arg(seen.first).arg(seen.second).arg(left.first)
+                      .arg(left.second));
+        }
         // ZOOM E PAN DELLA CARTA, COME UNA MAPPA (decisione dell'utente,
         // 2026-12-02; prima la rotella spostava la camera senza che si vedesse
         // niente e il destro non faceva nulla). Il toro al centro della scena,

@@ -2930,8 +2930,10 @@ private:
     // +kS3ChartBallCentre), la palla in cui ha lasciato l'oggetto e il centro
     // che ne e' venuto. Il centro segue il puntatore dentro le palle; col
     // puntatore fuori aspetta sul bordo della sua (l'equatore); col puntatore
-    // nell'altra palla ci passa. Un altro oggetto, o un centro che si e' mosso
-    // da se' (un moto, la vista che gira), rimette il puntatore sul centro.
+    // nell'altra palla ci passa. Un centro che si e' mosso da se' (un moto, la
+    // scena che gira) si porta dietro il puntatore, che resta dov'era rispetto
+    // a lui; un altro oggetto, o il centro passato da se' nell'altra palla, lo
+    // rimette sul centro.
     struct SphericalChartDrag {
         int object = -1;
         bool right = false;

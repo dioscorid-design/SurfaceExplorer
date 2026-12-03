@@ -8368,13 +8368,33 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         constexpr double kRim = 0.999;
         const double c = kS3ChartBallCentre;
         SphericalChartDrag &drag = m_s3ChartDrag;
-        const bool same = drag.object == k && std::abs(drag.centre.x - p.x) < 1e-7 && std::abs(drag.centre.y - p.y) < 1e-7
-                          && std::abs(drag.centre.z - p.z) < 1e-7 && std::abs(drag.centre.w - p.w) < 1e-7;
-        if (!same) {
+        // Dove un centro sta nella carta: la palla (a destra se w < 0) e il
+        // punto sullo schermo, x specchiato a destra.
+        struct ChartSpot { bool right; double x, y; };
+        const auto spotOf = [c](const H3::Vec4 &q) {
+            const bool right = q.w < 0.0;
+            return ChartSpot{ right, right ? c - q.x : q.x - c, q.y };
+        };
+        const ChartSpot now = spotOf(p);
+        const ChartSpot was = spotOf(drag.centre);
+        if (drag.object != k || now.right != was.right) {
+            // Un altro oggetto, o un centro passato da se' nell'altra palla:
+            // il puntatore riparte dal centro.
             drag.object = k;
-            drag.right = p.w < 0.0;
-            drag.x = drag.right ? c - p.x : p.x - c;
-            drag.y = p.y;
+            drag.right = now.right;
+            drag.x = now.x;
+            drag.y = now.y;
+        } else {
+            // Lo stesso oggetto. Se il centro si e' mosso da se' (un moto, la
+            // scena che gira) il puntatore lo segue dello stesso tratto e
+            // resta dov'era rispetto a lui: dentro la palla e' ancora il
+            // centro, e l'oggetto che aspettava sul bordo continua ad
+            // aspettare mentre il gesto prosegue. Prima il puntatore tornava
+            // sul centro, e con la scena che girava l'oggetto spinto oltre il
+            // bordo non arrivava mai all'altra palla (segnalazione
+            // dell'utente, 2026-12-03, col pad).
+            drag.x += now.x - was.x;
+            drag.y += now.y - was.y;
         }
         drag.x += ndcX / double(proj(0, 0));
         drag.y += ndcY / double(proj(1, 1));
