@@ -67,6 +67,13 @@ public:
     // la rotella di tanti scatti al secondo (120 = uno scatto).
     static constexpr float kPadDragPixelsPerSecond = 500.0f;
     static constexpr float kPadWheelPerSecond = 480.0f;
+    // LE MAIUSCOLE DEL DITO E DEL PAD (scelte dell'utente, 2026-12-03): il
+    // trascinamento con le Maiuscole (dragView, towardW: in H3 e in S3 la
+    // camera gira su se stessa, nella carta ortogonale di S3 la sfera scorre
+    // fra le palle, sulla traiettoria del path 4D verso W) col dito e' la
+    // PRESSIONE LUNGA, un dito fermo per kTouchHoldMs e poi trascinato; col pad
+    // lo stick sinistro con L3 tenuto (lo stick premuto).
+    static constexpr qint64 kTouchHoldMs = 500;
 
 private:
     // I comandi della guida, se e' accesa (GLWidget::driveActive).
@@ -125,6 +132,14 @@ private:
     QPointF m_lastPinchCentre;   // punto medio delle due dita: sposta l'oggetto selezionato
     float m_lastTouchAngle = 0.0f;
     int m_lastPointCount = 0;
+    // La pressione lunga di un dito (kTouchHoldMs): da quando e' appoggiato,
+    // se il gesto e' deciso (all'uscita dalla zona morta del tap, o allo
+    // scadere del tempo col dito dentro), se e' quello delle Maiuscole, e il
+    // movimento rimasto da parte finche' non si sapeva.
+    QElapsedTimer m_touchHold;
+    bool m_touchHoldDecided = false;
+    bool m_touchTowardW = false;
+    QPointF m_touchHoldPending;
 };
 
 #endif // INPUTHANDLER_H

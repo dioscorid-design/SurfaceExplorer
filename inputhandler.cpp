@@ -274,6 +274,11 @@ bool InputHandler::handleTouch(QEvent* e)
             m_lastTouchPos = points[0].position();
             m_pressPos = m_lastTouchPos.toPoint(); // Memorizza per la deadzone del Tap
             m_isClickCandidate = true;             // Parte come potenziale Tap
+            // Da qui si misura la pressione lunga (kTouchHoldMs).
+            m_touchHold.start();
+            m_touchHoldDecided = false;
+            m_touchTowardW = false;
+            m_touchHoldPending = QPointF();
         }
         else if (pointCount == 2) {
             QPointF p1 = points[0].position();
@@ -301,13 +306,37 @@ bool InputHandler::handleTouch(QEvent* e)
             m_isClickCandidate = false;
         }
 
+        // LA PRESSIONE LUNGA, LE MAIUSCOLE DEL DITO (kTouchHoldMs): il dito
+        // fermo per mezzo secondo, poi trascinato. Si decide una volta per
+        // gesto: scaduto il tempo col dito ancora nella zona morta del tap e'
+        // lei, uscito prima e' il trascinamento di sempre. Finche' non si sa,
+        // il movimento nella zona morta resta da parte: il dito tenuto fermo
+        // non deve girare il mondo prima di girare la camera. Deciso, passa
+        // tutto col gesto deciso. Nella vista 2D non conta: la' come prima.
+        if (!m_touchHoldDecided && !m_glWidget->isFlatView()) {
+            if (m_touchHold.isValid() && m_touchHold.elapsed() >= kTouchHoldMs) {
+                m_touchHoldDecided = true;
+                m_touchTowardW = true;
+            } else if (QLineF(currentPos, m_pressPos).length() > 10.0f) {
+                m_touchHoldDecided = true;
+            }
+            if (!m_touchHoldDecided) {
+                m_touchHoldPending += QPointF(dx, dy);
+                m_lastTouchPos = currentPos;
+                return true;
+            }
+            dx += float(m_touchHoldPending.x());
+            dy += float(m_touchHoldPending.y());
+            m_touchHoldPending = QPointF();
+        }
+
         // IL GESTO DEL SINISTRO (dragView), con le sue regole: in 2D la
         // texture gira oltre la deadzone; in 3D/4D la superficie, l'oggetto o
         // la scena, bloccati a path in corsa; con MOUSE: PATH (e sempre a path
         // in corsa, ambiente selezionato) GIRA LA TRAIETTORIA del path della
         // camera (richiesta dell'utente, 2026-11-26: prima le dita non la
-        // modellavano). Senza Maiuscole: verso W solo col mouse.
-        if (dragView(true, false, dx, dy, false, m_isClickCandidate)) m_touchMovedView = true;
+        // modellavano). Con la pressione lunga come con le Maiuscole.
+        if (dragView(true, false, dx, dy, m_touchTowardW, m_isClickCandidate)) m_touchMovedView = true;
         m_lastTouchPos = currentPos;
     }
 
@@ -559,9 +588,10 @@ bool InputHandler::handleGamepad(const GamepadState& pad, float dt)
     // trascina niente (la zona morta l'ha gia' azzerato).
     const float pixels = kPadDragPixelsPerSecond * dt;
     bool moved = false;
+    // Lo stick sinistro con L3 tenuto: il trascinamento con le Maiuscole.
     if (!pad.leftStick.isNull())
         moved |= dragView(true, false, float(pad.leftStick.x()) * pixels, -float(pad.leftStick.y()) * pixels,
-                          false, false);
+                          pad.held(GamepadButton::L3), false);
     if (!pad.rightStick.isNull())
         moved |= dragView(false, true, float(pad.rightStick.x()) * pixels, -float(pad.rightStick.y()) * pixels,
                           false, false);

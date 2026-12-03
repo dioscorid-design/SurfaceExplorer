@@ -13539,6 +13539,101 @@ void ScenarioTest::runSceneS3Scenarios()
               QStringLiteral("senza Maiuscole lo stesso gesto sposta la camera attorno al centro (di %1)")
                   .arg(S3::distance(where, camera())));
     }
+    // LE MAIUSCOLE DEL DITO E DEL PAD (scelte dell'utente, 2026-12-03): la
+    // pressione lunga (un dito fermo per InputHandler::kTouchHoldMs, poi
+    // trascinato) e lo stick sinistro con L3 tenuto fanno cio' che il
+    // trascinamento con le Maiuscole: la camera gira su se stessa. Il dito
+    // trascinato subito e lo stick senza L3 girano il mondo attorno al
+    // centro. In Orthogonal la pressione lunga fa scorrere S3 fra le palle.
+    {
+        m_mw->selectSceneObject(0);
+        const auto forward = [gl]() { return gl->curvedCamera() * S3::Vec4{0.0, 0.0, -1.0, 0.0}; };
+        const auto angle = [](const S3::Vec4 &a, const S3::Vec4 &b) {
+            return std::acos(std::clamp(S3::dot(a, b), -1.0, 1.0));
+        };
+        const auto finger = [&](QEvent::Type type, QEventPoint::State state, const QPointF &at) {
+            QEventPoint pt(1, state, at, gl->mapToGlobal(at));
+            QMutableEventPoint::setPosition(pt, at);   // il costruttore non scrive position()
+            QTouchEvent te(type, nullptr, Qt::NoModifier, { pt });
+            QCoreApplication::sendEvent(gl, &te);
+        };
+        // Un dito dal centro, 60 pixel a destra in 6 passi; prima, se hold,
+        // fermo un po' piu' della pressione lunga.
+        const auto fingerDrag = [&](bool hold) {
+            const QPointF a(gl->width() / 2.0, gl->height() / 2.0);
+            finger(QEvent::TouchBegin, QEventPoint::Pressed, a);
+            if (hold) wait(int(InputHandler::kTouchHoldMs) + 150);
+            QPointF at = a;
+            for (int i = 1; i <= 6; ++i) {
+                at = a + QPointF(10.0 * i, 0.0);
+                finger(QEvent::TouchUpdate, QEventPoint::Updated, at);
+                wait(20);
+            }
+            finger(QEvent::TouchEnd, QEventPoint::Released, at);
+            wait(200);
+        };
+        const S3::Matrix camera0 = gl->m_s3Camera;
+        // Il dito: pressione lunga, poi subito.
+        S3::Vec4 where = camera(), looks = forward();
+        fingerDrag(true);
+        const double holdMoved = S3::distance(where, camera()), holdTurned = qRadiansToDegrees(angle(looks, forward()));
+        gl->m_s3Camera = camera0;
+        fingerDrag(false);
+        const double quickMoved = S3::distance(where, camera());
+        gl->m_s3Camera = camera0;
+        // 60 pixel a 0.3 gradi: 18 gradi.
+        check(holdMoved < 1e-9 && std::abs(holdTurned - 18.0) < 1.0 && quickMoved > 0.1,
+              QStringLiteral("pressione lunga e trascinamento: la camera gira su se stessa (spostata di %1, girata di "
+                             "%2 gradi); trascinata subito, il dito sposta la camera attorno al centro (di %3)")
+                  .arg(holdMoved).arg(holdTurned).arg(quickMoved));
+        // Il pad: lo stick sinistro a destra, con L3 tenuto e senza.
+        Gamepad *pad = m_mw->m_gamepad;
+        double padMoved = -1.0, padTurned = 0.0, padPlainMoved = 0.0;
+        if (pad) {
+            GamepadState s;
+            s.connected = true;
+            s.name = QStringLiteral("Test pad");
+            s.leftStick = QPointF(1.0, 0.0);
+            s.buttons = 1u << int(GamepadButton::L3);
+            looks = forward();
+            pad->setTestState(s);
+            for (int i = 0; i < 10; ++i) pad->step(1.0f / 60.0f);
+            pad->setTestState(GamepadState());
+            padMoved = S3::distance(where, camera());
+            padTurned = qRadiansToDegrees(angle(looks, forward()));
+            gl->m_s3Camera = camera0;
+            s.buttons = 0;
+            pad->setTestState(s);
+            for (int i = 0; i < 10; ++i) pad->step(1.0f / 60.0f);
+            pad->setTestState(GamepadState());
+            padPlainMoved = S3::distance(where, camera());
+            pad->setTestState(std::nullopt);
+            gl->m_s3Camera = camera0;
+        }
+        check(pad && padMoved >= 0.0 && padMoved < 1e-9 && padTurned > 5.0 && padPlainMoved > 0.05,
+              QStringLiteral("pad: lo stick sinistro con L3 tenuto gira la camera su se stessa (spostata di %1, girata "
+                             "di %2 gradi); senza L3 la sposta attorno al centro (di %3)")
+                  .arg(padMoved).arg(padTurned).arg(padPlainMoved));
+        // In Orthogonal la pressione lunga fa scorrere S3 fra le palle; la camera resta.
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        wait(200);
+        const auto sameMatrix = [](const S3::Matrix &a, const S3::Matrix &b) {
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j)
+                    if (std::abs(a.m[i][j] - b.m[i][j]) > 1e-12) return false;
+            return true;
+        };
+        const S3::Matrix slide0 = gl->sphericalChartSlide();
+        fingerDrag(true);
+        const bool slid = !sameMatrix(gl->sphericalChartSlide(), slide0);
+        const bool cameraKept = sameMatrix(gl->m_s3Camera, camera0);
+        gl->m_s3ChartSlide = slide0;
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        wait(200);
+        check(slid && cameraKept,
+              QStringLiteral("Orthogonal: pressione lunga e trascinamento fanno scorrere S3 fra le palle (%1), la "
+                             "camera resta (%2)").arg(slid).arg(cameraKept));
+    }
     // Tasti del dock 3D: avanti oltre il centro e oltre l'antipodo, lo
     // spazio e' finito: dopo 2 pi raggi la camera torna dov'era (il passo dei
     // tasti e' un float: 100 passi sbagliano di ~1e-6 raggi).
