@@ -577,9 +577,11 @@ void MainWindow::setSceneSpace(SceneSpace space)
         ui->glWidget->setHyperbolicSpace(space == SceneSpace::SpaceH3);
         ui->glWidget->setSphericalSpace(space == SceneSpace::SpaceS3);
     }
-    // In S3 la guida libera non c'e' (driveAvailable): spenta, e il volo dello
-    // spazio di prima congedato.
-    if (space == SceneSpace::SpaceS3) {
+    // IL VOLO DELLA GUIDA LIBERA E' DI UNO SPAZIO (R3, H3 o S3): entrando in
+    // una scena curva o uscendone, o fra H3 e S3, la guida si spegne e il volo
+    // si congeda (switchSceneSpace lo fa gia'; qui anche una scena curva
+    // avviata sulla scena vuota mentre si volava).
+    if (curvedChanged) {
         stopDrive();
         releaseDriveCamera();
     }

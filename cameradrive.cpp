@@ -12,8 +12,8 @@
 #include <cmath>
 
 namespace {
-// IL VEICOLO. Velocita' in unita' della scena al secondo (in H3 convertite in
-// raggi di curvatura, come gli scatti del dock 3D), angoli in radianti al
+// IL VEICOLO. Velocita' in unita' della scena al secondo (in H3 e S3 convertite
+// in raggi di curvatura, come gli scatti del dock 3D), angoli in radianti al
 // secondo. I comandi danno un OBIETTIVO; la velocita' vera lo raggiunge con la
 // costante di tempo (inerzia): approach() e' esatta per qualunque passo.
 // TARATE SULLA SCENA D'APERTURA (camera a 4 unita' da una superficie larga
@@ -62,28 +62,31 @@ QQuaternion rotationOf(const QMatrix4x4 &m)
     return QQuaternion::fromRotationMatrix(r).normalized();
 }
 
-// Fra due camere vicine di H3: a = 0 la prima, 1 la seconda, in mezzo la
-// traslazione e la rotazione che portano dall'una all'altra, a frazione a, nel
-// riferimento della prima.
-H3::Matrix interpolateH3(const H3::Matrix &from, const H3::Matrix &to, float a)
+// Fra due camere vicine di H3 o di S3: a = 0 la prima, 1 la seconda, in mezzo
+// la traslazione e la rotazione che portano dall'una all'altra, a frazione a,
+// nel riferimento della prima. In S3 il tratto e' l'arco corto del cerchio
+// massimo (il logaritmo arriva fino a pi): i campioni della traccia distano un
+// passo, e lo sfoltimento tiene un campione dove l'interpolazione non lo rifa'.
+Space4::Matrix interpolateCurved(const Curved::Space &g, const Space4::Matrix &from, const Space4::Matrix &to,
+                                 float a)
 {
-    const H3::Matrix d = H3::inverse(from) * to;
-    const H3::Vec4 p = d * H3::origin();
-    const H3::Vec3 v = H3::logAtOrigin(p);
-    const H3::Matrix r = H3::inverse(H3::translationTo(p)) * d;   // fissa l'origine
+    const Space4::Matrix d = g.inverse(from) * to;
+    const Space4::Vec4 p = d * Curved::Space::origin();
+    const Space4::Vec3 v = g.logAtOrigin(p);
+    const Space4::Matrix r = g.inverse(g.translationTo(p)) * d;   // fissa l'origine
     QMatrix3x3 m;
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) m(i, j) = float(r.m[i][j]);
     QVector3D ax;
     float angleDeg = 0.0f;
     QQuaternion::fromRotationMatrix(m).getAxisAndAngle(&ax, &angleDeg);
-    H3::Matrix part = H3::translation({v.x * a, v.y * a, v.z * a});
+    Space4::Matrix part = g.translation({v.x * a, v.y * a, v.z * a});
     if (std::abs(angleDeg) > 1e-6f && ax.lengthSquared() > 1e-12f)
-        part = part * H3::rotation({ax.x(), ax.y(), ax.z()}, qDegreesToRadians(double(angleDeg)) * a);
-    return H3::renormalized(from * part);
+        part = part * g.rotation({ax.x(), ax.y(), ax.z()}, qDegreesToRadians(double(angleDeg)) * a);
+    return g.renormalized(from * part);
 }
 
-bool sameH3(const H3::Matrix &a, const H3::Matrix &b, double tolerance)
+bool sameMatrix(const Space4::Matrix &a, const Space4::Matrix &b, double tolerance)
 {
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j)
@@ -149,7 +152,15 @@ CameraDrive::CameraDrive(GLWidget *view, std::function<bool()> recording, std::f
 
 bool CameraDrive::isOn() const { return m_timer->isActive(); }
 
-bool CameraDrive::hyperbolic() const { return m_view->hyperbolicSpace(); }
+CameraDrive::Space CameraDrive::viewSpace() const
+{
+    return m_view->sphericalSpace() ? Space::S3 : m_view->hyperbolicSpace() ? Space::H3 : Space::R3;
+}
+
+Curved::Space CameraDrive::trackGeometry() const
+{
+    return Curved::Space(m_trackSpace == Space::S3 ? Curved::Geometry::Spherical : Curved::Geometry::Hyperbolic);
+}
 
 bool CameraDrive::replaying() const
 {
@@ -160,18 +171,18 @@ void CameraDrive::start()
 {
     if (isOn()) return;
     const float t = m_view->sceneTime();
-    if (!m_owns || m_track.empty() || m_trackHyperbolic != hyperbolic()) {
+    if (!m_owns || m_track.empty() || m_trackSpace != viewSpace()) {
         // Un volo nuovo, da fermi, dalla camera di adesso.
         m_track.clear();
         m_loadedFlight = QJsonObject();
-        m_trackHyperbolic = hyperbolic();
+        m_trackSpace = viewSpace();
         m_track.push_back(stateFromView(t, State()));
     } else if (t >= trackEnd()) {
         // Oltre il volo: si riparte da fermi da dove e' la camera, con un
         // taglio se nel frattempo l'ha spostata qualcuno.
         const State now = stateFromView(t, State());
         const State &last = m_track.back();
-        const bool samePose = m_trackHyperbolic ? sameH3(now.h3, last.h3, 1e-6)
+        const bool samePose = curvedTrack() ? sameMatrix(now.curved, last.curved, 1e-6)
                                                 : (now.pos - last.pos).length() < 1e-4f
                                                       && std::abs(QQuaternion::dotProduct(now.rot, last.rot)) > 1.0f - 1e-6f;
         if (t > last.t || !samePose) m_track.push_back(now);
@@ -279,8 +290,8 @@ CameraDrive::State CameraDrive::stateFromView(float t, const State &motion) cons
 {
     State s = motion;
     s.t = t;
-    if (hyperbolic()) {
-        s.h3 = m_view->hyperbolicCamera();
+    if (m_view->curvedSpace()) {
+        s.curved = m_view->curvedCamera();
     } else {
         const QMatrix4x4 m = m_view->cameraPlacement();
         s.pos = m.column(3).toVector3D();
@@ -317,7 +328,7 @@ CameraDrive::State CameraDrive::interpolate(const State &a, const State &b, floa
     s.t = mix(a.t, b.t);
     s.pos = a.pos + (b.pos - a.pos) * f;
     s.rot = QQuaternion::slerp(a.rot, b.rot, f);
-    if (m_trackHyperbolic) s.h3 = interpolateH3(a.h3, b.h3, f);
+    if (curvedTrack()) s.curved = interpolateCurved(trackGeometry(), a.curved, b.curved, f);
     s.observerW = mix(a.observerW, b.observerW);
     s.sectionP = mix(a.sectionP, b.sectionP);
     s.speed = mix(a.speed, b.speed);
@@ -379,7 +390,7 @@ void CameraDrive::appendStep(const DriveControls &c)
     const float turnRate = s.turn.length();
     const float angle = turnRate * h;
     m_contact = false;
-    if (!m_trackHyperbolic) {
+    if (!curvedTrack()) {
         if (angle > 1e-9f)
             s.rot = (s.rot * QQuaternion::fromAxisAndAngle(s.turn / turnRate, qRadiansToDegrees(angle))).normalized();
         const QVector3D move = s.rot.rotatedVector(QVector3D(0.0f, s.lift, -s.speed)) * h;
@@ -400,34 +411,40 @@ void CameraDrive::appendStep(const DriveControls &c)
             s.pos += move;
         }
     } else {
-        const double k = 1.0 / m_view->hyperbolicCurvatureRadius();
-        H3::Matrix turned = s.h3;
+        // H3 E S3: la camera e' un'isometria, il passo una rotazione e una
+        // traslazione nel suo riferimento (le stesse parole nei due spazi,
+        // curvedspace.h). In S3 lo spazio e' finito: tutto dritto, la camera
+        // passa per l'antipodo del centro e dopo 2 pi raggi torna dov'era.
+        const Curved::Space g = trackGeometry();
+        const double k = 1.0 / m_view->curvatureRadius();
+        Space4::Matrix turned = s.curved;
         if (angle > 1e-9f) {
             const QVector3D a = s.turn / turnRate;
-            turned = H3::renormalized(turned * H3::rotation({a.x(), a.y(), a.z()}, double(angle)));
+            turned = g.renormalized(turned * g.rotation({a.x(), a.y(), a.z()}, double(angle)));
         }
         // Lo spostamento nel riferimento della camera, in raggi di curvatura.
         QVector3D step(0.0f, float(double(s.lift) * h * k), float(-double(s.speed) * h * k));
         if (m_controls.collisions) {
-            // GLI URTI IN H3: lo scivolamento nella carta di Klein della camera
-            // (GLWidget::slideDriveCameraH3); come in R3, l'urto lascia al
-            // veicolo la sola velocita' del moto vero.
-            step = m_view->slideDriveCameraH3(turned, step, &m_contact);
+            // GLI URTI NELLE SCENE CURVE: lo scivolamento nella carta della
+            // camera dove le geodetiche sono rette, Klein in H3 e gnomonica in
+            // S3 (GLWidget::slideDriveCameraCurved); come in R3, l'urto lascia
+            // al veicolo la sola velocita' del moto vero.
+            step = m_view->slideDriveCameraCurved(turned, step, &m_contact);
             if (m_contact) {
                 s.speed = float(-double(step.z()) / (h * k));
                 s.lift = float(double(step.y()) / (h * k));
             }
         }
-        const H3::Matrix moved = H3::renormalized(turned * H3::translation({ step.x(), step.y(), step.z() }));
-        const double before = H3::distance(H3::origin(), turned * H3::origin());
-        const double after = H3::distance(H3::origin(), moved * H3::origin());
-        if (after > GLWidget::maxHyperbolicCameraDistance() && after > before) {
-            // Il bordo della regione della camera (come gli scatti del dock 3D):
-            // il veicolo si ferma, girarsi si puo' sempre.
-            s.h3 = turned;
+        const Space4::Matrix moved = g.renormalized(turned * g.translation({ step.x(), step.y(), step.z() }));
+        const double before = g.distance(Curved::Space::origin(), turned * Curved::Space::origin());
+        const double after = g.distance(Curved::Space::origin(), moved * Curved::Space::origin());
+        if (after > g.maxCameraDistance() && after > before) {
+            // Il bordo della regione della camera in H3 (come gli scatti del
+            // dock 3D; S3 non ne ha): il veicolo si ferma, girarsi si puo' sempre.
+            s.curved = turned;
             s.speed = s.cruise = s.lift = 0.0f;
         } else {
-            s.h3 = moved;
+            s.curved = moved;
         }
     }
     // Verso W: la quota della sezione o l'osservatore 4D, come i tasti P+/P-.
@@ -464,8 +481,8 @@ void CameraDrive::truncateAt(float t)
 
 void CameraDrive::apply(const State &s)
 {
-    if (m_trackHyperbolic) {
-        m_view->setDriveHyperbolicCamera(s.h3);
+    if (curvedTrack()) {
+        m_view->setDriveCurvedCamera(s.curved);
     } else {
         QMatrix4x4 placement;
         placement.translate(s.pos);
@@ -481,9 +498,9 @@ void CameraDrive::apply(const State &s)
 
 void CameraDrive::adoptExternalMove()
 {
-    if (!m_written || m_track.empty() || m_trackHyperbolic != hyperbolic()) return;
+    if (!m_written || m_track.empty() || m_trackSpace != viewSpace()) return;
     const State now = stateFromView(m_view->sceneTime(), m_current);
-    const bool moved = (m_trackHyperbolic ? !sameH3(now.h3, m_current.h3, 1e-6)
+    const bool moved = (curvedTrack() ? !sameMatrix(now.curved, m_current.curved, 1e-6)
                                           : (now.pos - m_current.pos).length() > 1e-4f
                                                 || std::abs(QQuaternion::dotProduct(now.rot, m_current.rot)) < 1.0f - 1e-6f)
                        || std::abs(now.observerW - m_current.observerW) > 1e-5f
@@ -519,9 +536,9 @@ float rotationAngle(const QQuaternion &q)
     return 2.0f * std::atan2(q.vector().length(), std::abs(q.scalar()));
 }
 
-// La parte di rotazione di un'isometria di H3 che fissa l'origine, come
-// quaternione, e il suo angolo in doppia precisione.
-QQuaternion h3Rotation(const H3::Matrix &r)
+// La parte di rotazione di un'isometria di H3 o di S3 che fissa l'origine (il
+// suo 3x3), come quaternione, e il suo angolo in doppia precisione.
+QQuaternion curvedRotation(const Space4::Matrix &r)
 {
     QMatrix3x3 m;
     for (int i = 0; i < 3; ++i)
@@ -529,43 +546,53 @@ QQuaternion h3Rotation(const H3::Matrix &r)
     return QQuaternion::fromRotationMatrix(m).normalized();
 }
 
-double h3RotationAngle(const H3::Matrix &r)
+double curvedRotationAngle(const Space4::Matrix &r)
 {
     const double c = (r.m[0][0] + r.m[1][1] + r.m[2][2] - 1.0) / 2.0;
     const double sx = r.m[2][1] - r.m[1][2], sy = r.m[0][2] - r.m[2][0], sz = r.m[1][0] - r.m[0][1];
     return std::atan2(0.5 * std::sqrt(sx * sx + sy * sy + sz * sz), c);
 }
 
-// Il riferimento di una camera di H3 come lo scrive il file: la posizione dal
-// centro in unita' della scena (k raggi per unita') e la rotazione portata nel
-// centro, come GLWidget::hyperbolicPlacement e hyperbolicCameraFromPlacement.
-void h3ToPlacement(const H3::Matrix &m, double k, QVector3D *pos, QQuaternion *rot)
+// Il riferimento di una camera di H3 o di S3 come lo scrive il file: la
+// posizione dal centro in unita' della scena (k raggi per unita') e la
+// rotazione portata nel centro, come GLWidget::curvedPlacement e
+// curvedCameraFromPlacement. In S3 la posizione e' il logaritmo nel centro,
+// lungo al piu' pi raggi (nell'antipodo del centro la direzione e' +z, la
+// stessa nei due versi: andata e ritorno ridanno la camera).
+void curvedToPlacement(const Curved::Space &g, const Space4::Matrix &m, double k, QVector3D *pos, QQuaternion *rot)
 {
-    const H3::Vec4 p = m * H3::origin();
-    const H3::Vec3 v = H3::logAtOrigin(p);
+    const Space4::Vec4 p = m * Curved::Space::origin();
+    const Space4::Vec3 v = g.logAtOrigin(p);
     *pos = QVector3D(float(v.x / k), float(v.y / k), float(v.z / k));
-    *rot = h3Rotation(H3::inverse(H3::translationTo(p)) * m);
+    *rot = curvedRotation(g.inverse(g.translationTo(p)) * m);
 }
 
-H3::Matrix h3FromPlacement(const QVector3D &pos, const QQuaternion &rot, double k)
+Space4::Matrix curvedFromPlacement(const Curved::Space &g, const QVector3D &pos, const QQuaternion &rot, double k)
 {
-    H3::Matrix r = H3::Matrix::identity();
+    Space4::Matrix r = Space4::Matrix::identity();
     const QMatrix3x3 m = rot.toRotationMatrix();
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) r.m[i][j] = m(i, j);
-    return H3::renormalized(H3::translation({pos.x() * k, pos.y() * k, pos.z() * k}) * r);
+    return g.renormalized(g.translation({pos.x() * k, pos.y() * k, pos.z() * k}) * r);
+}
+
+const char *spaceName(int space)
+{
+    static const char *const kNames[] = { "R3", "H3", "S3" };
+    return kNames[space];
 }
 } // namespace
 
 float CameraDrive::poseError(const State &x, const State &y) const
 {
     float e = 0.0f;
-    if (m_trackHyperbolic) {
-        const double k = 1.0 / m_view->hyperbolicCurvatureRadius();
-        const H3::Matrix d = H3::inverse(x.h3) * y.h3;
-        const H3::Vec4 p = d * H3::origin();
-        const double dist = H3::distance(H3::origin(), p) / k;
-        const double angle = h3RotationAngle(H3::inverse(H3::translationTo(p)) * d);
+    if (curvedTrack()) {
+        const Curved::Space g = trackGeometry();
+        const double k = 1.0 / m_view->curvatureRadius();
+        const Space4::Matrix d = g.inverse(x.curved) * y.curved;
+        const Space4::Vec4 p = d * Curved::Space::origin();
+        const double dist = g.distance(Curved::Space::origin(), p) / k;
+        const double angle = curvedRotationAngle(g.inverse(g.translationTo(p)) * d);
         e = float(std::max(dist / kPosTolerance, std::abs(angle) / kRotTolerance));
     } else {
         e = std::max((x.pos - y.pos).length() / kPosTolerance,
@@ -579,7 +606,7 @@ QJsonArray CameraDrive::poseToJson(const State &s) const
 {
     QVector3D pos = s.pos;
     QQuaternion rot = s.rot;
-    if (m_trackHyperbolic) h3ToPlacement(s.h3, 1.0 / m_view->hyperbolicCurvatureRadius(), &pos, &rot);
+    if (curvedTrack()) curvedToPlacement(trackGeometry(), s.curved, 1.0 / m_view->curvatureRadius(), &pos, &rot);
     return { rounded(s.t), rounded(pos.x()), rounded(pos.y()), rounded(pos.z()),
              rounded(rot.x()), rounded(rot.y()), rounded(rot.z()), rounded(rot.scalar()),
              rounded(s.observerW), rounded(s.sectionP) };
@@ -592,7 +619,7 @@ CameraDrive::State CameraDrive::poseFromJson(const QJsonArray &a) const
     s.pos = QVector3D(float(a.at(1).toDouble()), float(a.at(2).toDouble()), float(a.at(3).toDouble()));
     s.rot = QQuaternion(float(a.at(7).toDouble()), float(a.at(4).toDouble()), float(a.at(5).toDouble()),
                         float(a.at(6).toDouble())).normalized();
-    if (m_trackHyperbolic) s.h3 = h3FromPlacement(s.pos, s.rot, 1.0 / m_view->hyperbolicCurvatureRadius());
+    if (curvedTrack()) s.curved = curvedFromPlacement(trackGeometry(), s.pos, s.rot, 1.0 / m_view->curvatureRadius());
     s.observerW = float(a.at(8).toDouble());
     s.sectionP = float(a.at(9).toDouble());
     return s;
@@ -642,7 +669,7 @@ QJsonObject CameraDrive::toJson() const
     end[QStringLiteral("wSpeed")] = rounded(last.wSpeed);
     QJsonObject flight;
     flight[QStringLiteral("version")] = 1;
-    flight[QStringLiteral("space")] = m_trackHyperbolic ? QStringLiteral("H3") : QStringLiteral("R3");
+    flight[QStringLiteral("space")] = QLatin1String(spaceName(int(m_trackSpace)));
     flight[QStringLiteral("poses")] = poses;
     flight[QStringLiteral("end")] = end;
     return flight;
@@ -651,19 +678,22 @@ QJsonObject CameraDrive::toJson() const
 bool CameraDrive::loadJson(const QJsonObject &flight)
 {
     if (flight.value(QStringLiteral("version")).toInt() != 1) return false;
-    const bool h3 = flight.value(QStringLiteral("space")).toString() == QLatin1String("H3");
-    if (h3 != hyperbolic()) return false;
+    // Lo spazio del volo: "H3", "S3", altrimenti R3 (i voli di prima di S3
+    // scrivevano "R3" o "H3").
+    const QString name = flight.value(QStringLiteral("space")).toString();
+    const Space space = name == QLatin1String("S3") ? Space::S3 : name == QLatin1String("H3") ? Space::H3 : Space::R3;
+    if (space != viewSpace()) return false;
     const QJsonArray poses = flight.value(QStringLiteral("poses")).toArray();
     if (poses.isEmpty()) return false;
 
     // Le pose del file, in ordine di T.
-    const bool wasHyperbolic = m_trackHyperbolic;
-    m_trackHyperbolic = h3;   // poseFromJson legge nello spazio del volo
+    const Space wasSpace = m_trackSpace;
+    m_trackSpace = space;   // poseFromJson legge nello spazio del volo
     std::vector<State> keys;
     for (const QJsonValue &v : poses) {
         const QJsonArray a = v.toArray();
         if (a.size() < 10 || (!keys.empty() && float(a.at(0).toDouble()) < keys.back().t)) {
-            m_trackHyperbolic = wasHyperbolic;
+            m_trackSpace = wasSpace;
             return false;
         }
         keys.push_back(poseFromJson(a));
@@ -711,7 +741,7 @@ bool CameraDrive::loadJson(const QJsonObject &flight)
 
 void CameraDrive::deriveVelocities()
 {
-    const double k = m_trackHyperbolic ? 1.0 / m_view->hyperbolicCurvatureRadius() : 1.0;
+    const double k = curvedTrack() ? 1.0 / m_view->curvatureRadius() : 1.0;
     for (size_t i = 0; i + 1 < m_track.size(); ++i) {
         State &a = m_track[i];
         const State &b = m_track[i + 1];
@@ -730,12 +760,13 @@ void CameraDrive::deriveVelocities()
         }
         QVector3D v;
         QQuaternion turn;
-        if (m_trackHyperbolic) {
-            const H3::Matrix d = H3::inverse(a.h3) * b.h3;
-            const H3::Vec4 p = d * H3::origin();
-            const H3::Vec3 l = H3::logAtOrigin(p);
+        if (curvedTrack()) {
+            const Curved::Space g = trackGeometry();
+            const Space4::Matrix d = g.inverse(a.curved) * b.curved;
+            const Space4::Vec4 p = d * Curved::Space::origin();
+            const Space4::Vec3 l = g.logAtOrigin(p);
             v = QVector3D(float(l.x / k), float(l.y / k), float(l.z / k)) / dt;
-            turn = h3Rotation(H3::inverse(H3::translationTo(p)) * d);
+            turn = curvedRotation(g.inverse(g.translationTo(p)) * d);
         } else {
             v = a.rot.conjugated().rotatedVector(b.pos - a.pos) / dt;
             turn = (a.rot.conjugated() * b.rot).normalized();

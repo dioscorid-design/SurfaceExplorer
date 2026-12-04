@@ -107,7 +107,7 @@ private:
 
 bool MainWindow::driveAvailable() const
 {
-    return m_drive && ui->glWidget && !ui->glWidget->isFlatView() && m_sceneSpace != SceneSpace::SpaceS3;
+    return m_drive && ui->glWidget && !ui->glWidget->isFlatView();
 }
 
 bool MainWindow::driveRunning() const { return m_drive && m_drive->isOn(); }
@@ -188,12 +188,14 @@ void MainWindow::startDrive()
     stopRotationMotion();
     m_userStoppedCameraMotion = false;
     m_scene.lastCameraMotion = QStringLiteral("drive");
-    // DALLA VISTA ESTERNA DI H3 (la palla di Poincare' vista da fuori) si vola
-    // in prima persona: si passa alla prospettiva, e spegnendo si torna fuori
-    // (scelta dell'utente, 2026-11-28). Da fuori, volando, la palla scivolava
-    // nello schermo e non si vedeva dove si stava andando.
-    m_driveLeftOutsideView = gl->hyperbolicOutsideView();
-    if (m_driveLeftOutsideView) {
+    // DA UNA VISTA ESTERNA DI UNA SCENA CURVA (la palla di Poincare' di H3,
+    // la stereografica e la carta ortogonale di S3) si vola in prima persona:
+    // si passa alla prospettiva, e spegnendo si torna alla vista di prima
+    // (scelta dell'utente per H3, 2026-11-28; S3 fa lo stesso). Da fuori,
+    // volando, la palla scivolava nello schermo e non si vedeva dove si stava
+    // andando; nella carta di S3 la camera non si vede affatto.
+    m_driveLeftProjection = gl->curvedOutsideView() ? gl->projectionMode : -1;
+    if (m_driveLeftProjection >= 0) {
         gl->setProjectionMode(GLWidget::Perspective4D);
         updateProjectionButtonText();
     }
@@ -238,14 +240,14 @@ void MainWindow::stopDrive()
     if (!driveRunning()) return;
     m_drive->stop();
     QSettings().setValue(QStringLiteral("drive/collisions"), m_drive->controls().collisions);
-    // Di nuovo fuori, se si era partiti da li' e la proiezione e' ancora
-    // quella messa all'accensione (una scelta fatta in volo resta).
+    // Di nuovo fuori, nella vista da cui si era partiti, se la proiezione e'
+    // ancora quella messa all'accensione (una scelta fatta in volo resta).
     GLWidget *gl = ui->glWidget;
-    if (m_driveLeftOutsideView && gl && gl->hyperbolicSpace() && gl->projectionMode == GLWidget::Perspective4D) {
-        gl->setProjectionMode(GLWidget::Ortho4D);
+    if (m_driveLeftProjection >= 0 && gl && gl->curvedSpace() && gl->projectionMode == GLWidget::Perspective4D) {
+        gl->setProjectionMode(m_driveLeftProjection);
         updateProjectionButtonText();
     }
-    m_driveLeftOutsideView = false;
+    m_driveLeftProjection = -1;
     // Fermata dall'utente, come lo Stop di un path: un Invio su un campo non la riaccende.
     m_userStoppedCameraMotion = true;
     updateViewButtonsEnabled();
@@ -257,6 +259,8 @@ void MainWindow::stopDrive()
 
 void MainWindow::releaseDriveCamera()
 {
+    // La vista esterna da cui si era partiti era di quel volo.
+    m_driveLeftProjection = -1;
     if (!driveOwnsCamera()) return;
     m_drive->release();
     if (m_scene.lastCameraMotion == QLatin1String("drive")) m_scene.lastCameraMotion.clear();
@@ -271,7 +275,7 @@ void MainWindow::refreshDriveButton()
     if (!m_btnDrive) return;
     const bool on = driveRunning();
     m_btnDrive->setText(on ? QStringLiteral("STOP DRIVE") : QStringLiteral("DRIVE"));
-    // In vista 2D la scena non c'e': si guida la texture. In S3 il volo non c'e' ancora.
+    // In vista 2D la scena non c'e': si guida la texture.
     m_btnDrive->setEnabled(driveAvailable());
 }
 
@@ -372,10 +376,11 @@ void MainWindow::refreshDriveHud()
 
 void MainWindow::applyDriveFlight(const LibraryItem &d)
 {
-    // In S3 nessun volo (driveAvailable); in vista 2D si', la camera e' pronta per il 3D.
-    if (!m_drive || d.driveFlight.isEmpty() || !ui->glWidget || m_sceneSpace == SceneSpace::SpaceS3) return;
-    // Di un altro spazio (un volo di H3 in un record fuori da una scena) o un
-    // file guasto: nessun volo, la camera e' quella salvata.
+    // In vista 2D si', la camera e' pronta per il 3D.
+    if (!m_drive || d.driveFlight.isEmpty() || !ui->glWidget) return;
+    // Di un altro spazio (un volo di H3 in un record fuori da una scena, uno
+    // di S3 in una scena H3) o un file guasto: nessun volo, la camera e'
+    // quella salvata.
     if (!m_drive->loadJson(d.driveFlight)) return;
     m_drive->applyAt(ui->glWidget->sceneTime());
     if (d.activeMotion == QLatin1String("drive")) startDrive();

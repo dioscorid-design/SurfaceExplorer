@@ -1192,11 +1192,13 @@ private:
     // disegna un pannello trasparente, il tocco lo gestisce InputHandler.
     QWidget *m_driveTouchOverlay = nullptr;
     bool m_driveTouchUiForced = false;  // i test li accendono anche sul desktop
-    // Accesa dalla vista esterna di H3: si vola in prospettiva, e spegnendo si torna fuori.
-    bool m_driveLeftOutsideView = false;
+    // Accesa da una vista esterna di una scena curva (l'ortogonale di H3, la
+    // stereografica e l'ortogonale di S3): la sua proiezione. Si vola in
+    // prospettiva, e spegnendo si torna li'; -1 se si e' partiti da dentro.
+    int m_driveLeftProjection = -1;
     bool driveTouchUi() const;
-    // Si puo' accendere: non in vista 2D (la texture), non in una scena S3
-    // (il volo conosce R3, 4D e H3; la camera sferica non ancora).
+    // Si puo' accendere: non in vista 2D (la texture). Il volo conosce R3,
+    // 4D, H3 e S3.
     bool driveAvailable() const;
     bool driveRunning() const;
     bool driveOwnsCamera() const;

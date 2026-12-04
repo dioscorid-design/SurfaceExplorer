@@ -1,7 +1,7 @@
 // cameradrive.h - LA GUIDA LIBERA: la camera vola nella scena a sei gradi
 // di liberta' (avanti, su/giu', beccheggio, imbardata, rollio, e verso W nel
 // 4D), comandata da tastiera e mouse, con l'inerzia di un veicolo. Funziona con
-// una superficie sola e nelle scene, in R3 e in H3.
+// una superficie sola e nelle scene, in R3, in H3 e in S3.
 //
 // IL VOLO REGISTRATO. Il REC non va in tempo reale e il cursore T salta: per
 // entrambi la camera deve essere una funzione di T. Mentre si guida, lo stato
@@ -27,7 +27,7 @@
 // parte un altro moto della camera, o con una scena nuova (release).
 #pragma once
 
-#include "hyperbolicspace.h"
+#include "curvedspace.h"
 
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -186,13 +186,13 @@ public:
 
     // LO STATO DEL VEICOLO in un istante. La posa e' quella della camera
     // (camera -> mondo; guarda lungo -z, alto +y) nello spazio della traccia:
-    // in R3 posizione e orientamento, in H3 l'isometria della camera. Le
-    // velocita' sono nel riferimento della camera.
+    // in R3 posizione e orientamento, nelle scene curve (H3 e S3) l'isometria
+    // della camera. Le velocita' sono nel riferimento della camera.
     struct State {
         float t = 0.0f;                 // T della scena
         QVector3D pos;                  // R3
         QQuaternion rot;                // R3
-        H3::Matrix h3 = H3::Matrix::identity();   // H3
+        Space4::Matrix curved = Space4::Matrix::identity();   // H3 e S3
         float observerW = 0.0f;         // W dell'osservatore 4D (parametrico)
         float sectionP = 0.0f;          // quota del piano di sezione (ray marching, scene 3D)
         float speed = 0.0f;             // avanti, unita' della scena al secondo
@@ -248,8 +248,8 @@ public:
     // proseguire oltre. Al load la traccia si ricampiona al passo fisso e le
     // velocita' si ricavano dalle pose: il resto della guida non sa da dove
     // viene il volo. Un volo caricato e non toccato dal pilota si riscrive
-    // identico. In H3 le pose sono il riferimento della camera in unita' della
-    // scena (come GLWidget::hyperbolicPlacement).
+    // identico. In H3 e in S3 le pose sono il riferimento della camera in
+    // unita' della scena (come GLWidget::curvedPlacement).
     QJsonObject toJson() const;
     // Il volo di un file: la guida ne diventa la padrona, spenta (la accende
     // chi carica). Falso, e niente cambia, se il volo e' di un altro spazio o
@@ -277,8 +277,8 @@ private:
     State stateFromView(float t, const State &motion) const;
     // Lo stato al tempo t, interpolato fra i campioni della traccia.
     State stateAt(float t) const;
-    // Fra due stati, a frazione f (0 = a, 1 = b): lineare, slerp, in H3 lungo
-    // la geodetica. L'unica interpolazione: traccia, sfoltimento, ricampionamento.
+    // Fra due stati, a frazione f (0 = a, 1 = b): lineare, slerp, in H3 e S3
+    // lungo la geodetica. L'unica interpolazione: traccia, sfoltimento, ricampionamento.
     State interpolate(const State &a, const State &b, float f) const;
     // Quanto due pose sono lontane, in multipli della tolleranza dello
     // sfoltimento (<= 1: indistinguibili).
@@ -297,7 +297,14 @@ private:
     void apply(const State &s);
     // Qualcuno ha spostato la camera dall'ultima scrittura: un taglio.
     void adoptExternalMove();
-    bool hyperbolic() const;
+    // LO SPAZIO DI UN VOLO: quello della vista adesso, e quello della traccia
+    // (un volo di un altro spazio non si rifa' ne' si prosegue: start ne
+    // comincia uno nuovo, loadJson lo rifiuta).
+    enum class Space { R3, H3, S3 };
+    Space viewSpace() const;
+    bool curvedTrack() const { return m_trackSpace != Space::R3; }
+    // La geometria del volo curvo (H3 o S3), con le sue funzioni.
+    Curved::Space trackGeometry() const;
 
     GLWidget *m_view;
     std::function<bool()> m_recording;
@@ -308,7 +315,7 @@ private:
     std::vector<State> m_track;
     State m_current;
     bool m_written = false;           // m_current e' stato scritto nella vista
-    bool m_trackHyperbolic = false;   // lo spazio della traccia
+    Space m_trackSpace = Space::R3;   // lo spazio della traccia
     bool m_owns = false;
     bool m_droveSinceStart = false;
     bool m_contact = false;

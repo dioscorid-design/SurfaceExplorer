@@ -33,7 +33,7 @@
 #include <QMatrix4x4>
 #include <QString>
 #include <QVector3D>
-#include "hyperbolicspace.h"
+#include "space4.h"
 #include <functional>
 #include <utility>
 #include <vector>
@@ -109,8 +109,8 @@ struct DriveCollider {
     // cui e' entrata, dalla parte in cui sta. Vero se l'ha spostato.
     bool pushOut(QVector3D &p, float r) const;
     // I triangoli (spazio dell'oggetto) dei blocchi e delle celle che toccano
-    // l'ingombro [lo, hi]: H3 li porta nella carta di Klein della camera
-    // (GLWidget::slideDriveCameraH3).
+    // l'ingombro [lo, hi]: H3 e S3 li portano nella carta della camera
+    // (GLWidget::slideDriveCameraCurved).
     void forEachTriangle(const QVector3D &lo, const QVector3D &hi,
                          const std::function<void(const QVector3D &, const QVector3D &, const QVector3D &)> &f) const;
 };
@@ -186,8 +186,8 @@ struct DriveProbe {
     DriveCollider collider;           // l'ultimo arrivato
     int arrived = 0;                  // quante letture sono arrivate (scenari)
     // La posa dell'oggetto all'ultimo passo della guida (le superfici veloci,
-    // driveCarry): in R3 il modello, in H3 il piazzamento. La azzera l'accensione.
+    // driveCarry): in R3 il modello, in H3 e S3 il piazzamento. La azzera l'accensione.
     bool hasLastPose = false;
     QMatrix4x4 lastModel;
-    H3::Matrix lastPlacement;
+    Space4::Matrix lastPlacement;
 };

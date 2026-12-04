@@ -5984,9 +5984,9 @@ static Space4::Vec4 curvedOrigin() { return Curved::Space::origin(); }
 
 double GLWidget::maxHyperbolicCameraDistance() { return kH3MaxCameraDistance; }
 
-void GLWidget::setDriveHyperbolicCamera(const H3::Matrix &camera)
+void GLWidget::setDriveCurvedCamera(const Space4::Matrix &camera)
 {
-    m_h3Camera = H3::renormalized(camera);
+    curvedCameraRef() = curvedGeometry().renormalized(camera);
     update();
 }
 

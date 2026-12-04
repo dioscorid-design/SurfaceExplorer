@@ -402,9 +402,14 @@ void ScenarioTest::runDriveScenarios()
         for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Perspective4D; ++k) m_mw->toggleProjection();
     }
 
-    // --- S3: la guida non c'e' (ancora, driveAvailable) -----------------------
-    // Accesa sulla scena vuota, una scena S3 la spegne e ne congeda il volo; li'
-    // ne' il tasto ne' il triangolo del pad la riaccendono.
+    // --- S3: la camera vola lungo i cerchi massimi ------------------------------
+    // Accesa sulla scena vuota, una scena S3 la spegne e ne congeda il volo (era
+    // di R3); li' il triangolo del pad la riaccende, con un volo nuovo nello
+    // spazio S3. Tutta avanti, senza virate: la camera resta sul cerchio
+    // massimo di vista (C0^-1 C e' una traslazione lungo z), passa per
+    // l'antipodo del punto di partenza e dopo 2 pi raggi torna dov'era, com'era
+    // (la traslazione di 2 pi e' l'identita'); resta un'isometria; il cursore
+    // T rifa' il volo.
     {
         pressNew();
         m_mw->m_btnDrive->click();
@@ -418,18 +423,86 @@ void ScenarioTest::runDriveScenarios()
         m_discardOnPrompt = false;
         const bool s3 = gl->sphericalSpace();
         const bool released = !m_mw->driveRunning() && !m_mw->driveOwnsCamera() && !gl->m_driveCamera;
-        const bool buttonOff = !m_mw->m_btnDrive->isEnabled();
-        m_mw->m_btnDrive->click();
+        const bool buttonOn = m_mw->m_btnDrive->isEnabled();
         m_mw->handleDrivePadButton(GamepadButton::Triangle);
-        const bool stillOff = !m_mw->driveRunning();
-        check(flew && s3 && released && buttonOff && stillOff,
-              QStringLiteral("S3: la scena spegne la guida e ne congeda il volo (volato %1, S3 %2, congedato %3), "
-                             "il tasto DRIVE e' spento (%4) e ne' lui ne' il triangolo la accendono (%5)")
-                  .arg(flew ? 1 : 0).arg(s3 ? 1 : 0).arg(released ? 1 : 0).arg(buttonOff ? 1 : 0).arg(stillOff ? 1 : 0));
+        const bool padOn = m_mw->driveRunning() && m_mw->driveOwnsCamera() && gl->m_driveCamera;
+        check(flew && s3 && released && buttonOn && padOn,
+              QStringLiteral("S3: la scena spegne la guida e ne congeda il volo di R3 (volato %1, S3 %2, congedato %3); "
+                             "il tasto DRIVE e' acceso (%4) e il triangolo del pad la riaccende (%5)")
+                  .arg(flew ? 1 : 0).arg(s3 ? 1 : 0).arg(released ? 1 : 0).arg(buttonOn ? 1 : 0).arg(padOn ? 1 : 0));
+        if (s3 && padOn) {
+            const S3::Matrix c0 = gl->curvedCamera();
+            const S3::Vec4 start = c0 * S3::origin();
+            const auto matrixGap = [](const S3::Matrix &a, const S3::Matrix &b) {
+                double e = 0.0;
+                for (int i = 0; i < 4; ++i)
+                    for (int j = 0; j < 4; ++j) e = std::max(e, std::abs(a.m[i][j] - b.m[i][j]));
+                return e;
+            };
+            double offCircle = 0.0, farthest = 0.0, isoErr = 0.0, backGap = 1e9;
+            bool passedAntipode = false;
+            float tMid = 0.0f;
+            S3::Matrix cMid = c0;
+            c.throttleUp = c.boost = true;
+            for (int i = 0; i < 900; ++i) {
+                drive->advance(dt, true);
+                const S3::Matrix &cam = gl->curvedCamera();
+                const S3::Matrix rel = S3::inverse(c0) * cam;
+                for (int a = 0; a < 4; ++a)
+                    for (int b = 0; b < 4; ++b)
+                        if (a < 2 || b < 2) offCircle = std::max(offCircle, std::abs(rel.m[a][b] - (a == b ? 1.0 : 0.0)));
+                isoErr = std::max(isoErr, S3::isometryError(cam));
+                const double d = S3::distance(start, cam * S3::origin());
+                farthest = std::max(farthest, d);
+                if (d > M_PI - 0.05) passedAntipode = true;
+                if (passedAntipode && d < 0.5) backGap = std::min(backGap, matrixGap(cam, c0));
+                if (i == 120) {
+                    tMid = gl->sceneTime();
+                    cMid = cam;
+                }
+            }
+            c.throttleUp = c.boost = false;
+            const float tEnd = gl->sceneTime();
+            m_mw->seekSceneTime(tMid);
+            const double midErr = matrixGap(gl->curvedCamera(), cMid);
+            check(offCircle < 1e-5 && isoErr < 1e-6 && passedAntipode && farthest > M_PI - 0.02 && backGap < 0.02
+                      && midErr < 1e-4,
+                  QStringLiteral("S3: tutta avanti la camera resta sul cerchio massimo di vista (scarto %1), "
+                                 "un'isometria (%2); arriva all'antipodo del punto di partenza (distanza massima %3 "
+                                 "raggi) e torna dov'era, com'era (scarto %4); il cursore rifa' il volo (scarto %5; "
+                                 "T %6)")
+                      .arg(offCircle).arg(isoErr).arg(farthest).arg(backGap).arg(midErr).arg(double(tEnd)));
+            m_mw->stopDrive();
+        }
+
+        // --- LE VISTE ESTERNE DI S3: si vola in prospettiva, poi si torna li' ---
+        // La stereografica e la carta ortogonale, come la vista esterna di H3.
+        // Con un oggetto: sulla scena vuota la proiezione non cambia (non c'e'
+        // niente da proiettare).
+        m_mw->addShapeToScene(shapePath(kSphere));
+        wait(500);
+        m_mw->selectSceneObject(0);
+        for (const int view : { int(GLWidget::PerspectiveWide4D), int(GLWidget::Ortho4D) }) {
+            for (int k = 0; k < 3 && gl->projectionMode != view; ++k) m_mw->toggleProjection();
+            const bool outside = gl->projectionMode == view && gl->curvedOutsideView();
+            m_mw->m_btnDrive->click();
+            const bool inside = m_mw->driveRunning() && gl->projectionMode == GLWidget::Perspective4D
+                                && gl->curvedView() == GLWidget::CurvedView::Inside;
+            c.throttleUp = true;
+            fly(30);
+            c.throttleUp = false;
+            m_mw->stopDrive();
+            const bool back = gl->projectionMode == view;
+            check(outside && inside && back,
+                  QStringLiteral("vista esterna di S3 (%1, %2): DRIVE passa alla prospettiva (%3), spento torna li' (%4)")
+                      .arg(view == GLWidget::Ortho4D ? QStringLiteral("Orthogonal") : QStringLiteral("Stereographic"))
+                      .arg(outside ? 1 : 0).arg(inside ? 1 : 0).arg(back ? 1 : 0));
+        }
+        for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Perspective4D; ++k) m_mw->toggleProjection();
     }
     pressNew();
     check(!m_mw->driveOwnsCamera() && !gl->m_driveCamera, QStringLiteral("NEW: il volo non c'e' piu'"));
-    check(m_mw->m_btnDrive->isEnabled(), QStringLiteral("NEW dopo S3: il tasto DRIVE si riaccende"));
+    check(m_mw->m_btnDrive->isEnabled(), QStringLiteral("NEW dopo S3: il tasto DRIVE e' acceso"));
 
     runDriveFlightFileScenarios();
     runDriveTouchScenarios();
@@ -1309,11 +1382,11 @@ void ScenarioTest::runDriveCollisionScenarios()
         const bool implicit = ball.engineMode == SurfaceObject::ModeImplicit;
         const double rpu = 1.0 / gl->hyperbolicCurvatureRadius();
         const double sigma = double(ball.scale) * rpu;
-        const double rho = gl->driveH3Radius();
+        const double rho = gl->driveCurvedRadius();
         const double expected = sigma + rho + (implicit ? CameraDrive::kMarcherNear * sigma : 0.0);
         const int before = ball.driveProbe ? ball.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
-        gl->setDriveHyperbolicCamera(H3::translation({ 0.0, 0.0, 2.0 }));
+        gl->setDriveCurvedCamera(H3::translation({ 0.0, 0.0, 2.0 }));
         const bool arrivedH3 = waitProbe(ball, before);
         const auto centreDistance = [&] { return H3::distance(H3::origin(), gl->hyperbolicCamera() * H3::origin()); };
         const double start = centreDistance();
@@ -1323,7 +1396,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         c.throttleUp = c.boost = false;
         const double endD = centreDistance();
         const bool touching = drive->contact();
-        const float surfaceDist = gl->driveSurfaceDistanceH3();
+        const float surfaceDist = gl->driveSurfaceDistanceCurved();
         check(arrivedH3 && std::abs(start - 2.0) < 1e-3 && minD > expected - 0.003 && endD < expected + 0.01 && touching,
               QStringLiteral("H3, %1: dalla camera a %2 raggi dal centro, tutta avanti, si ferma a %3 raggi (attesi "
                              "%4: sfera %5 + camera %6%7; minimo %8), a contatto; distanza dalla superficie %9 unita'")
@@ -1332,6 +1405,89 @@ void ScenarioTest::runDriveCollisionScenarios()
                   .arg(implicit ? QStringLiteral(" + marcher %1").arg(CameraDrive::kMarcherNear * sigma) : QString())
                   .arg(minD).arg(double(surfaceDist)));
         m_mw->stopDrive();
+    }
+
+    // --- IN S3: la sfera (mesh, poi implicita) nel centro della scena ---------
+    // Come in H3: la camera sull'asse z a 2 raggi dal centro, che guarda verso
+    // di lui; tutta avanti, si ferma a sigma + rho dal centro (la mappa
+    // esponenziale conserva le distanze dal centro anche in S3; l'implicita
+    // anche i kMarcherNear del ray marcher). Poi DA DIETRO, PASSANDO PER
+    // L'ANTIPODO: la camera a pi - 0.3 raggi dal centro, che guarda lontano da
+    // lui; tutta avanti passa per l'antipodo del centro (li' la palla del
+    // modello della sfera si chiude: si prendono tutti i suoi triangoli) e
+    // arriva alla sfera dall'altra parte del cerchio massimo, fermandosi alla
+    // stessa distanza. La sonda gira anche coi due disegni a istanze di S3.
+    for (const QString &rel : { kSphere, QStringLiteral("surfaces/Implicit/3D/Sphere.json") }) {
+        pressNew();
+        m_discardOnPrompt = true;
+        m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
+        wait(300);
+        m_discardOnPrompt = false;
+        m_mw->addShapeToScene(shapePath(rel));
+        wait(800);
+        if (!gl->sphericalSpace() || gl->objectCount() != 2) {
+            check(false, QStringLiteral("S3: la scena con %1 non parte").arg(rel));
+            continue;
+        }
+        const int index = gl->selectedObject();
+        gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+        gl->setObjectScale(1.0f);
+        gl->setSpinSpeed(0.0f);
+        wait(200);
+        const SurfaceObject &ball = *gl->m_objects[size_t(index)];
+        const bool implicit = ball.engineMode == SurfaceObject::ModeImplicit;
+        const double sigma = double(ball.scale) / gl->curvatureRadius();
+        const double rho = gl->driveCurvedRadius();
+        const double expected = sigma + rho + (implicit ? CameraDrive::kMarcherNear * sigma : 0.0);
+        for (int approach = 0; approach < 2; ++approach) {
+            const bool behind = approach == 1;
+            // Ogni volta da fermi: la crociera resta lasciato il comando, e
+            // nell'attesa della sonda la camera volerebbe gia'.
+            m_mw->m_btnDrive->click();
+            const int before = ball.driveProbe ? ball.driveProbe->arrived : 0;
+            gl->setDriveCurvedCamera(behind ? S3::translation({ 0.0, 0.0, M_PI - 0.3 }) * S3::rotation({ 0.0, 1.0, 0.0 }, M_PI)
+                                            : S3::translation({ 0.0, 0.0, 2.0 }));
+            // La mesh non si rilegge spostando la camera (la posa e' della CPU):
+            // la seconda volta basta il collider della prima. L'implicita si'
+            // (il cubo della griglia segue la camera).
+            const bool arrived = waitProbe(ball, before) || (!implicit && behind && gl->driveColliderUsable(ball));
+            const auto centreDistance = [&] { return S3::distance(S3::origin(), gl->curvedCamera() * S3::origin()); };
+            const double start = centreDistance();
+            double minD = start, maxD = start;
+            c.throttleUp = c.boost = true;
+            flyRendered(behind ? 700 : 300, [&] {
+                minD = std::min(minD, centreDistance());
+                maxD = std::max(maxD, centreDistance());
+            });
+            c.throttleUp = c.boost = false;
+            const double endD = centreDistance();
+            const bool touching = drive->contact();
+            const float surfaceDist = gl->driveSurfaceDistanceCurved();
+            const bool viaAntipode = !behind || maxD > M_PI - 0.02;
+            // CIO' CHE SI VEDE: a contatto, al centro della vista la parete, non
+            // la nebbia (il colore di fondo): il near della guida non la taglia.
+            gl->update();
+            wait(100);
+            const QImage frame = gl->grabFramebuffer();
+            frame.save(m_outDir + QStringLiteral("/drive_s3_wall_%1_%2.png")
+                                      .arg(implicit ? QStringLiteral("implicit") : QStringLiteral("mesh"))
+                                      .arg(behind ? QStringLiteral("behind") : QStringLiteral("front")));
+            const QColor centre = frame.pixelColor(frame.width() / 2, frame.height() / 2);
+            const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
+            const int seen = std::abs(centre.red() - bg.red()) + std::abs(centre.green() - bg.green())
+                             + std::abs(centre.blue() - bg.blue());
+            check(arrived && minD > expected - 0.003 && endD < expected + 0.01 && touching && viaAntipode && seen > 30,
+                  QStringLiteral("S3, %1, %2: dalla camera a %3 raggi dal centro, tutta avanti, si ferma a %4 raggi "
+                                 "(attesi %5: sfera %6 + camera %7%8; minimo %9, massimo %10), a contatto (%11); "
+                                 "distanza dalla superficie %12 unita'; al centro della vista la parete (scarto dallo "
+                                 "sfondo %13)")
+                      .arg(implicit ? QStringLiteral("sfera implicita") : QStringLiteral("sfera"))
+                      .arg(behind ? QStringLiteral("da dietro, passando per l'antipodo") : QStringLiteral("di fronte"))
+                      .arg(start).arg(endD).arg(expected).arg(sigma).arg(rho)
+                      .arg(implicit ? QStringLiteral(" + marcher %1").arg(CameraDrive::kMarcherNear * sigma) : QString())
+                      .arg(minD).arg(maxD).arg(touching ? 1 : 0).arg(double(surfaceDist)).arg(seen));
+            m_mw->stopDrive();
+        }
     }
 
     // --- MOVING TORUS RIDE (scena H3, segnalata dall'utente il 2026-11-26) ----
@@ -1388,7 +1544,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         int contacts = 0;
         c.throttleUp = true;
         flyVirtual(360, [&] {
-            minDist = std::min(minDist, gl->driveSurfaceDistanceH3());
+            minDist = std::min(minDist, gl->driveSurfaceDistanceCurved());
             if (drive->contact()) ++contacts;
         });
         c.throttleUp = false;
@@ -1396,7 +1552,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         // unita' al secondo, quasi un raggio della camera a frame, e fra un
         // passo e l'altro entra nella sfera della camera prima che la spinta la
         // riporti fuori (il limite di drivePushOut).
-        const float rhoForward = float(gl->driveH3Radius() * gl->hyperbolicCurvatureRadius());
+        const float rhoForward = float(gl->driveCurvedRadius() * gl->hyperbolicCurvatureRadius());
         check(loaded && gl->hyperbolicSpace() && minDist > 0.5f * rhoForward,
               QStringLiteral("Moving Torus Ride (H3): avanti 6 s fra gli oggetti in moto, mai dentro una superficie "
                              "piu' di meta' raggio (distanza minima %1, raggio %2, %3 passi a contatto) [%4]")
@@ -1425,15 +1581,15 @@ void ScenarioTest::runDriveCollisionScenarios()
             const H3::Matrix P = gl->hyperbolicObjectPlacement(torus);
             const H3::Vec4 target = P * H3::expAtOrigin({ outer * sigma, 0.0, 0.0 });
             const H3::Vec4 from = P * H3::expAtOrigin({ (outer + 0.6) * sigma, 0.0, 0.0 });
-            gl->setDriveHyperbolicCamera(H3::frameTowards(from, target) * H3::rotation({ 0.0, 1.0, 0.0 }, M_PI));
-            const float rhoScene = float(gl->driveH3Radius() * gl->hyperbolicCurvatureRadius());
-            const float startDist = gl->driveSurfaceDistanceH3();
+            gl->setDriveCurvedCamera(H3::frameTowards(from, target) * H3::rotation({ 0.0, 1.0, 0.0 }, M_PI));
+            const float rhoScene = float(gl->driveCurvedRadius() * gl->hyperbolicCurvatureRadius());
+            const float startDist = gl->driveSurfaceDistanceCurved();
             float minTube = 1e30f;
             int tubeContacts = 0;
             const H3::Vec4 torusFrom = gl->hyperbolicObjectPlacement(torus) * H3::origin();
             c.throttleUp = c.boost = true;
             flyVirtual(240, [&] {
-                minTube = std::min(minTube, gl->driveSurfaceDistanceH3());
+                minTube = std::min(minTube, gl->driveSurfaceDistanceCurved());
                 if (drive->contact()) ++tubeContacts;
             });
             c.throttleUp = c.boost = false;
@@ -1886,12 +2042,12 @@ void ScenarioTest::runDriveFlightFileScenarios()
     // --- UN RECORD -------------------------------------------------------------
     if (!loadSurface(kTorus)) return;
     m_mw->m_btnDrive->click();
-    struct Shot { float t; QVector3D pos, front; H3::Matrix h3; };
+    struct Shot { float t; QVector3D pos, front; Space4::Matrix curved; };
     std::vector<Shot> shots;
     auto flyShooting = [&](int frames) {
         for (int i = 0; i < frames; ++i) {
             drive->advance(dt, true);
-            if (i % 20 == 19) shots.push_back({ gl->sceneTime(), camPos(), camFront(), gl->hyperbolicCamera() });
+            if (i % 20 == 19) shots.push_back({ gl->sceneTime(), camPos(), camFront(), gl->curvedCamera() });
         }
     };
     c.throttleUp = c.yawLeft = true;
@@ -1974,13 +2130,88 @@ void ScenarioTest::runDriveFlightFileScenarios()
     double h3Err = 0.0;
     for (const Shot &s : shots) {
         m_mw->seekSceneTime(s.t);
-        const H3::Matrix &now = gl->hyperbolicCamera();
+        const Space4::Matrix &now = gl->curvedCamera();
         for (int i = 0; i < 4; ++i)
-            for (int j = 0; j < 4; ++j) h3Err = std::max(h3Err, std::abs(now.m[i][j] - s.h3.m[i][j]));
+            for (int j = 0; j < 4; ++j) h3Err = std::max(h3Err, std::abs(now.m[i][j] - s.curved.m[i][j]));
     }
     check(sceneReplaying && h3Err < 2e-3,
           QStringLiteral("scena H3 riaperta: la guida rifa' il volo (%1), il cursore ritrova le camere del volo dal "
                          "vivo (scarto massimo %2)").arg(sceneReplaying).arg(h3Err));
+    m_mw->stopDrive();
+
+    // --- UNA SCENA S3 ------------------------------------------------------------
+    // Un volo lungo, oltre l'antipodo del centro (la posizione nel file e' il
+    // logaritmo nel centro: li' cambia verso), con virate e beccheggio.
+    pressNew();
+    m_discardOnPrompt = true;
+    m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
+    wait(300);
+    m_discardOnPrompt = false;
+    m_mw->addShapeToScene(shapePath(kSphere));
+    wait(500);
+    if (!gl->sphericalSpace() || gl->objectCount() != 2) {
+        check(false, QStringLiteral("scena S3 con la sfera: non parte"));
+        return;
+    }
+    // Lontano dalla sfera: il volo non la tocca.
+    gl->setObjectPosition(QVector3D(0.0f, 3.0f, 0.0f));
+    gl->setObjectScale(0.3f);
+    m_mw->selectSceneObject(0);
+    m_mw->m_btnDrive->click();
+    shots.clear();
+    double s3Farthest = 0.0;
+    c.throttleUp = c.boost = true;
+    for (int k = 0; k < 30; ++k) {
+        flyShooting(20);
+        s3Farthest = std::max(s3Farthest, S3::distance(S3::origin(), gl->curvedCamera() * S3::origin()));
+    }
+    c.boost = false;
+    c.yawRight = true;
+    flyShooting(120);
+    c.yawRight = c.throttleUp = false;
+    c.pitchUp = true;
+    flyShooting(100);
+    c.pitchUp = false;
+    m_mw->stopDrive();
+    const QJsonObject s3Json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive S3"), run, false);
+    const QJsonObject s3Flight = s3Json.value(QStringLiteral("environment")).toObject()
+                                     .value(QStringLiteral("driveFlight")).toObject();
+    const QString s3Path = m_outDir + QStringLiteral("/drive-flight-s3-scene.json");
+    check(s3Flight.value(QStringLiteral("space")).toString() == QLatin1String("S3") && s3Farthest > M_PI - 0.1
+              && writeJson(s3Path, s3Json),
+          QStringLiteral("Save della scena S3: il volo nel record dell'ambiente, nello spazio S3 (%1 pose; il volo "
+                         "passa a %2 raggi dal centro)")
+              .arg(s3Flight.value(QStringLiteral("poses")).toArray().size()).arg(s3Farthest));
+    pressNew();
+    m_discardOnPrompt = true;
+    const bool s3Loaded = m_mw->loadSceneFile(s3Path);
+    m_discardOnPrompt = false;
+    wait(300);
+    const bool s3Replaying = s3Loaded && gl->sphericalSpace() && gl->objectCount() == 2 && m_mw->driveRunning();
+    double s3Err = 0.0;
+    for (const Shot &s : shots) {
+        m_mw->seekSceneTime(s.t);
+        const Space4::Matrix &now = gl->curvedCamera();
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) s3Err = std::max(s3Err, std::abs(now.m[i][j] - s.curved.m[i][j]));
+    }
+    check(s3Replaying && s3Err < 2e-3,
+          QStringLiteral("scena S3 riaperta: la guida rifa' il volo (%1), il cursore ritrova le camere del volo dal "
+                         "vivo (scarto massimo %2)").arg(s3Replaying).arg(s3Err));
+    const QJsonObject s3Again = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive S3"), run, false)
+                                    .value(QStringLiteral("environment")).toObject()
+                                    .value(QStringLiteral("driveFlight")).toObject();
+    check(text(s3Again) == text(s3Flight), QStringLiteral("Save della scena S3 riaperta e non toccata: lo stesso volo del file"));
+    // Un volo di S3 non e' di H3: in una scena H3 non si carica.
+    m_mw->stopDrive();
+    pressNew();
+    m_discardOnPrompt = true;
+    m_mw->startScene(MainWindow::SceneSpace::SpaceH3);
+    wait(300);
+    m_discardOnPrompt = false;
+    m_mw->releaseDriveCamera();
+    const bool refused = gl->hyperbolicSpace() && !drive->loadJson(s3Flight) && !m_mw->driveOwnsCamera();
+    check(refused, QStringLiteral("un volo di S3 in una scena H3: rifiutato, nessun volo"));
     m_mw->stopDrive();
     pressNew();
 }

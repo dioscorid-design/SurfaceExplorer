@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace {
 // Le celle per lato di una parte, al massimo: oltre, la sonda campiona la
@@ -701,16 +702,18 @@ bool GLWidget::driveColliderUsable(const SurfaceObject &o) const
 
 bool GLWidget::driveCameraInModel(SurfaceObject &o, QVector3D *cam, float *unit)
 {
-    if (m_hyperbolic) {
-        // In H3 il punto p del modello sta in P exp(sigma p) (P la posa
-        // dell'oggetto, hyperbolicObjectPlacement; sigma i raggi per unita' del
-        // modello): la camera, all'indietro.
+    if (curvedSpace()) {
+        // In H3 e in S3 il punto p del modello sta in P exp(sigma p) (P la
+        // posa dell'oggetto, curvedObjectPlacement; sigma i raggi per unita'
+        // del modello): la camera, all'indietro. In S3 il logaritmo arriva a
+        // pi raggi dal centro dell'oggetto, dove la sua palla si chiude.
         int index = -1;
         for (size_t k = 0; k < m_objects.size(); ++k)
             if (m_objects[k].get() == &o) index = int(k);
-        const double sigma = double(o.scale) * m_h3RadiiPerSceneUnit;
+        const double sigma = double(o.scale) * curvedK();
         if (index < 0 || sigma < 1e-12) return false;
-        const H3::Vec3 v = H3::logAtOrigin(H3::inverse(hyperbolicObjectPlacement(index)) * (m_h3Camera * H3::origin()));
+        const Curved::Space g = curvedGeometry();
+        const Space4::Vec3 v = g.logAtOrigin(g.inverse(curvedObjectPlacement(index)) * (curvedCamera() * Curved::Space::origin()));
         *cam = QVector3D(float(v.x / sigma), float(v.y / sigma), float(v.z / sigma));
         *unit = o.scale;
         return true;
@@ -785,47 +788,86 @@ float GLWidget::driveSurfaceDistance(const QVector3D &p) const
 }
 
 // =============================================================================
-// GLI URTI IN H3
+// GLI URTI NELLE SCENE CURVE: H3 E S3
 // =============================================================================
-// LA CARTA DI KLEIN DELLA CAMERA. Il vertex porta il punto p dell'oggetto in
-// P exp(sigma p) e disegna triangoli GEODETICI (sullo schermo la carta di
-// Klein, dove le geodetiche sono rette). Nella carta di Klein centrata sulla
-// camera quei triangoli sono triangoli piatti, e una palla iperbolica attorno
-// alla camera e' una palla vera, di raggio tanh: la distanza dalla camera alla
-// superficie e' esatta. Il passo della guida e' corto (centesimi di raggio):
-// lungo di lui la carta e' quella del punto di partenza a meno di un soffio.
-// Cosi' urto e scivolamento sono quelli euclidei (driveSlide), sui soli
-// triangoli vicini alla camera, portati nella carta a ogni passo.
+// LA CARTA DELLA CAMERA. Il vertex porta il punto p dell'oggetto in
+// P exp(sigma p) e disegna triangoli GEODETICI (sullo schermo una carta in cui
+// le geodetiche sono rette: Klein in H3, gnomonica in S3, p.xyz / p.w in tutte
+// e due). Nella stessa carta centrata sulla camera quei triangoli sono
+// triangoli piatti, e una palla attorno alla camera e' una palla vera, di
+// raggio tanh d in H3 e tan d in S3: la distanza dalla camera alla superficie
+// e' esatta. Il passo della guida e' corto (centesimi di raggio): lungo di lui
+// la carta e' quella del punto di partenza a meno di un soffio. Cosi' urto e
+// scivolamento sono quelli euclidei (driveSlide), sui soli triangoli vicini
+// alla camera, portati nella carta a ogni passo.
+//
+// IN S3 la carta gnomonica copre la sola meta' davanti alla camera (w > 0):
+// si tengono i triangoli entro DriveChart::kMaxDistance da lei, molto piu' di
+// quanto un passo o un urto ne chiedano. Gli oggetti si vedono due volte (la
+// doppia immagine), ma l'oggetto e' uno: l'urto e' col punto vero, quello
+// della prima immagine, vicino alla camera.
 
-float GLWidget::driveH3Radius() const
+namespace {
+struct DriveChart {
+    bool spherical = false;
+    // S3: fin dove la carta tiene i punti (85 gradi dalla camera).
+    static constexpr double kMaxDistance = 1.48;
+    // Il raggio nella carta di una palla di raggio d (raggi di curvatura) attorno alla camera, e all'indietro.
+    float radius(double d) const { return float(spherical ? std::tan(std::min(d, kMaxDistance)) : std::tanh(d)); }
+    float distance(double r) const
+    {
+        return float(spherical ? std::atan(r) : std::atanh(std::min(r, 0.999999)));
+    }
+    // Il punto (nel riferimento della camera) sta nella carta.
+    bool covers(const Space4::Vec4 &x) const { return !spherical || x.w > std::cos(kMaxDistance); }
+};
+
+// QUANTO IL LOGARITMO ALLUNGA LE DISTANZE in S3, fra r0 e r1 raggi dal centro
+// dell'oggetto: la carta del modello e' la mappa esponenziale nel suo centro,
+// che in S3 accorcia le distanze di lato (i cerchi massimi convergono) di
+// sin r / r; all'indietro le allunga di r / sin r, e oltre pi la palla si
+// chiude (infinito). In H3 il logaritmo non allunga (1).
+double logStretch(double r0, double r1)
+{
+    r0 = std::max(r0, 0.0);
+    const double k = std::floor(r0 / M_PI);
+    if (r1 >= (k + 1.0) * M_PI - 1e-3 || (k >= 1.0 && r0 <= k * M_PI + 1e-3))
+        return std::numeric_limits<double>::infinity();
+    const auto f = [](double r) { return r < 1e-6 ? 1.0 : r / std::abs(std::sin(r)); };
+    return std::max(f(r0), f(r1));
+}
+} // namespace
+
+float GLWidget::driveCurvedRadius() const
 {
     // Il raggio della camera in raggi di curvatura; almeno kCollisionRadius
-    // raggi, tre volte il near della guida in H3 (0.01 nella carta di Klein).
-    return std::max(CameraDrive::kCollisionRadius * float(m_h3RadiiPerSceneUnit), CameraDrive::kCollisionRadius);
+    // raggi, tre volte il near della guida nelle scene curve (0.01, render).
+    return std::max(CameraDrive::kCollisionRadius * float(curvedK()), CameraDrive::kCollisionRadius);
 }
 
-std::vector<DrivePlacedCollider> GLWidget::driveKleinColliders(const H3::Matrix &camera, float reach,
+std::vector<DrivePlacedCollider> GLWidget::driveChartColliders(const Space4::Matrix &camera, float reach,
                                                                std::vector<DriveCollider> &store, bool step)
 {
     std::vector<DrivePlacedCollider> placed;
     store.clear();
     store.reserve(m_objects.size());
-    const float rho = driveH3Radius();
-    const H3::Matrix cameraInv = H3::inverse(camera);
-    const H3::Vec4 cameraPoint = camera * H3::origin();
+    const Curved::Space g = curvedGeometry();
+    const DriveChart chart{ m_spherical };
+    const float rho = driveCurvedRadius();
+    const Space4::Matrix cameraInv = g.inverse(camera);
+    const Space4::Vec4 cameraPoint = camera * Curved::Space::origin();
     for (size_t index = 0; index < m_objects.size(); ++index) {
         SurfaceObject &o = *m_objects[index];
         if (!driveColliderUsable(o)) {
             if (step && o.driveProbe) o.driveProbe->hasLastPose = false;
             continue;
         }
-        const double sigma = double(o.scale) * m_h3RadiiPerSceneUnit;
+        const double sigma = double(o.scale) * curvedK();
         if (sigma < 1e-12) continue;
-        const H3::Matrix place = hyperbolicObjectPlacement(int(index));
-        const H3::Matrix toCamera = cameraInv * place;
-        // La camera nello spazio del modello: i triangoli entro la sua portata
-        // (il logaritmo non allunga le distanze, quindi la scatola li prende tutti).
-        const H3::Vec3 vc = H3::logAtOrigin(H3::inverse(place) * cameraPoint);
+        const Space4::Matrix place = curvedObjectPlacement(int(index));
+        const Space4::Matrix toCamera = cameraInv * place;
+        // La camera nello spazio del modello: i triangoli entro la sua portata.
+        const Space4::Vec3 vc = g.logAtOrigin(g.inverse(place) * cameraPoint);
         const QVector3D pc(float(vc.x / sigma), float(vc.y / sigma), float(vc.z / sigma));
         // LE SUPERFICI VELOCI (driveCarry): la posa di prima nella carta della
         // camera di adesso (ferma la camera, si e' mosso l'oggetto), e la camera
@@ -836,18 +878,19 @@ std::vector<DrivePlacedCollider> GLWidget::driveKleinColliders(const H3::Matrix 
         if (step) {
             DriveProbe &probe = *o.driveProbe;
             if (probe.hasLastPose) {
-                const H3::Matrix before = cameraInv * probe.lastPlacement * H3::inverse(place) * camera;
+                const Space4::Matrix before = cameraInv * probe.lastPlacement * g.inverse(place) * camera;
                 double offIdentity = 0.0;
                 for (int i = 0; i < 4; ++i)
                     for (int j = 0; j < 4; ++j)
                         offIdentity = std::max(offIdentity, std::abs(before.m[i][j] - (i == j ? 1.0 : 0.0)));
                 if (offIdentity > 1e-9) {
                     moved = true;
+                    // Nella carta un'isometria agisce come una proiettiva (map divide per w).
                     previous = QMatrix4x4(float(before.m[0][0]), float(before.m[0][1]), float(before.m[0][2]), float(before.m[0][3]),
                                           float(before.m[1][0]), float(before.m[1][1]), float(before.m[1][2]), float(before.m[1][3]),
                                           float(before.m[2][0]), float(before.m[2][1]), float(before.m[2][2]), float(before.m[2][3]),
                                           float(before.m[3][0]), float(before.m[3][1]), float(before.m[3][2]), float(before.m[3][3]));
-                    const H3::Vec3 vb = H3::logAtOrigin(H3::inverse(probe.lastPlacement) * cameraPoint);
+                    const Space4::Vec3 vb = g.logAtOrigin(g.inverse(probe.lastPlacement) * cameraPoint);
                     pBefore = QVector3D(float(vb.x / sigma), float(vb.y / sigma), float(vb.z / sigma));
                 }
             }
@@ -856,61 +899,95 @@ std::vector<DrivePlacedCollider> GLWidget::driveKleinColliders(const H3::Matrix 
         }
         // Le implicite: la camera resta dove il ray marcher le disegna ancora
         // (kMarcherNear unita' del modello lungo il raggio, piu' il suo raggio).
-        const float minR = o.engineMode == ModeImplicit ? CameraDrive::kMarcherNear * float(sigma) + rho : rho;
-        const float half = (std::max(reach, minR + reach - rho)) / float(sigma);
-        const QVector3D box(half, half, half);
-        const QVector3D boxLo(std::min(pc.x(), pBefore.x()), std::min(pc.y(), pBefore.y()), std::min(pc.z(), pBefore.z()));
-        const QVector3D boxHi(std::max(pc.x(), pBefore.x()), std::max(pc.y(), pBefore.y()), std::max(pc.z(), pBefore.z()));
-        DriveCollider klein;
+        const bool implicit = o.engineMode == ModeImplicit;
+        const float minR = implicit ? CameraDrive::kMarcherNear * float(sigma) + rho : rho;
+        const float reachR = std::max(reach, minR + reach - rho);   // raggi di curvatura
+        // LA SCATOLA nel modello attorno alla camera (e a dov'era rispetto
+        // all'oggetto, per le superfici veloci). In H3 il logaritmo non allunga
+        // le distanze: basta la portata. In S3 si', di r / sin r: la scatola
+        // cresce con lui; dove non basta nessuna scatola (la camera vicina
+        // all'antipodo del centro dell'oggetto, dove la palla del modello si
+        // chiude, o un oggetto piu' grande di lei, che passa dall'altra parte
+        // e torna vicino alla camera da li') si prende tutto l'oggetto.
+        const DriveCollider &source = o.driveProbe->collider;
+        QVector3D boxLo(std::min(pc.x(), pBefore.x()), std::min(pc.y(), pBefore.y()), std::min(pc.z(), pBefore.z()));
+        QVector3D boxHi(std::max(pc.x(), pBefore.x()), std::max(pc.y(), pBefore.y()), std::max(pc.z(), pBefore.z()));
+        double stretch = 1.0;
+        if (m_spherical) {
+            const double rNear = sigma * std::min(pc.length(), pBefore.length()) - reachR;
+            const double rFar = sigma * std::max(pc.length(), pBefore.length()) + reachR;
+            const QVector3D corner(std::max(std::abs(source.lo.x()), std::abs(source.hi.x())),
+                                   std::max(std::abs(source.lo.y()), std::abs(source.hi.y())),
+                                   std::max(std::abs(source.lo.z()), std::abs(source.hi.z())));
+            stretch = sigma * double(corner.length()) > M_PI ? std::numeric_limits<double>::infinity()
+                                                              : logStretch(rNear, rFar);
+        }
+        if (std::isfinite(stretch)) {
+            const float half = float(double(reachR) * stretch / sigma);
+            const QVector3D box(half, half, half);
+            boxLo -= box;
+            boxHi += box;
+        } else {
+            boxLo = source.lo;
+            boxHi = source.hi;
+        }
+        DriveCollider inChart;
         DriveColliderPart part;
-        const auto toKlein = [&](const QVector3D &p) {
-            const H3::Vec4 x = toCamera * H3::expAtOrigin({ p.x() * sigma, p.y() * sigma, p.z() * sigma });
-            return QVector3D(float(x.x / x.w), float(x.y / x.w), float(x.z / x.w));
-        };
-        o.driveProbe->collider.forEachTriangle(boxLo - box, boxHi + box,
-                                               [&](const QVector3D &a, const QVector3D &b, const QVector3D &c) {
+        // In S3 le implicite si disegnano entro pi dal loro centro (il marcher
+        // non va oltre): i triangoli del campo piu' in la' non si vedono e non urtano.
+        const float modelLimit = m_spherical && implicit ? float(M_PI / sigma) : std::numeric_limits<float>::max();
+        source.forEachTriangle(boxLo, boxHi, [&](const QVector3D &a, const QVector3D &b, const QVector3D &c) {
+            QVector3D k[3];
+            const QVector3D *v[3] = { &a, &b, &c };
+            for (int n = 0; n < 3; ++n) {
+                if (v[n]->length() > modelLimit) return;
+                const Space4::Vec4 x = toCamera * g.expAtOrigin({ v[n]->x() * sigma, v[n]->y() * sigma, v[n]->z() * sigma });
+                if (!chart.covers(x)) return;
+                k[n] = QVector3D(float(x.x / x.w), float(x.y / x.w), float(x.z / x.w));
+            }
             const unsigned int first = unsigned(part.points.size());
-            part.points.push_back(toKlein(a));
-            part.points.push_back(toKlein(b));
-            part.points.push_back(toKlein(c));
+            part.points.insert(part.points.end(), { k[0], k[1], k[2] });
             part.indices.insert(part.indices.end(), { first, first + 1, first + 2 });
         });
         if (part.indices.empty()) continue;
         part.valid.assign(part.points.size(), 1);
-        klein.parts.push_back(std::move(part));
-        klein.finalize();
-        store.push_back(std::move(klein));
+        inChart.parts.push_back(std::move(part));
+        inChart.finalize();
+        store.push_back(std::move(inChart));
         // Un salto oltre un'unita' del modello non e' un moto (driveCarry).
-        placed.push_back({ &store.back(), QMatrix4x4(), std::tanh(minR), moved, previous, float(std::tanh(sigma)) });
+        placed.push_back({ &store.back(), QMatrix4x4(), chart.radius(minR), moved, previous, chart.radius(sigma) });
     }
     return placed;
 }
 
-QVector3D GLWidget::slideDriveCameraH3(const H3::Matrix &camera, const QVector3D &step, bool *contact)
+QVector3D GLWidget::slideDriveCameraCurved(const Space4::Matrix &camera, const QVector3D &step, bool *contact)
 {
     if (contact) *contact = false;
+    const DriveChart chart{ m_spherical };
     const float len = step.length();
-    const float rho = driveH3Radius();
+    const float rho = driveCurvedRadius();
     std::vector<DriveCollider> store;
     // Anche fermi: una superficie in moto spinge la camera (drivePushOut, in driveSlide).
-    const std::vector<DrivePlacedCollider> placed = driveKleinColliders(camera, rho + len, store, /*step=*/true);
+    const std::vector<DrivePlacedCollider> placed = driveChartColliders(camera, rho + len, store, /*step=*/true);
     if (placed.empty()) return step;
     // Il passo nella carta: dalla camera (l'origine) al punto a distanza len.
-    const QVector3D end = len > 1e-9f ? step * (std::tanh(len) / len) : QVector3D();
-    const QVector3D k = driveSlide(placed, QVector3D(), end, std::tanh(rho), contact);
+    const QVector3D end = len > 1e-9f ? step * (chart.radius(len) / len) : QVector3D();
+    const QVector3D k = driveSlide(placed, QVector3D(), end, chart.radius(rho), contact);
     const float kl = k.length();
     if (kl < 1e-9f) return QVector3D();
-    return k * (float(std::atanh(std::min(double(kl), 0.999999))) / kl);
+    return k * (chart.distance(kl) / kl);
 }
 
-float GLWidget::driveSurfaceDistanceH3()
+float GLWidget::driveSurfaceDistanceCurved()
 {
-    // La distanza iperbolica dalla camera alla superficie piu' vicina (entro un
-    // raggio di curvatura), in unita' della scena.
+    // La distanza dalla camera alla superficie piu' vicina (entro un raggio di
+    // curvatura), in unita' della scena.
+    const DriveChart chart{ m_spherical };
     std::vector<DriveCollider> store;
-    const std::vector<DrivePlacedCollider> placed = driveKleinColliders(m_h3Camera, 1.0f, store);
+    const std::vector<DrivePlacedCollider> placed = driveChartColliders(curvedCamera(), 1.0f, store);
     float best = 1e30f;
     for (const DrivePlacedCollider &pc : placed) best = std::min(best, pc.collider->distance(QVector3D()));
-    if (best >= 1.0f) return 1e30f;
-    return float(std::atanh(double(best)) / m_h3RadiiPerSceneUnit);
+    // In H3 la carta finisce a 1 (l'infinito); in S3 no.
+    if (best >= (m_spherical ? 1e29f : 1.0f)) return 1e30f;
+    return float(double(chart.distance(best)) / curvedK());
 }

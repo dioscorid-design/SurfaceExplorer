@@ -1444,11 +1444,11 @@ public:
     QVector3D slideDriveCamera(const QVector3D &from, const QVector3D &move, float radius,
                                bool *contact = nullptr) const;
     float driveSurfaceDistance(const QVector3D &p) const;
-    // In H3: lo spostamento della camera `camera` nel suo riferimento (raggi di
-    // curvatura), scivolando sulle superfici; e la distanza della superficie piu'
-    // vicina dalla camera di adesso, in unita' della scena (scenari).
-    QVector3D slideDriveCameraH3(const H3::Matrix &camera, const QVector3D &step, bool *contact = nullptr);
-    float driveSurfaceDistanceH3();
+    // In H3 e in S3: lo spostamento della camera `camera` nel suo riferimento
+    // (raggi di curvatura), scivolando sulle superfici; e la distanza della
+    // superficie piu' vicina dalla camera di adesso, in unita' della scena (scenari).
+    QVector3D slideDriveCameraCurved(const Space4::Matrix &camera, const QVector3D &step, bool *contact = nullptr);
+    float driveSurfaceDistanceCurved();
     // I TASTINI A TOCCO della guida sulla vista (CameraDrive::touchButtonRect):
     // quanti ce ne sono (0 = nessuno, 2 su e giu', 4 anche W). Li disegna
     // MainWindow; il tocco li trova qui (InputHandler), perche' su iOS un widget
@@ -1462,8 +1462,8 @@ public:
     // stringeva il far fino a tagliare gli oggetti a qualche unita'.
     void setDriveCamera(bool on) { if (m_driveCamera != on) { m_driveCamera = on; update(); } }
     void resetDriveCarry();   // la guida riparte: nessuna posa di prima (driveCarry)
-    // La camera di H3 scritta dalla guida (non e' quella d'apertura, che resta).
-    void setDriveHyperbolicCamera(const H3::Matrix &camera);
+    // La camera di H3 o di S3 scritta dalla guida (non e' quella d'apertura, che resta).
+    void setDriveCurvedCamera(const Space4::Matrix &camera);
     // Oltre questa distanza dal centro (in raggi) la camera di H3 non va.
     static double maxHyperbolicCameraDistance();
     // La W dell'osservatore 4D (e della camera 4D, che fuori dal path 4D
@@ -2888,11 +2888,14 @@ private:
     std::vector<DrivePlacedCollider> driveColliders() const;   // quelli delle superfici in scena, letti dal vertex di adesso
     bool driveColliderUsable(const SurfaceObject &o) const;
     // La camera nello spazio del modello dell'oggetto, e quante unita' della
-    // scena vale un'unita' del modello (R3 e H3).
+    // scena vale un'unita' del modello (R3, H3 e S3).
     bool driveCameraInModel(SurfaceObject &o, QVector3D *cam, float *unit);
-    float driveH3Radius() const;
-    // `step`: il passo della guida, che legge e aggiorna la posa di prima (driveCarry).
-    std::vector<DrivePlacedCollider> driveKleinColliders(const H3::Matrix &camera, float reach,
+    // Il raggio della camera negli urti delle scene curve, in raggi di curvatura.
+    float driveCurvedRadius() const;
+    // I triangoli vicini alla camera nella sua carta (Klein in H3, gnomonica in
+    // S3), entro `reach` raggi. `step`: il passo della guida, che legge e
+    // aggiorna la posa di prima (driveCarry).
+    std::vector<DrivePlacedCollider> driveChartColliders(const Space4::Matrix &camera, float reach,
                                                          std::vector<DriveCollider> &store, bool step = false);
     // Un riferimento della camera (cameraPlacement) come camera di H3, col
     // raggio di adesso, entro la distanza massima dal centro.
