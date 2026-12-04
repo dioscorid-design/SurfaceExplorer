@@ -380,6 +380,9 @@ private slots:
     // duplicare la logica di pulizia UI. Ognuno e' un no-op se il suo moto e' fermo.
     void stopPathAnimations();   // ferma i due path (4D e 3D), coi loro tasti
     void stopRotationMotion();   // ferma il moto GO (rotazioni superficie/4D)
+    // Avvia il GO dell'AMBIENTE (il moto della camera), qualunque oggetto sia
+    // selezionato: esclusivo coi path e con la guida libera, come il suo tasto.
+    void startEnvironmentRotation();
     void onToggleViewClicked();    // toggle vista path 4D (pushView)
     void onToggleView3DClicked();  // toggle vista path 3D (pushView3D)
     // I pulsanti Tangent/Center View rispecchiano i rispettivi Departure:
@@ -1205,7 +1208,18 @@ private:
     void setupDrive();
     void onDriveClicked();
     void startDrive();
-    void stopDrive();
+    // IL MOTO CHE DRIVE HA FERMATO (scelta dell'utente, 2026-12-04): la
+    // rotazione o il path dell'ambiente in corso all'accensione ("rotation",
+    // "path4D", "path3D"; vuoto se non si muoveva niente). Le uscite
+    // dell'utente (il tasto, Esc, il cerchio del pad) lo fanno ripartire (la
+    // rotazione da dove la guida ha lasciato la camera, il path dalla sua
+    // traiettoria), e il volo si scarta (T ha un solo padrone); se non c'era
+    // niente, il volo resta. Il master STOP, il cambio
+    // di spazio e la vista 2D spengono la guida senza farlo ripartire
+    // (resumeEnvironmentMotion falso): il master START lo riavvia, come ogni
+    // moto della camera, e non riaccende mai DRIVE, che ha il suo tasto.
+    QString m_driveStoppedMotion;
+    void stopDrive(bool resumeEnvironmentMotion = false);
     // I PULSANTI A SCATTO del pad nella guida (onGamepadButton li passa qui
     // per primi): Triangle accende e spegne DRIVE, anche da fuori; a guida
     // accesa Circle la spegne, la croce su e giu' raddoppia o dimezza le

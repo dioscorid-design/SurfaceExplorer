@@ -253,12 +253,20 @@ void ScenarioTest::runDriveScenarios()
     // Esc spegne.
     sendKey(QEvent::KeyPress, Qt::Key_Escape);
     check(!m_mw->driveRunning() && m_mw->driveOwnsCamera(), QStringLiteral("Esc sulla vista: guida spenta"));
-    // Il master: START riaccende la guida, STOP la spegne.
+    // Il master (scelta dell'utente, 2026-12-04): la guida non e' un suo
+    // modulo, ha il suo tasto. START non la riaccende; STOP la spegne, e un
+    // volo fermo non tiene il master su START.
     m_mw->m_btnStart->click();
-    const bool masterStarted = m_mw->driveRunning();
+    const bool masterNotDrive = !m_mw->driveRunning();
     m_mw->performMasterStop();
-    check(masterStarted && !m_mw->driveRunning() && m_mw->m_btnStart->text().toUpper() == QLatin1String("START"),
-          QStringLiteral("master: START riaccende la guida (%1), STOP la spegne").arg(masterStarted));
+    m_mw->m_btnDrive->click();
+    const bool flying = m_mw->driveRunning() && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP");
+    m_mw->performMasterStop();
+    check(masterNotDrive && flying && !m_mw->driveRunning() && m_mw->driveOwnsCamera()
+              && m_mw->m_btnStart->text().toUpper() == QLatin1String("START"),
+          QStringLiteral("master: START non riaccende la guida (%1); in volo il master e' su STOP (%2), e il suo STOP "
+                         "spegne la guida lasciando il volo")
+              .arg(masterNotDrive ? 1 : 0).arg(flying ? 1 : 0));
 
     // --- ESCLUSIVITA' COI MOTI DELLA CAMERA ----------------------------------
     // Le rotazioni della superficie sola: DRIVE le ferma, il GO congeda la guida col suo volo.
@@ -276,6 +284,62 @@ void ScenarioTest::runDriveScenarios()
     check(spinning && goStopped && gl->isObjectRotating(0) && !m_mw->driveRunning() && !m_mw->driveOwnsCamera()
               && !drive->hasTrack() && !gl->m_driveCamera,
           QStringLiteral("superficie in rotazione: DRIVE ferma il GO; il GO poi congeda la guida e il suo volo"));
+    // USCENDO DA DRIVE IL MOTO RIPARTE (segnalazione e scelta dell'utente,
+    // 2026-12-04: entrati e usciti da DRIVE, il GO non ripartiva, e il master
+    // START andava su STOP riaccendendo la guida ferma). Il tasto e Esc: il GO
+    // fermato da DRIVE riparte, il volo si scarta, il master e' su STOP.
+    for (const bool esc : { false, true }) {
+        m_mw->m_btnDrive->click();
+        const bool stopped = !gl->isObjectRotating(0) && m_mw->driveRunning();
+        c.throttleUp = true;
+        fly(20);
+        c.throttleUp = false;
+        if (esc) sendKey(QEvent::KeyPress, Qt::Key_Escape);
+        else m_mw->m_btnDrive->click();
+        check(stopped && gl->isObjectRotating(0) && ui->btnStart_2->text() == QLatin1String("STOP")
+                  && !m_mw->driveRunning() && !m_mw->driveOwnsCamera()
+                  && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP"),
+              QStringLiteral("%1: il GO fermato da DRIVE riparte (%2), il volo e' scartato (%3), il master e' su %4")
+                  .arg(esc ? QStringLiteral("Esc") : QStringLiteral("STOP DRIVE"))
+                  .arg(gl->isObjectRotating(0) ? 1 : 0).arg(m_mw->driveOwnsCamera() ? 0 : 1)
+                  .arg(m_mw->m_btnStart->text()));
+    }
+    // Il master STOP in volo ferma tutto e il volo resta; il master START fa
+    // ripartire il GO, non la guida.
+    {
+        m_mw->m_btnDrive->click();
+        c.throttleUp = true;
+        fly(20);
+        c.throttleUp = false;
+        m_mw->performMasterStop();
+        const bool allStill = !gl->isObjectRotating(0) && !m_mw->driveRunning() && m_mw->driveOwnsCamera()
+                              && m_mw->m_btnStart->text().toUpper() == QLatin1String("START");
+        m_mw->m_btnStart->click();
+        check(allStill && gl->isObjectRotating(0) && !m_mw->driveRunning() && !m_mw->driveOwnsCamera()
+                  && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP"),
+              QStringLiteral("master STOP in volo: tutto fermo, il volo resta (%1); master START: riparte il GO (%2), "
+                             "non la guida (%3), il master e' su %4")
+                  .arg(allStill ? 1 : 0).arg(gl->isObjectRotating(0) ? 1 : 0).arg(m_mw->driveRunning() ? 0 : 1)
+                  .arg(m_mw->m_btnStart->text()));
+    }
+    // Niente in moto prima di DRIVE (il GO fermato a mano): spegnendo non
+    // riparte niente e il volo resta; il master START poi avvia il GO, come
+    // sempre, e congeda il volo.
+    {
+        m_mw->onStopClicked();   // GO fermo, la velocita' resta
+        const bool goOff = !gl->isObjectRotating(0);
+        m_mw->m_btnDrive->click();
+        c.throttleUp = true;
+        fly(20);
+        c.throttleUp = false;
+        m_mw->m_btnDrive->click();
+        const bool kept = !gl->isObjectRotating(0) && !m_mw->driveRunning() && m_mw->driveOwnsCamera();
+        m_mw->m_btnStart->click();
+        check(goOff && kept && gl->isObjectRotating(0) && !m_mw->driveRunning() && !m_mw->driveOwnsCamera(),
+              QStringLiteral("GO fermo prima di DRIVE: spegnendo non riparte niente e il volo resta (%1); il master "
+                             "START avvia il GO (%2), non la guida (%3)")
+                  .arg(kept ? 1 : 0).arg(gl->isObjectRotating(0) ? 1 : 0).arg(m_mw->driveRunning() ? 0 : 1));
+    }
     m_mw->onStopClicked();
     // Il path: DRIVE lo ferma, il Departure congeda la guida.
     if (!loadRecord(kCoil)) return;
@@ -308,6 +372,18 @@ void ScenarioTest::runDriveScenarios()
     m_mw->onDepartureClicked();
     check(m_mw->pathRunning(CameraPaths::Path4D) && !m_mw->driveOwnsCamera() && m_mw->cameraPath().has_value(),
           QStringLiteral("Departure: il path riprende la camera, la guida e' congedata"));
+    // Il path fermato da DRIVE riparte spegnendola, e il volo si scarta.
+    {
+        m_mw->m_btnDrive->click();
+        const bool pathOff = !m_mw->pathRunning(CameraPaths::Path4D) && m_mw->driveRunning();
+        c.throttleUp = true;
+        fly(20);
+        c.throttleUp = false;
+        m_mw->m_btnDrive->click();
+        check(pathOff && m_mw->pathRunning(CameraPaths::Path4D) && !m_mw->driveRunning() && !m_mw->driveOwnsCamera()
+                  && m_mw->cameraPath().has_value(),
+              QStringLiteral("Cytherean Coil: il path 4D fermato da DRIVE riparte spegnendola, il volo e' scartato"));
+    }
     m_mw->onDepartureClicked();
 
     // --- SCENA: l'ambiente si ferma, gli altri oggetti continuano --------------
@@ -328,7 +404,15 @@ void ScenarioTest::runDriveScenarios()
               && std::abs(gl->sceneTime() - tScene - 0.2f) < 1e-3f,
           QStringLiteral("scena: DRIVE ferma l'ambiente, la sfera continua a girare; il passo del REC avanza T con la "
                          "guida (+%1 s)").arg(double(gl->sceneTime() - tScene)));
-    m_mw->stopDrive();
+    // Con la sfera selezionata STOP DRIVE fa ripartire il GO dell'AMBIENTE
+    // (quello che DRIVE aveva fermato), e il volo si scarta.
+    m_mw->selectSceneObject(sphere);
+    m_mw->m_btnDrive->click();
+    check(gl->isObjectRotating(0) && gl->isObjectRotating(sphere) && !m_mw->driveRunning() && !m_mw->driveOwnsCamera(),
+          QStringLiteral("scena, sfera selezionata: STOP DRIVE fa ripartire il GO dell'ambiente (%1), la sfera gira "
+                         "ancora (%2), il volo e' scartato (%3)")
+              .arg(gl->isObjectRotating(0) ? 1 : 0).arg(gl->isObjectRotating(sphere) ? 1 : 0)
+              .arg(m_mw->driveOwnsCamera() ? 0 : 1));
 
     // --- H3: avanti lungo la geodetica di vista, fino al bordo ----------------
     pressNew();

@@ -314,6 +314,24 @@ void MainWindow::stopRotationMotion()
     }
 }
 
+void MainWindow::startEnvironmentRotation()
+{
+    GLWidget *gl = ui->glWidget;
+    if (!gl || gl->isObjectRotating(0) || !gl->objectHasRotationSpeed(0)) return;
+    // Con l'ambiente selezionato e' il suo GO (onStopClicked, che fa lo stesso
+    // e riallinea il suo tasto).
+    if (gl->selectedObject() == 0) {
+        onStopClicked();
+        return;
+    }
+    stopPathAnimations();   // esclusive coi path, come il GO
+    releaseDriveCamera();   // e con la guida libera
+    gl->setObjectRotating(0, true);
+    m_scene.lastCameraMotion = "rotation";
+    m_userStoppedCameraMotion = false;
+    refreshPathReshapeButtons();   // la camera non e' piu' di un path
+}
+
 void MainWindow::onResetClicked()
 {
     runReset(true);

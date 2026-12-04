@@ -197,23 +197,19 @@ void MainWindow::applyStartSideEffects()
         // (sempre, con una superficie sola) e' il suo GO, come prima.
         GLWidget *gl = ui->glWidget;
         const bool envHasSpeed = gl->objectHasRotationSpeed(0);
-        auto startEnvironmentRotation = [this, gl]() {
-            if (gl->isObjectRotating(0)) return;
-            if (gl->selectedObject() == 0) { onStopClicked(); return; }
-            stopPathAnimations();   // esclusive coi path, come il GO
-            releaseDriveCamera();   // e con la guida libera
-            gl->setObjectRotating(0, true);
-            m_scene.lastCameraMotion = "rotation";
-            refreshPathReshapeButtons();   // la camera non e' piu' di un path
-        };
+        // LA GUIDA LIBERA NON E' UN MODULO DEL MASTER (scelta dell'utente,
+        // 2026-12-04): ha il suo tasto. Con un volo fermo il master riavvia il
+        // moto che DRIVE aveva fermato, o la cascata qui sotto; partendo, quel
+        // moto congeda il volo. Prima lo START riaccendeva DRIVE: il master
+        // passava su STOP con la camera ferma e l'ambiente fermo.
         QString pick = m_scene.lastCameraMotion;
+        if (pick == "drive") pick = m_driveStoppedMotion;
         if (pick == "rotation" && !envHasSpeed) pick.clear();
         if (pick == "path4D" && !hasPath4D) pick.clear();
         if (pick == "path3D" && !hasPath3D) pick.clear();
 
-        if (driveOwnsCamera()) {
-            // La camera e' della guida libera: riparte lei.
-            if (!driveRunning()) startDrive();
+        if (driveRunning()) {
+            // In volo il moto della camera e' la guida: niente da riavviare.
         } else if (pick == "rotation") {
             startEnvironmentRotation();
         } else if (pick == "path4D") {
@@ -1927,10 +1923,12 @@ MainWindow::MasterActivity MainWindow::masterActivity() const
         a.objectPathAvailable = gl->objectPathCanRun(gl->selectedObject());
         a.objectPathRunning = gl->isObjectPathRunning(gl->selectedObject());
     }
-    // LA GUIDA LIBERA: quando ha la camera, il moto della camera e' lei.
-    if (driveOwnsCamera()) {
+    // LA GUIDA LIBERA: in volo il moto della camera e' lei (il master la
+    // ferma). Un volo fermo non e' un moto del master: lo START non riaccende
+    // DRIVE (applyStartSideEffects), e il master guarda il GO e i path.
+    if (driveRunning()) {
         a.cameraAvailable = true;
-        a.cameraRunning = driveRunning();
+        a.cameraRunning = true;
     }
 
     // SUONO: START suona sceneAudioSource(), che e' il testo in cui CERCARE le

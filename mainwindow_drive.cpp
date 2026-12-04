@@ -142,7 +142,7 @@ void MainWindow::setupDrive()
     // Gli urti (tasto C) come li si e' lasciati l'ultima volta; li salva stopDrive.
     m_drive->controls().collisions = QSettings().value(QStringLiteral("drive/collisions"), true).toBool();
     connect(ui->glWidget, &GLWidget::driveExitRequested, this, [this] {
-        if (driveRunning()) stopDrive();
+        if (driveRunning()) stopDrive(/*resumeEnvironmentMotion=*/true);   // Esc
     });
     // Guidare muove la vista: il lavoro da salvare, come un trascinamento.
     connect(m_drive, &CameraDrive::userDrove, this, [this] { noteViewControlUsed(); });
@@ -164,8 +164,10 @@ void MainWindow::setupDrive()
             "\u2715 brakes, L1 / R1 go toward W, L3 (pressing the left stick) makes everything faster, "
             "up / down on the D-pad double or halve the speeds, \u25A1 turns the collisions on and off, "
             "\u25CB stops, \u25B3 turns DRIVE on and off.\n"
-            "Esc or DRIVE again: stop. The flight is recorded on the scene time T: "
-            "RESET goes back to its start, and the T slider and REC play it again."));
+            "Esc or DRIVE again: stop; the camera motion that DRIVE had stopped (rotations or path) starts again, "
+            "and the flight is dropped. The master STOP stops DRIVE too, keeping the flight; START never restarts it.\n"
+            "The flight is recorded on the scene time T: RESET goes back to its start, and the T slider and REC "
+            "play it again (to record it, press RESET and REC while DRIVE is on)."));
         connect(m_btnDrive, &QPushButton::clicked, this, &MainWindow::onDriveClicked);
     }
     refreshDriveButton();
@@ -173,7 +175,7 @@ void MainWindow::setupDrive()
 
 void MainWindow::onDriveClicked()
 {
-    if (driveRunning()) stopDrive();
+    if (driveRunning()) stopDrive(/*resumeEnvironmentMotion=*/true);
     else startDrive();
 }
 
@@ -183,7 +185,13 @@ void MainWindow::startDrive()
     if (!driveAvailable() || driveRunning()) return;
     // Il moto della camera dell'ambiente e' uno: si fermano il path e le
     // rotazioni dell'ambiente (con una superficie sola, le sue). In una scena
-    // gli altri oggetti continuano coi loro moti.
+    // gli altri oggetti continuano coi loro moti. Quello in corso si ricorda:
+    // spegnendo DRIVE riparte (m_driveStoppedMotion). Rientrando in un volo
+    // fermo, con niente in moto, resta quello ricordato prima.
+    if (gl->isObjectRotating(0)) m_driveStoppedMotion = QStringLiteral("rotation");
+    else if (pathRunning(CameraPaths::Path4D)) m_driveStoppedMotion = QStringLiteral("path4D");
+    else if (pathRunning(CameraPaths::Path3D)) m_driveStoppedMotion = QStringLiteral("path3D");
+    else if (!driveOwnsCamera()) m_driveStoppedMotion.clear();
     stopPathAnimations();
     stopRotationMotion();
     m_userStoppedCameraMotion = false;
@@ -226,7 +234,7 @@ bool MainWindow::handleDrivePadButton(GamepadButton button)
     }
     if (!driveRunning()) return false;
     switch (button) {
-    case GamepadButton::Circle: stopDrive(); break;
+    case GamepadButton::Circle: stopDrive(/*resumeEnvironmentMotion=*/true); break;
     case GamepadButton::Square: m_drive->controls().toggleCollisions(); break;   // come il tasto C
     case GamepadButton::Up:     m_drive->controls().scaleSpeeds(true); break;
     case GamepadButton::Down:   m_drive->controls().scaleSpeeds(false); break;
@@ -235,7 +243,7 @@ bool MainWindow::handleDrivePadButton(GamepadButton button)
     return true;
 }
 
-void MainWindow::stopDrive()
+void MainWindow::stopDrive(bool resumeEnvironmentMotion)
 {
     if (!driveRunning()) return;
     m_drive->stop();
@@ -250,6 +258,13 @@ void MainWindow::stopDrive()
     m_driveLeftProjection = -1;
     // Fermata dall'utente, come lo Stop di un path: un Invio su un campo non la riaccende.
     m_userStoppedCameraMotion = true;
+    // IL MOTO CHE DRIVE AVEVA FERMATO riparte (m_driveStoppedMotion), e
+    // partendo congeda il volo (T ha un solo padrone). Prima di
+    // riallineare tasti e indicatore: lo fanno qui sotto, a moto ripartito.
+    const QString resume = resumeEnvironmentMotion ? m_driveStoppedMotion : QString();
+    if (resume == QLatin1String("rotation")) startEnvironmentRotation();
+    else if (resume == QLatin1String("path4D") && !pathRunning(CameraPaths::Path4D)) onDepartureClicked();
+    else if (resume == QLatin1String("path3D") && !pathRunning(CameraPaths::Path3D)) onDeparture3DClicked();
     updateViewButtonsEnabled();
     updateMasterButtonState();
     refreshDriveButton();
@@ -259,8 +274,9 @@ void MainWindow::stopDrive()
 
 void MainWindow::releaseDriveCamera()
 {
-    // La vista esterna da cui si era partiti era di quel volo.
+    // La vista esterna da cui si era partiti, e il moto fermato, erano di quel volo.
     m_driveLeftProjection = -1;
+    m_driveStoppedMotion.clear();
     if (!driveOwnsCamera()) return;
     m_drive->release();
     if (m_scene.lastCameraMotion == QLatin1String("drive")) m_scene.lastCameraMotion.clear();
