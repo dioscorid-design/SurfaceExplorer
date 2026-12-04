@@ -1,7 +1,8 @@
 // cameradrive.h - LA GUIDA LIBERA: la camera vola nella scena a sei gradi
 // di liberta' (avanti, su/giu', beccheggio, imbardata, rollio, e verso W nel
-// 4D), comandata da tastiera e mouse, con l'inerzia di un veicolo. Funziona con
-// una superficie sola e nelle scene, in R3, in H3 e in S3.
+// 4D), comandata da tastiera e mouse, con l'inerzia di un veicolo. Funziona
+// nelle scene, 3D, 4D, H3 e S3 (con una superficie sola no: scelta
+// dell'utente, 2026-12-04, MainWindow::driveAvailable).
 //
 // IL VOLO REGISTRATO. Il REC non va in tempo reale e il cursore T salta: per
 // entrambi la camera deve essere una funzione di T. Mentre si guida, lo stato

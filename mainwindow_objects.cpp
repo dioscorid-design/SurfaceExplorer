@@ -579,8 +579,9 @@ void MainWindow::setSceneSpace(SceneSpace space)
     }
     // IL VOLO DELLA GUIDA LIBERA E' DI UNO SPAZIO (R3, H3 o S3): entrando in
     // una scena curva o uscendone, o fra H3 e S3, la guida si spegne e il volo
-    // si congeda (switchSceneSpace lo fa gia'; qui anche una scena curva
-    // avviata sulla scena vuota mentre si volava).
+    // si congeda. Chi cambia spazio lo fa gia' (switchSceneSpace, i load con
+    // resetToSingleObject), e sulla scena vuota, da dove parte il tasto Scene,
+    // il tasto DRIVE e' spento (driveAvailable): qui vale per tutti.
     if (curvedChanged) {
         stopDrive();
         releaseDriveCamera();

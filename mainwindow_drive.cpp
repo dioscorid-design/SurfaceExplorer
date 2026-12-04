@@ -107,7 +107,14 @@ private:
 
 bool MainWindow::driveAvailable() const
 {
-    return m_drive && ui->glWidget && !ui->glWidget->isFlatView();
+    // SOLO NELLE SCENE (scelta dell'utente, 2026-12-04): avviata dal tasto
+    // Scene, anche vuota (si vola nello spazio, fra le pareti del reticolo), o
+    // aperta da file; 3D, 4D, H3 e S3. Con una superficie sola no: per volarle
+    // attorno si avvia una scena 3D e la si aggiunge. Prima volava anche li',
+    // e il GO della superficie (la rotazione di un oggetto, col cielo fermo) si
+    // fermava come se fosse il moto della camera, mentre lo stesso oggetto in
+    // una scena continuava a girare.
+    return m_drive && ui->glWidget && !ui->glWidget->isFlatView() && sceneStarted();
 }
 
 bool MainWindow::driveRunning() const { return m_drive && m_drive->isOn(); }
@@ -149,7 +156,8 @@ void MainWindow::setupDrive()
     connect(m_drive, &CameraDrive::stepped, this, &MainWindow::refreshDriveHud);
     if (m_btnDrive) {
         m_btnDrive->setToolTip(QStringLiteral(
-            "Fly the camera freely through the scene. While it is on:\n"
+            "Fly the camera freely through a scene (3D, 4D, H\u00B3 or S\u00B3). "
+            "To fly around a single surface, start a 3D scene and add it. While it is on:\n"
             "W / S: speed up / down; the speed stays when you let go (below zero, backwards); Space: brake.\n"
             "A / D or Left / Right: turn; Up / Down: nose up / down; Q / E: roll.\n"
             "R / F: rise / sink; Z / X: toward W (4D: from outside it looks like a zoom). Shift: faster.\n"
@@ -167,7 +175,8 @@ void MainWindow::setupDrive()
             "Esc or DRIVE again: stop; the camera motion that DRIVE had stopped (rotations or path) starts again, "
             "and the flight is dropped. The master STOP stops DRIVE too, keeping the flight; START never restarts it.\n"
             "The flight is recorded on the scene time T: RESET goes back to its start, and the T slider and REC "
-            "play it again (to record it, press RESET and REC while DRIVE is on)."));
+            "play it again (to record it, press RESET and REC while DRIVE is on).\n"
+            "Off outside a scene."));
         connect(m_btnDrive, &QPushButton::clicked, this, &MainWindow::onDriveClicked);
     }
     refreshDriveButton();
@@ -184,8 +193,8 @@ void MainWindow::startDrive()
     GLWidget *gl = ui->glWidget;
     if (!driveAvailable() || driveRunning()) return;
     // Il moto della camera dell'ambiente e' uno: si fermano il path e le
-    // rotazioni dell'ambiente (con una superficie sola, le sue). In una scena
-    // gli altri oggetti continuano coi loro moti. Quello in corso si ricorda:
+    // rotazioni dell'ambiente (il giro di tutta la scena attorno al centro);
+    // gli oggetti continuano coi loro moti. Quello in corso si ricorda:
     // spegnendo DRIVE riparte (m_driveStoppedMotion). Rientrando in un volo
     // fermo, con niente in moto, resta quello ricordato prima.
     if (gl->isObjectRotating(0)) m_driveStoppedMotion = QStringLiteral("rotation");
@@ -291,8 +300,9 @@ void MainWindow::refreshDriveButton()
     if (!m_btnDrive) return;
     const bool on = driveRunning();
     m_btnDrive->setText(on ? QStringLiteral("STOP DRIVE") : QStringLiteral("DRIVE"));
-    // In vista 2D la scena non c'e': si guida la texture.
-    m_btnDrive->setEnabled(driveAvailable());
+    // Solo in una scena, non in vista 2D (driveAvailable). In volo resta
+    // acceso: fermarla si puo' sempre.
+    m_btnDrive->setEnabled(on || driveAvailable());
 }
 
 void MainWindow::refreshDriveHud()
@@ -392,8 +402,9 @@ void MainWindow::refreshDriveHud()
 
 void MainWindow::applyDriveFlight(const LibraryItem &d)
 {
-    // In vista 2D si', la camera e' pronta per il 3D.
-    if (!m_drive || d.driveFlight.isEmpty() || !ui->glWidget) return;
+    // Solo in una scena (la chiama loadSceneFile, a spazio deciso); in vista
+    // 2D si', la camera e' pronta per il 3D.
+    if (!m_drive || d.driveFlight.isEmpty() || !ui->glWidget || !sceneStarted()) return;
     // Di un altro spazio (un volo di H3 in un record fuori da una scena, uno
     // di S3 in una scena H3) o un file guasto: nessun volo, la camera e'
     // quella salvata.

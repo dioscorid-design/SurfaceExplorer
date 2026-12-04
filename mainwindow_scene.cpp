@@ -2769,8 +2769,11 @@ void MainWindow::startRecordCameraMotion(const LibraryItem &data)
     if (pick == "rotation" && !hasRotation) pick.clear();
     if (pick == "path4D" && !hasPath4D) pick.clear();
     if (pick == "path3D" && !hasPath3D) pick.clear();
-    // Il volo della guida libera lo rimette applyDriveFlight, qui sotto.
-    if (pick == "drive" && data.driveFlight.isEmpty()) pick.clear();
+    // Il volo della guida libera: solo nelle scene (scelta dell'utente,
+    // 2026-12-04), dove lo rimette loadSceneFile a spazio deciso. Quello di un
+    // record (salvato quando la guida volava anche con una superficie sola)
+    // non si rifa': il record riparte coi suoi altri moti.
+    if (pick == "drive" && (data.driveFlight.isEmpty() || !m_loadingSceneFile)) pick.clear();
 
     if (pick == "drive") {
     } else if (pick == "rotation") {
@@ -2804,11 +2807,6 @@ void MainWindow::startRecordCameraMotion(const LibraryItem &data)
     applyCameraFov(resolveSavedFov(data.cameraFov, data.fov3D, data.fov4D));
     if (pathRunning(CameraPaths::Path4D)) m_paths->tick(CameraPaths::Path4D);
     else if (pathRunning(CameraPaths::Path3D)) m_paths->tick(CameraPaths::Path3D);
-    // Il volo della guida libera, camera al suo inizio (qui arriva solo
-    // il record dell'ambiente). In una scena lo rimette loadSceneFile, a spazio
-    // della scena deciso (H3).
-    if (!m_loadingSceneFile) applyDriveFlight(data);
-
     ui->glWidget->setProjectionMode(data.projectionMode);
     updateProjectionButtonText();
 }

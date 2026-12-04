@@ -33,6 +33,35 @@
 #include <cmath>
 #include <functional>
 
+bool ScenarioTest::buildDriveScene(const QString &rel)
+{
+    const QString path = shapePath(rel);
+    const LibraryItem *d = m_mw->m_libraryManager.getSurfaceByPath(path);
+    if (!d || d->name.isEmpty()) {
+        check(false, QStringLiteral("buildDriveScene: %1 non e' nella libreria").arg(rel));
+        return false;
+    }
+    // La scena che la accetta (MainWindow::addShapeToScene): il ray marching
+    // solo in 3D; la P o un'altra geometria solo in 4D.
+    const bool scene4D = !d->isImplicitMode
+                         && (MainWindow::itemHasP(*d) || !MainWindow::itemGeometry(*d, path).isEmpty());
+    if (!buildSceneOn(scene4D, rel)) return false;
+    GLWidget *gl = m_mw->ui->glWidget;
+    m_mw->selectSceneObject(1);
+    gl->setObjectPosition(QVector3D());
+    gl->setObjectScale(1.0f);
+    gl->setNutationSpeed(0.0f);
+    gl->setPrecessionSpeed(0.0f);
+    gl->setSpinSpeed(0.0f);
+    gl->setOmegaSpeed(0.0f);
+    gl->setPhiSpeed(0.0f);
+    gl->setPsiSpeed(0.0f);
+    if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+    if (m_mw->m_audioController) m_mw->m_audioController->stopAll();
+    wait(300);
+    return true;
+}
+
 void ScenarioTest::runDriveScenarios()
 {
     GLWidget *gl = m_mw->ui->glWidget;
@@ -60,11 +89,26 @@ void ScenarioTest::runDriveScenarios()
         QCoreApplication::sendEvent(gl, &e);
     };
 
-    // --- SUPERFICIE SOLA, FERMA ------------------------------------------------
+    // --- SUPERFICIE SOLA: NIENTE GUIDA (scelta dell'utente, 2026-12-04) --------
+    // La guida vola solo nelle scene: con un preset solo il tasto e' spento, e
+    // ne' lui ne' il triangolo del pad la accendono.
     if (!loadSurface(kTorus)) return;
+    {
+        const bool off = !m_mw->m_btnDrive->isEnabled();
+        m_mw->m_btnDrive->click();
+        m_mw->handleDrivePadButton(GamepadButton::Triangle);
+        check(off && !m_mw->driveRunning() && !m_mw->driveOwnsCamera(),
+              QStringLiteral("superficie sola (Torus): tasto DRIVE spento (%1), ne' lui ne' il triangolo del pad "
+                             "accendono la guida").arg(off ? 1 : 0));
+    }
+
+    // --- UNA SCENA 3D COL TORO, FERMO -----------------------------------------
+    // Selezionato l'ambiente: il RESET qui sotto e' di tutta la scena.
+    if (!buildDriveScene(kTorus)) return;
+    m_mw->selectSceneObject(0);
     check(m_mw->m_btnDrive->isEnabled() && !m_mw->driveRunning() && !m_mw->driveOwnsCamera()
               && m_mw->m_btnDrive->text() == QLatin1String("DRIVE"),
-          QStringLiteral("Torus: tasto DRIVE acceso, guida spenta"));
+          QStringLiteral("scena col toro: tasto DRIVE acceso, guida spenta"));
     const bool cleanBefore = !m_mw->hasUnsavedWork();
     const QVector3D p0 = camPos();
     const QVector3D f0 = camFront();
@@ -269,9 +313,11 @@ void ScenarioTest::runDriveScenarios()
               .arg(masterNotDrive ? 1 : 0).arg(flying ? 1 : 0));
 
     // --- ESCLUSIVITA' COI MOTI DELLA CAMERA ----------------------------------
-    // Le rotazioni della superficie sola: DRIVE le ferma, il GO congeda la guida col suo volo.
-    if (!loadSurface(kTorus)) return;
-    check(!m_mw->driveOwnsCamera(), QStringLiteral("un load: il volo della superficie di prima non c'e' piu'"));
+    // Le rotazioni dell'ambiente (il giro di tutta la scena): DRIVE le ferma,
+    // il GO congeda la guida col suo volo.
+    if (!buildDriveScene(kTorus)) return;
+    m_mw->selectSceneObject(0);
+    check(!m_mw->driveOwnsCamera(), QStringLiteral("una scena nuova: il volo della scena di prima non c'e' piu'"));
     gl->setSpinSpeed(0.6f);
     if (!gl->isObjectRotating(0)) m_mw->onStopClicked();
     const bool spinning = gl->isObjectRotating(0);
@@ -283,7 +329,7 @@ void ScenarioTest::runDriveScenarios()
     m_mw->onStopClicked();
     check(spinning && goStopped && gl->isObjectRotating(0) && !m_mw->driveRunning() && !m_mw->driveOwnsCamera()
               && !drive->hasTrack() && !gl->m_driveCamera,
-          QStringLiteral("superficie in rotazione: DRIVE ferma il GO; il GO poi congeda la guida e il suo volo"));
+          QStringLiteral("ambiente in rotazione: DRIVE ferma il GO; il GO poi congeda la guida e il suo volo"));
     // USCENDO DA DRIVE IL MOTO RIPARTE (segnalazione e scelta dell'utente,
     // 2026-12-04: entrati e usciti da DRIVE, il GO non ripartiva, e il master
     // START andava su STOP riaccendendo la guida ferma). Il tasto e Esc: il GO
@@ -341,8 +387,9 @@ void ScenarioTest::runDriveScenarios()
                   .arg(kept ? 1 : 0).arg(gl->isObjectRotating(0) ? 1 : 0).arg(m_mw->driveRunning() ? 0 : 1));
     }
     m_mw->onStopClicked();
-    // Il path: DRIVE lo ferma, il Departure congeda la guida.
-    if (!loadRecord(kCoil)) return;
+    // Il path: DRIVE lo ferma, il Departure congeda la guida. Quello di
+    // Cytherean Coil, scritto sull'ambiente di una scena 4D vuota.
+    if (!buildScene(true, {}) || !writeCameraMotionOf(kCoil)) return;
     const bool pathRan = m_mw->pathRunning(CameraPaths::Path4D);
     m_mw->m_btnDrive->click();
     const bool pathStopped = !m_mw->pathRunning(CameraPaths::Path4D) && m_mw->driveRunning()
@@ -486,34 +533,67 @@ void ScenarioTest::runDriveScenarios()
         for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Perspective4D; ++k) m_mw->toggleProjection();
     }
 
-    // --- S3: la camera vola lungo i cerchi massimi ------------------------------
-    // Accesa sulla scena vuota, una scena S3 la spegne e ne congeda il volo (era
-    // di R3); li' il triangolo del pad la riaccende, con un volo nuovo nello
-    // spazio S3. Tutta avanti, senza virate: la camera resta sul cerchio
-    // massimo di vista (C0^-1 C e' una traslazione lungo z), passa per
-    // l'antipodo del punto di partenza e dopo 2 pi raggi torna dov'era, com'era
-    // (la traslazione di 2 pi e' l'identita'); resta un'isometria; il cursore
-    // T rifa' il volo.
+    // --- FUORI DA UNA SCENA IL TASTO E' SPENTO (scelta dell'utente, 2026-12-04) ---
+    // Dopo NEW, con una superficie fatta col Run o con un preset: niente
+    // scena, niente guida. La accende una scena avviata dal tasto Scene, anche
+    // vuota (si vola nello spazio), e una scena aperta da file (la vista
+    // esterna di H3, sopra, ne apre una); NEW la rispegne.
     {
         pressNew();
+        const bool offAfterNew = !m_mw->m_btnDrive->isEnabled();
         m_mw->m_btnDrive->click();
-        c.throttleUp = true;
-        fly(30);
-        c.throttleUp = false;
-        const bool flew = m_mw->driveRunning() && m_mw->driveOwnsCamera();
+        m_mw->handleDrivePadButton(GamepadButton::Triangle);
+        const bool notStarted = !m_mw->driveRunning() && !m_mw->driveOwnsCamera();
+        m_discardOnPrompt = true;
+        ui->lineX->setPlainText(QStringLiteral("(1 + 0.3*cos(v))*cos(u)"));
+        ui->lineY->setPlainText(QStringLiteral("(1 + 0.3*cos(v))*sin(u)"));
+        ui->lineZ->setPlainText(QStringLiteral("0.3*sin(v)"));
+        wait(300);
+        typeInField(ui->uMinEdit, QStringLiteral("0"));
+        typeInField(ui->uMaxEdit, QStringLiteral("2*pi"));
+        typeInField(ui->vMinEdit, QStringLiteral("0"));
+        typeInField(ui->vMaxEdit, QStringLiteral("2*pi"));
+        if (ui->btnRunParametric->isEnabled()) ui->btnRunParametric->click();
+        wait(800);
+        const bool offAfterRun = !m_mw->isSceneEmpty() && !m_mw->m_btnDrive->isEnabled();
+        const bool offWithPreset = loadSurface(kSphere) && !m_mw->m_btnDrive->isEnabled();
+        pressNew();
+        m_mw->startScene(MainWindow::SceneSpace::Space3D);
+        wait(300);
+        const bool onInEmptyScene = m_mw->sceneStarted() && m_mw->m_btnDrive->isEnabled();
+        pressNew();
+        const bool offAgain = !m_mw->m_btnDrive->isEnabled();
+        m_discardOnPrompt = false;
+        check(offAfterNew && notStarted && offAfterRun && offWithPreset && onInEmptyScene && offAgain,
+              QStringLiteral("fuori da una scena: dopo NEW il tasto DRIVE e' spento (%1) e ne' lui ne' il triangolo del "
+                             "pad accendono la guida (%2); spento anche con la superficie del Run (%3) e con un preset "
+                             "(%4); la scena 3D vuota lo accende (%5), NEW lo rispegne (%6)")
+                  .arg(offAfterNew ? 1 : 0).arg(notStarted ? 1 : 0).arg(offAfterRun ? 1 : 0).arg(offWithPreset ? 1 : 0)
+                  .arg(onInEmptyScene ? 1 : 0).arg(offAgain ? 1 : 0));
+    }
+
+    // --- S3: la camera vola lungo i cerchi massimi ------------------------------
+    // La scena S3 avviata dal tasto Scene, vuota, accende il tasto; il
+    // triangolo del pad accende la guida. Tutta avanti, senza virate: la camera
+    // resta sul cerchio massimo di vista (C0^-1 C e' una traslazione lungo z),
+    // passa per l'antipodo del punto di partenza e dopo 2 pi raggi torna
+    // dov'era, com'era (la traslazione di 2 pi e' l'identita'); resta
+    // un'isometria; il cursore T rifa' il volo.
+    {
+        pressNew();
+        const bool offBefore = !m_mw->m_btnDrive->isEnabled();
         m_discardOnPrompt = true;
         m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
         wait(300);
         m_discardOnPrompt = false;
         const bool s3 = gl->sphericalSpace();
-        const bool released = !m_mw->driveRunning() && !m_mw->driveOwnsCamera() && !gl->m_driveCamera;
         const bool buttonOn = m_mw->m_btnDrive->isEnabled();
         m_mw->handleDrivePadButton(GamepadButton::Triangle);
         const bool padOn = m_mw->driveRunning() && m_mw->driveOwnsCamera() && gl->m_driveCamera;
-        check(flew && s3 && released && buttonOn && padOn,
-              QStringLiteral("S3: la scena spegne la guida e ne congeda il volo di R3 (volato %1, S3 %2, congedato %3); "
-                             "il tasto DRIVE e' acceso (%4) e il triangolo del pad la riaccende (%5)")
-                  .arg(flew ? 1 : 0).arg(s3 ? 1 : 0).arg(released ? 1 : 0).arg(buttonOn ? 1 : 0).arg(padOn ? 1 : 0));
+        check(offBefore && s3 && buttonOn && padOn,
+              QStringLiteral("S3: spento dopo NEW (%1), la scena S3 vuota (%2) accende il tasto DRIVE (%3) e il "
+                             "triangolo del pad la guida (%4)")
+                  .arg(offBefore ? 1 : 0).arg(s3 ? 1 : 0).arg(buttonOn ? 1 : 0).arg(padOn ? 1 : 0));
         if (s3 && padOn) {
             const S3::Matrix c0 = gl->curvedCamera();
             const S3::Vec4 start = c0 * S3::origin();
@@ -586,7 +666,7 @@ void ScenarioTest::runDriveScenarios()
     }
     pressNew();
     check(!m_mw->driveOwnsCamera() && !gl->m_driveCamera, QStringLiteral("NEW: il volo non c'e' piu'"));
-    check(m_mw->m_btnDrive->isEnabled(), QStringLiteral("NEW dopo S3: il tasto DRIVE e' acceso"));
+    check(!m_mw->m_btnDrive->isEnabled(), QStringLiteral("NEW dopo S3: il tasto DRIVE e' spento (schermo vuoto)"));
 
     runDriveFlightFileScenarios();
     runDriveTouchScenarios();
@@ -812,9 +892,9 @@ void ScenarioTest::runDriveCollisionScenarios()
         }
         return false;
     };
-    if (!loadSurface(kSphere)) return;
+    if (!buildDriveScene(kSphere)) return;
     c.collisions = true;
-    const SurfaceObject &sphere = *gl->m_objects.front();
+    const SurfaceObject &sphere = *gl->m_objects[1];
     // A guida spenta la sonda non legge (l'oggetto puo' averne una dalle
     // superfici di prima, con la guida accesa); il suo collider non vale per
     // la sfera: niente urti finche' non rilegge.
@@ -926,11 +1006,11 @@ void ScenarioTest::runDriveCollisionScenarios()
     // --- SENZA COMPUTE SHADER (GLES 3.0 su qualche Android) -------------------
     // La sonda non legge e la camera attraversa la sfera, con gli urti accesi:
     // l'indicatore lo dice, e la legenda non offre il tasto C.
-    if (loadSurface(kSphere)) {
+    if (buildDriveScene(kSphere)) {
         gl->m_driveNoCompute = true;
         auto restoreCompute = qScopeGuard([gl] { gl->m_driveNoCompute = false; });
         c.collisions = true;
-        const SurfaceObject &bare = *gl->m_objects.front();
+        const SurfaceObject &bare = *gl->m_objects[1];
         const int before = bare.driveProbe ? bare.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
         const bool probed = waitProbe(bare, before);
@@ -961,9 +1041,9 @@ void ScenarioTest::runDriveCollisionScenarios()
     // (driveCarry), mai dentro; prima la sfera la scavalcava. Si misura la
     // camera della fisica, l'ultimo passo della traccia: quella mostrata e'
     // interpolata fra gli ultimi due passi e resta indietro di una frazione.
-    if (loadSurface(kSphere)) {
+    if (buildDriveScene(kSphere)) {
         c.collisions = true;
-        const SurfaceObject &fast = *gl->m_objects.front();
+        const SurfaceObject &fast = *gl->m_objects[1];
         m_mw->m_btnDrive->click();
         // La lettura della sfera di prima puo' valere ancora (stesso vertex): basta che sia usabile.
         for (int k = 0; k < 60 && !gl->driveColliderUsable(fast); ++k) {
@@ -1002,8 +1082,8 @@ void ScenarioTest::runDriveCollisionScenarios()
 
     // --- 4D: verso W la proiezione cambia, e la sonda la rilegge -------------
     // Clifford's Torus e' uno script: la sonda nasce anche dal suo vertex.
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"))) {
-        const SurfaceObject &torus = *gl->m_objects.front();
+    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"))) {
+        const SurfaceObject &torus = *gl->m_objects[1];
         const int before4D = torus.driveProbe ? torus.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
         const bool first = waitProbe(torus, before4D);
@@ -1066,8 +1146,8 @@ void ScenarioTest::runDriveCollisionScenarios()
     // raggio del tubo di ogni parte; con piu' tubi, ciascuno col suo blocco.
     for (const QString &rel : { QStringLiteral("surfaces/Parametric/Solid Curves/Single Curves/Trefoil Knot.json"),
                                 QStringLiteral("surfaces/Parametric/Solid Curves/Multi Curves/Borromean Rings.json") }) {
-        if (!loadSurface(rel)) continue;
-        const SurfaceObject &tube = *gl->m_objects.front();
+        if (!buildDriveScene(rel)) continue;
+        const SurfaceObject &tube = *gl->m_objects[1];
         const int before = tube.driveProbe ? tube.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
         const bool arrivedTube = waitProbe(tube, before);
@@ -1115,10 +1195,10 @@ void ScenarioTest::runDriveCollisionScenarios()
     }
 
     // --- IL TAGLIO SULLA GPU: Hopf Tori con A = 2 taglia le mesh oltre la seconda
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json"))) {
+    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json"))) {
         m_mw->ui->aSlider->setValue(200);
         wait(300);
-        const SurfaceObject &hopf = *gl->m_objects.front();
+        const SurfaceObject &hopf = *gl->m_objects[1];
         const int before = hopf.driveProbe ? hopf.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
         const bool arrivedHopf = waitProbe(hopf, before);
@@ -1145,8 +1225,8 @@ void ScenarioTest::runDriveCollisionScenarios()
     }
 
     // --- UN FLUSSO GEODETICO: la mesh custom coi suoi triangoli ---------------
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/R3/Tangent Developable of a Helix.json"))) {
-        const SurfaceObject &flow = *gl->m_objects.front();
+    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/R3/Tangent Developable of a Helix.json"))) {
+        const SurfaceObject &flow = *gl->m_objects[1];
         const int before = flow.driveProbe ? flow.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
         const bool arrivedFlow = waitProbe(flow, before);
@@ -1192,8 +1272,8 @@ void ScenarioTest::runDriveCollisionScenarios()
             wait(17);
         }
     };
-    if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) {
-        const SurfaceObject &ball = *gl->m_objects.front();
+    if (buildDriveScene(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) {
+        const SurfaceObject &ball = *gl->m_objects[1];
         const int before = ball.driveProbe ? ball.driveProbe->arrived : 0;
         gl->update();
         wait(100);
@@ -1265,16 +1345,13 @@ void ScenarioTest::runDriveCollisionScenarios()
     // --- LA SFERA DI DEFAULT DEL RAY MARCHING (a guscio), DA DENTRO ----------
     // Il caso segnalato dall'utente (2026-11-26): dentro la sfera con lo zoom
     // del mouse, poi DRIVE e avanti contro la parete: usciva.
-    {
-        pressNew();
-        m_discardOnPrompt = true;
-        m_mw->ui->tabModeSelector->setCurrentIndex(1);
-        wait(800);
-        m_mw->resetScene(1, /*loadDefaultSurface=*/true);   // la superficie di default, come all'avvio
-        wait(1500);
-        m_discardOnPrompt = false;
-        const SurfaceObject &ball = *gl->m_objects.front();
+    // In una scena 3D, con la sfera del ray marching (la stessa equazione di
+    // quella di default).
+    if (buildDriveScene(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) {
+        const SurfaceObject &ball = *gl->m_objects[1];
         const bool shell = ball.engineMode == SurfaceObject::ModeImplicit && ball.eqImplicitF.contains(QLatin1String("x^2"));
+        m_mw->selectSceneObject(0);   // lo zoom muove la camera con l'ambiente selezionato
+        wait(100);
         const float outside = gl->cameraPlacement().column(3).toVector3D().length();
         gl->zoomCamera(outside - 0.4f);   // la camera a 0.4 dal centro, che guarda il centro
         wait(200);
@@ -1338,8 +1415,8 @@ void ScenarioTest::runDriveCollisionScenarios()
     // dell'utente, 2026-11-28; prima lo si attraversava). Con A = 1 e B = 0.9,
     // all'equatore (z = 0) l'orizzonte sta a sqrt(r+^2 + a^2) = 1.6947 dal
     // centro, r+ = 1 + sqrt(1 - 0.81), e il limite statico a sqrt(4 + 0.81).
-    if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Ergosphere.json"))) {
-        const SurfaceObject &kerr = *gl->m_objects.front();
+    if (buildDriveScene(QStringLiteral("surfaces/Implicit/3D/Ergosphere.json"))) {
+        const SurfaceObject &kerr = *gl->m_objects[1];
         const int before = kerr.driveProbe ? kerr.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
         bool arrivedKerr = waitProbe(kerr, before);
@@ -1391,8 +1468,8 @@ void ScenarioTest::runDriveCollisionScenarios()
         // la texture (non si rileggono col tempo), Pulsing Sphere and Six Tori
         // usa t (si rilegge).
         bool pulsingTime = false;
-        if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Pulsing Sphere and Six Tori.json"))) {
-            const SurfaceObject &pulse = *gl->m_objects.front();
+        if (buildDriveScene(QStringLiteral("surfaces/Implicit/3D/Pulsing Sphere and Six Tori.json"))) {
+            const SurfaceObject &pulse = *gl->m_objects[1];
             m_mw->m_btnDrive->click();
             // La sonda della sua pipeline (l'oggetto puo' averne una della superficie di prima).
             const auto current = [&pulse] {
@@ -1412,8 +1489,8 @@ void ScenarioTest::runDriveCollisionScenarios()
     }
 
     // --- UNA SEZIONE 4D (Cross Sections): verso W cambia la sezione, e la sonda la rilegge
-    if (loadSurface(QStringLiteral("surfaces/Implicit/Cross Sections/Duocylinder.json"))) {
-        const SurfaceObject &duo = *gl->m_objects.front();
+    if (buildDriveScene(QStringLiteral("surfaces/Implicit/Cross Sections/Duocylinder.json"))) {
+        const SurfaceObject &duo = *gl->m_objects[1];
         const int before = duo.driveProbe ? duo.driveProbe->arrived : 0;
         m_mw->m_btnDrive->click();
         const bool first = waitProbe(duo, before);
@@ -1746,18 +1823,22 @@ void ScenarioTest::runDriveCollisionAuditScenarios()
     files.sort();
     m_mw->m_drive->controls().collisions = true;
     QStringList problems;
-    int read = 0, tubes = 0, customs = 0, cuts = 0, implicits = 0, hyperbolic = 0;
+    int read = 0, tubes = 0, customs = 0, cuts = 0, implicits = 0, outside = 0;
     for (const QString &rel : std::as_const(files)) {
-        if (!loadSurface(rel)) {
-            problems << rel + QStringLiteral(": non si carica");
+        // La guida vola solo nelle scene: ogni superficie come oggetto di una
+        // scena 3D o 4D (buildDriveScene). Un ray marching di un'altra
+        // geometria non entra in nessuna delle due.
+        const QString path = shapePath(rel);
+        const LibraryItem *d = m_mw->m_libraryManager.getSurfaceByPath(path);
+        if (d && d->isImplicitMode && !MainWindow::itemGeometry(*d, path).isEmpty()) {
+            ++outside;
             continue;
         }
-        // In H3 la camera non urta ancora: la sonda non gira.
-        if (gl->hyperbolicSpace()) {
-            ++hyperbolic;
+        if (!buildDriveScene(rel)) {
+            problems << rel + QStringLiteral(": non entra in una scena");
             continue;
         }
-        const SurfaceObject &o = *gl->m_objects.front();
+        const SurfaceObject &o = *gl->m_objects[1];
         // Una lettura arrivata (una superficie animata ne chiede una a ogni frame:
         // non si aspetta che non ce ne sia una in corso).
         const auto waitArrival = [&](int before) {
@@ -1816,8 +1897,8 @@ void ScenarioTest::runDriveCollisionAuditScenarios()
     }
     check(problems.isEmpty() && read > 0,
           QStringLiteral("%1 superfici: la sonda legge %2 (implicite %6, tubi %3, mesh custom %4, col taglio %5; "
-                         "in H3, ancora senza urti, %7)%8")
-              .arg(files.size()).arg(read).arg(tubes).arg(customs).arg(cuts).arg(implicits).arg(hyperbolic)
+                         "ray marching di un'altra geometria, fuori dalle scene, %7)%8")
+              .arg(files.size()).arg(read).arg(tubes).arg(customs).arg(cuts).arg(implicits).arg(outside)
               .arg(problems.isEmpty() ? QString() : QStringLiteral("; problemi: ") + problems.join(QStringLiteral("; "))));
     pressNew();
 }
@@ -1894,7 +1975,7 @@ void ScenarioTest::runDriveTouchScenarios()
     const qreal R = CameraDrive::kTouchStickRadius;
     const float kAxis = float((50.0 - 4.0) / (R - 4.0));   // 50 punti dallo stick, zona morta 4
 
-    if (!loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
+    if (!buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
     m_mw->m_driveTouchUiForced = true;
     m_mw->m_btnDrive->click();
     QWidget *overlay = gl->findChild<QWidget *>(QStringLiteral("driveTouchOverlay"));
@@ -2123,8 +2204,9 @@ void ScenarioTest::runDriveFlightFileScenarios()
         return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(o).toJson()) > 0;
     };
 
-    // --- UN RECORD -------------------------------------------------------------
-    if (!loadSurface(kTorus)) return;
+    // --- UNA SCENA 3D (la guida vola solo nelle scene, 2026-12-04) --------------
+    if (!buildDriveScene(kTorus)) return;
+    m_mw->selectSceneObject(0);
     m_mw->m_btnDrive->click();
     struct Shot { float t; QVector3D pos, front; Space4::Matrix curved; };
     std::vector<Shot> shots;
@@ -2144,20 +2226,23 @@ void ScenarioTest::runDriveFlightFileScenarios()
     m_mw->stopDrive();
     const int samples = int(drive->track().size());
     PresetSerializer::MotionRunState run;
-    const QJsonObject rec = m_mw->m_presetSerializer->buildMotionJson(QStringLiteral("Drive Flight"), run, false);
-    const QJsonObject flight = rec.value(QStringLiteral("driveFlight")).toObject();
+    const QJsonObject sceneR3 = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive 3D"), run, false);
+    const QJsonObject envR3 = sceneR3.value(QStringLiteral("environment")).toObject();
+    const QJsonObject flight = envR3.value(QStringLiteral("driveFlight")).toObject();
     const int poses = flight.value(QStringLiteral("poses")).toArray().size();
-    const QString recPath = m_outDir + QStringLiteral("/drive-flight.json");
-    check(rec.value(QStringLiteral("activeMotion")).toString() == QLatin1String("drive") && poses > 1
-              && poses < samples / 2 && writeJson(recPath, rec),
-          QStringLiteral("Save Record: moto \"drive\", il volo sfoltito (%1 pose per %2 campioni, %3 byte)")
+    const QString r3Path = m_outDir + QStringLiteral("/drive-flight-3d-scene.json");
+    check(envR3.value(QStringLiteral("activeMotion")).toString() == QLatin1String("drive")
+              && flight.value(QStringLiteral("space")).toString() == QLatin1String("R3") && poses > 1
+              && poses < samples / 2 && writeJson(r3Path, sceneR3),
+          QStringLiteral("Save della scena 3D: moto \"drive\", il volo sfoltito nel record dell'ambiente (%1 pose per "
+                         "%2 campioni, %3 byte)")
               .arg(poses).arg(samples).arg(text(flight).size()));
-    // Di nuovo aperto, dopo un altro preset.
+    // Di nuovo aperta, dopo un preset.
     if (!loadSurface(kSphere)) return;
-    LibraryManager lm;
-    const LibraryItem item = lm.parseJson(recPath, LibraryType::Motion);
-    m_mw->applyMotionExample(item);
-    const bool replaying = m_mw->driveRunning() && m_mw->driveOwnsCamera() && !item.driveFlight.isEmpty();
+    m_discardOnPrompt = true;
+    const bool r3Loaded = m_mw->loadSceneFile(r3Path);
+    m_discardOnPrompt = false;
+    const bool replaying = r3Loaded && m_mw->driveRunning() && m_mw->driveOwnsCamera() && gl->objectCount() == 2;
     const bool cleanAtLoad = !m_mw->hasUnsavedWork();
     wait(300);   // il volo riparte da solo
     const bool cleanAfter = !m_mw->hasUnsavedWork();
@@ -2167,14 +2252,34 @@ void ScenarioTest::runDriveFlightFileScenarios()
         err = std::max({ err, (camPos() - s.pos).length(), (camFront() - s.front).length() });
     }
     check(replaying && cleanAtLoad && cleanAfter && err < 2e-3f,
-          QStringLiteral("record riaperto: la guida rifa' il volo da sola (%1), scena pulita (%2, %3), il cursore "
+          QStringLiteral("scena 3D riaperta: la guida rifa' il volo da sola (%1), scena pulita (%2, %3), il cursore "
                          "ritrova le pose del volo dal vivo (scarto massimo %4)")
               .arg(replaying).arg(cleanAtLoad).arg(cleanAfter).arg(double(err)));
-    const QJsonObject again = m_mw->m_presetSerializer->buildMotionJson(QStringLiteral("Drive Flight"), run, false)
+    const QJsonObject again = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive 3D"), run, false)
+                                  .value(QStringLiteral("environment")).toObject()
                                   .value(QStringLiteral("driveFlight")).toObject();
-    check(text(again) == text(item.driveFlight),
-          QStringLiteral("Save del record riaperto e non toccato: lo stesso volo del file"));
+    check(text(again) == text(flight), QStringLiteral("Save della scena 3D riaperta e non toccata: lo stesso volo del file"));
     m_mw->stopDrive();
+
+    // --- UN RECORD COL VOLO (di quando la guida volava con una superficie sola) ---
+    // Il volo non si rifa': niente guida, il tasto resta spento.
+    {
+        if (!loadSurface(kTorus)) return;
+        QJsonObject rec = m_mw->m_presetSerializer->buildMotionJson(QStringLiteral("Drive Flight"), run, false);
+        rec[QStringLiteral("driveFlight")] = flight;
+        rec[QStringLiteral("activeMotion")] = QStringLiteral("drive");
+        const QString recPath = m_outDir + QStringLiteral("/drive-flight-record.json");
+        const bool written = writeJson(recPath, rec);
+        if (!loadSurface(kSphere)) return;
+        LibraryManager lm;
+        const LibraryItem item = lm.parseJson(recPath, LibraryType::Motion);
+        m_mw->applyMotionExample(item);
+        wait(300);
+        check(written && !item.driveFlight.isEmpty() && !m_mw->driveRunning() && !m_mw->driveOwnsCamera()
+                  && !m_mw->m_btnDrive->isEnabled(),
+              QStringLiteral("un record col volo: il volo non si rifa', niente guida (accesa %1, volo %2), tasto spento")
+                  .arg(m_mw->driveRunning() ? 1 : 0).arg(m_mw->driveOwnsCamera() ? 1 : 0));
+    }
 
     // --- UNA SCENA H3 ------------------------------------------------------------
     pressNew();
@@ -2370,7 +2475,7 @@ void ScenarioTest::runDrivePadScenarios()
     };
 
     m_lines.append(QStringLiteral("-- il pad in DRIVE --"));
-    if (!loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
+    if (!buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
     pressButton(GamepadButton::Triangle);
     if (!m_mw->driveRunning()) {
         check(false, QStringLiteral("pad: \u25B3 non accende DRIVE"));
@@ -2565,7 +2670,7 @@ void ScenarioTest::runDrivePadScenarios()
     }
 
     // Nel 4D: R1 tenuto va verso W+, L1 verso W-, come X e Z.
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"))) {
+    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"))) {
         pressButton(GamepadButton::Triangle);
         const bool on = m_mw->driveRunning() && m_mw->driveMovesW();
         const float w0 = drive->current().observerW;

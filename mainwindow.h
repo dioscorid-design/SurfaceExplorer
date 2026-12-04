@@ -1200,8 +1200,7 @@ private:
     // prospettiva, e spegnendo si torna li'; -1 se si e' partiti da dentro.
     int m_driveLeftProjection = -1;
     bool driveTouchUi() const;
-    // Si puo' accendere: non in vista 2D (la texture). Il volo conosce R3,
-    // 4D, H3 e S3.
+    // Si puo' accendere: solo in una scena (3D, 4D, H3, S3), non in vista 2D.
     bool driveAvailable() const;
     bool driveRunning() const;
     bool driveOwnsCamera() const;

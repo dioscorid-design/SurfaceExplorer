@@ -351,6 +351,12 @@ private:
     void runDriveControlsWindowScenarios();   // le finestre Help con la guida libera
     void runDriveCollisionScenarios();        // gli urti con le superfici (anche da soli: drive-collision)
     void runDriveCollisionAuditScenarios();   // la sonda degli urti su tutta la libreria (drive-collision-audit)
+    // UNA SUPERFICIE PER LA GUIDA: la guida vola solo nelle scene (scelta
+    // dell'utente, 2026-12-04). Le prove che volavano attorno a una superficie
+    // sola la mettono come oggetto 1 di una scena 3D (4D se il preset ha la P
+    // o un'altra geometria), al centro, scala 1, ferma, con la camera del suo
+    // preset (buildSceneOn); selezionato resta l'oggetto. false se non entra.
+    bool buildDriveScene(const QString &rel);
     // 2.0: la traiettoria del path della camera modellata col mouse (rotazione,
     // Maiuscole verso W, spostamento, rotella, RESET, REC, oggetto
     // selezionato). Da sola: --scenario-only path-reshape.

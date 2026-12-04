@@ -1967,6 +1967,9 @@ void MainWindow::updateMasterButtonState()
         applyEmptySceneGating();   // sgancia il gate e riaccende Steps
         updateRenderState();       // rimette il resto secondo le regole normali
     }
+    // Il tasto DRIVE, acceso solo in una scena (driveAvailable): Run, NEW e
+    // caricamenti, che cambiano la scena, passano tutti da qui.
+    refreshDriveButton();
 
     // AUTO-FIX del tasto del dock Script: in modalita' Sound, se l'audio e'
     // finito da solo il tasto torna su "Run Sound".
