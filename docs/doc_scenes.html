@@ -26,7 +26,7 @@
 <p>Version 2.0 offers four kinds of scene:</p>
             <table cellpadding="6">
                 <tr><th>Scene</th><th>Space</th><th>What it can contain</th></tr>
-                <tr><td><strong>3D</strong></td><td>ordinary space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, Ray Marching Shapes, Cross Sections</td></tr>
+                <tr><td><strong>R&sup3;</strong></td><td>ordinary space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, Ray Marching Shapes, Cross Sections</td></tr>
                 <tr><td><strong>4D</strong></td><td>four-dimensional space</td><td>parametric Shapes of any geometry, with or without the P coordinate</td></tr>
                 <tr><td><strong>H&sup3;</strong></td><td>hyperbolic space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, 3D Ray Marching Shapes</td></tr>
                 <tr><td><strong>S&sup3;</strong></td><td>spherical space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, 3D Ray Marching Shapes</td></tr>
@@ -45,7 +45,7 @@
             <p>Once a scene has started, a plain click on a Shape or a record replaces nothing: a notice reminds you to use Add to Scene. Records are not added: you add their Shape, then give it textures, motions or sound from the Library and the docks.</p>
             <p>Not every Shape fits every space. When it does not, Add to Scene says why:</p>
             <ul>
-                <li><strong>3D</strong>, <strong>H&sup3;</strong> and <strong>S&sup3;</strong> scenes only accept surfaces of R&sup3;: not objects with the P coordinate, also when it comes from a script that returns a <code>vec4</code> with the P field empty, and not Shapes of another geometry (the Library folders named after a geometry other than R&sup3;: H&sup3;, Nil, Sol, S&sup3;, S&sup2;&times;R, H&sup2;&times;R, SL(2,R), S&sup2;&times;S&sup1; and the products of circles). Non-orientables, Multi Meshes, Tubes, Solid Curves and the black holes of the geodesic flows lie in R&sup3; and are accepted when they have no P coordinate. These objects need a 4D scene;</li>
+                <li><strong>R&sup3;</strong>, <strong>H&sup3;</strong> and <strong>S&sup3;</strong> scenes only accept surfaces of R&sup3;: not objects with the P coordinate, also when it comes from a script that returns a <code>vec4</code> with the P field empty, and not Shapes of another geometry (the Library folders named after a geometry other than R&sup3;: H&sup3;, Nil, Sol, S&sup3;, S&sup2;&times;R, H&sup2;&times;R, SL(2,R), S&sup2;&times;S&sup1; and the products of circles). Non-orientables, Multi Meshes, Tubes, Solid Curves and the black holes of the geodesic flows lie in R&sup3; and are accepted when they have no P coordinate. These objects need a 4D scene;</li>
                 <li><strong>H&sup3;</strong> and <strong>S&sup3;</strong> scenes do not accept Cross Sections either: a slice of a 4D shape has no meaning in a curved space;</li>
                 <li>a <strong>4D</strong> scene does not accept Ray Marching Shapes, Cross Sections included.</li>
             </ul>
@@ -124,9 +124,10 @@
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Switching Space: R&sup3;, H&sup3; and S&sup3;</b></p></td></tr></table>
             <p>A started scene can move between flat, hyperbolic and spherical space with its objects inside. Click the button that shows the kind of scene on the status bar (R&sup3;, 4D, H&sup3; or S&sup3;) and choose another space:</p>
             <ul>
-                <li>positions, sizes and paths of the objects stay the same in scene units;</li>
+                <li>positions, sizes and paths of the objects stay the same in scene units; leaving S&sup3;, a position farther than &pi; radii of curvature from the centre of the scene becomes the equivalent one within &pi; radii (in S&sup3; a position is read along the great circle from the centre, which closes after 2&pi; radii): it is the same point of S&sup3;, and in R&sup3; and H&sup3; the object is near the centre instead of far away;</li>
                 <li>the camera keeps its point of view, and so does the opening view that RESET View brings back; a running camera path goes on;</li>
                 <li>the lattice goes with the scene: it stays on, with its settings, as the lattice of the new space;</li>
+                <li>the volume (see below) stays with the scene: it is drawn in R&sup3;, and comes back when the scene returns there;</li>
                 <li>the curvature radius is kept for when you return to H&sup3; or S&sup3;; in S&sup3; the fog, the Cells of the lattice and its Density too, which in S&sup3; says how the cells are divided, not how far the lattice reaches.</li>
             </ul>
             <p>The switch to H&sup3; or S&sup3; is refused, with the reason, when the scene holds an object that the new space would not accept: a Cross Section, or an object from a scene file that does not follow the rules above. A 4D scene stays 4D.</p>
@@ -163,8 +164,11 @@
                 <li>The 4D dock is off: a spherical scene is a three-dimensional space.</li>
             </ul>
 
-            <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>The Lattice in 3D Scenes</b></p></td></tr></table>
+            <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>The Lattice in R&sup3; Scenes</b></p></td></tr></table>
             <p>An R&sup3; scene has the flat twin of the hyperbolic lattice, <strong>Lattice {4,3,4}</strong>: cubes with four of them around every edge, which turn with the scene and fade out towards the edge of the piece that is drawn. Its panel in the Objects dock has the same controls as in H&sup3;, plus <strong>Size</strong>, the edge of the cubes in scene units (from 0.25 to 25). <strong>Density</strong> says how far it reaches from the cube around the camera.</p>
+
+            <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>The Volume of an R&sup3; Scene</b></p></td></tr></table>
+            <p>The space of an R&sup3; scene can be filled with glowing gas, dark dust and stars, as in a nebula: select <strong>Volume</strong> next to Background in the Renderer, then pick <strong>Nebula</strong> or <strong>Corona Glow and Stars</strong> in Library &gt; Textures &gt; Volumes. The volume belongs to the world, like the lattice: flying with DRIVE or along a path, the near clouds and stars pass by faster than the far ones, and the camera can enter the gas. The objects sit inside it, veiled by the gas in front of them. It is saved with the scene, with the environment. Its sliders and its code are described in <a href="doc_rendering.html">Rendering</a>.</p>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Videos and Images of a Scene</b></p></td></tr></table>
             <p><strong>REC</strong> records the scene as you see it, every object with its motions and its sounds. <strong>Image</strong> captures it at any size; the frame shown in the view can be dragged to choose the framing (see <a href="doc_animation.html">Animation &amp; Video</a>).</p>
