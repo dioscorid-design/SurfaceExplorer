@@ -1030,6 +1030,36 @@ public:
 
 
     // ==========================================================
+    // IL VOLUME DELLA SCENA (glwidget_volume.cpp)
+    // ==========================================================
+    // Gas luminoso e polvere che riempiono lo spazio di una scena 3D: un campo
+    // fissato all'ambiente in cui gli oggetti sono immersi. Il codice definisce
+    // vec4 volume(vec3 p): rgb la luce emessa per unita' di lunghezza, a quanto
+    // il gas oscura cio' che sta dietro, per unita' di lunghezza; p e' il punto
+    // della scena diviso Scale. Vuoto = il volume di prova.
+    void setVolumeEnabled(bool on);
+    bool isVolumeEnabled() const { return m_vol.enabled; }
+    void setVolumeCode(const QString &code);
+    QString volumeCode() const { return m_vol.code; }
+    void setVolumeColors(const QColor &c1, const QColor &c2);
+    // La grandezza delle strutture (unita' della scena per unita' di p).
+    void setVolumeScale(float scale);
+    float volumeScale() const { return m_vol.scale; }
+    // Fin dove arriva il gas dalla camera (unita' della scena).
+    void setVolumeReach(float reach);
+    float volumeReach() const { return m_vol.reach; }
+    // Il lato in pixel delle colonne della griglia del gas (qualita').
+    void setVolumeTilePixels(int px);
+    int volumeTilePixels() const { return m_vol.tilePx; }
+    // Il volume si disegna: acceso, in una scena 3D, nella vista 3D, e il suo
+    // codice compila.
+    bool volumeShown() const;
+    // L'errore di compilazione dell'ultimo codice (vuoto se compila).
+    QString volumeError() const { return m_vol.error; }
+    // L'orologio del volume (advanceClocksBy).
+    float volumeTime() const { return m_vol.time; }
+
+    // ==========================================================
     // TEXTURES, SCRIPTS & BACKGROUND
     // ==========================================================
     void loadTextureFromFile(const QString &filename);
@@ -2357,6 +2387,56 @@ private:
     void drawPeelComposite(QRhiCommandBuffer *cb, const QSize &outputSize);
     QRhiShaderResourceBinding peelPrevBinding() const;
     void refreshSurfaceBindings();
+
+    // IL VOLUME DELLA SCENA (glwidget_volume.cpp): lo stato, le risorse e i
+    // tre pezzi del disegno (la griglia del gas, la scena con la profondita'
+    // leggibile, la composizione).
+    struct VolumeState {
+        bool enabled = false;
+        bool failed = false;          // codice che non compila o GPU senza compute: spento
+        bool animating = true;
+        float time = 0.0f;            // il suo orologio (advanceClocksBy)
+        QString code;
+        QString error;
+        QVector3D col1 { 1.0f, 0.62f, 0.35f };
+        QVector3D col2 { 0.35f, 0.23f, 0.6f };
+        float scale = 1.0f;
+        float reach = 40.0f;
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+        int tilePx = 8;
+#else
+        int tilePx = 4;
+#endif
+        QRhiBuffer *ubo = nullptr;
+        QRhiSampler *linear = nullptr;
+        QRhiSampler *nearest = nullptr;
+        QRhiTexture *froxels = nullptr;
+        QSize gridSize;
+        QRhiComputePipeline *compute = nullptr;
+        QRhiShaderResourceBindings *computeSrb = nullptr;
+        QRhiGraphicsPipeline *composite = nullptr;
+        QRhiShaderResourceBindings *compositeSrb = nullptr;
+        QString programsBuiltFor;
+        QRhiTexture *depth = nullptr;
+        QRhiTextureRenderTarget *rtScene = nullptr;
+        QRhiTextureRenderTarget *rtCompose = nullptr;
+        QRhiTextureRenderTarget *rtRest = nullptr;
+        QRhiRenderPassDescriptor *rpScene = nullptr;
+        QRhiRenderPassDescriptor *rpCompose = nullptr;
+        QRhiRenderPassDescriptor *rpRest = nullptr;
+        QRhiTexture *targetsFor = nullptr;
+        QSize targetsSize;
+    };
+    VolumeState m_vol;
+    QString volumeSource(bool compute) const;
+    bool ensureVolumeTargets(const QSize &size);
+    bool ensureVolumeGrid(const QSize &outputSize);
+    // Prima del main pass; false = niente volume in questo fotogramma.
+    bool renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
+                          QRhiResourceUpdateBatch *&updates, const UboData &env);
+    // Dopo gli opachi, dentro il main pass: lo chiude, compone, lo riapre.
+    void composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize);
+    void releaseVolumeResources();
 
 
 

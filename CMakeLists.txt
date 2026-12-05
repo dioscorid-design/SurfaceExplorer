@@ -205,6 +205,7 @@ qt_add_executable(SurfaceExplorer
     glwidget.cpp
     glwidget_object.cpp
     glwidget_drive.cpp
+    glwidget_volume.cpp
     glwidget.h
     surfaceobject.h
     geometrybuilder.cpp
@@ -617,6 +618,7 @@ if((CMAKE_BUILD_TYPE STREQUAL "Debug" OR SE_SELF_TESTS) AND NOT ANDROID AND NOT 
         scenariotest.h
         scenariotest.cpp
         scenariotest_drive.cpp
+        scenariotest_volume.cpp
         imagetest.h
         imagetest.cpp
         testactivity.h

@@ -2314,6 +2314,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("scene-volume")) {
+        runSceneVolumeScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("drive-collision")) {
         runDriveCollisionScenarios();
         finish();
@@ -4193,6 +4198,7 @@ void ScenarioTest::run()
     runSceneSpaceScenarios();
     runSceneH3Scenarios();
     runSceneS3Scenarios();
+    runSceneVolumeScenarios();
     runSceneSwitchScenarios();
     runStatusBarScenarios();
     runDisabledLookScenarios();

@@ -343,6 +343,8 @@ private:
     void runDisabledLookScenarios();
     void runScenePathScenarios();
     void runSceneSeekScenarios();
+    // Il volume della scena (scenariotest_volume.cpp): --scenario-only scene-volume.
+    void runSceneVolumeScenarios();
     // La guida libera (scenariotest_drive.cpp).
     void runDriveScenarios();
     void runDriveFlightFileScenarios();

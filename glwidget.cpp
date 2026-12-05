@@ -2541,9 +2541,13 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         }
     }
 
+    // IL VOLUME DELLA SCENA (glwidget_volume.cpp): la griglia del gas, e il
+    // main pass nel render target con la profondita' leggibile.
+    const bool volumePass = !m_isFlatView && renderVolumeGrid(cb, outputSize, resourceUpdates, objectUbos.front());
+
     // --- RENDER PASS ---
     QColor clearColor = QColor::fromRgbF(m_bgColor.x(), m_bgColor.y(), m_bgColor.z());
-    cb->beginPass(renderTarget(), clearColor, { 1.0f, 0 }, resourceUpdates);
+    cb->beginPass(volumePass ? m_vol.rtScene : renderTarget(), clearColor, { 1.0f, 0 }, resourceUpdates);
 
     if (m_isFlatView) {
         if (m_flatViewTarget == 1 && m_bgPipeline && m_bgVbo) {
@@ -2587,6 +2591,8 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         // e i tubi lontani, allargati e trasparenti, si fondono su cio' che
         // hanno dietro (gli oggetti compresi) invece di bucarlo.
         drawSceneLattice(cb, outputSize);
+        // Il gas sopra cio' che e' opaco; poi il passo riprende per il resto.
+        if (volumePass) composeVolume(cb, outputSize);
         std::vector<SurfaceObject *> byDepth;
         for (const auto &obj : m_objects)
             if (isOnStage(*obj)) byDepth.push_back(obj.get());
@@ -2637,6 +2643,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
 void GLWidget::releaseResources()
 {
     releasePeelResources(true);
+    releaseVolumeResources();
     releaseSceneLattice();
     for (const auto &obj : m_objects) releaseObjectResources(*obj);
     for (RetiredObject &r : m_retiredObjects) {
@@ -8876,6 +8883,7 @@ void GLWidget::advanceClocksBy(float dt) {
     for (const auto &obj : m_objects)
         if (isOnStage(*obj)) advanceObjectClocksBy(*obj, dt);
     if (m_bgAnimating) m_timeBg += dt;
+    if (m_vol.enabled && m_vol.animating) m_vol.time += dt;
 }
 
 bool GLWidget::isOnStage(const SurfaceObject &o) const
