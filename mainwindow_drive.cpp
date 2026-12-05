@@ -156,8 +156,8 @@ void MainWindow::setupDrive()
     connect(m_drive, &CameraDrive::stepped, this, &MainWindow::refreshDriveHud);
     if (m_btnDrive) {
         m_btnDrive->setToolTip(QStringLiteral(
-            "Fly the camera freely through a scene (3D, 4D, H\u00B3 or S\u00B3). "
-            "To fly around a single surface, start a 3D scene and add it. While it is on:\n"
+            "Fly the camera freely through a scene (R\u00B3, 4D, H\u00B3 or S\u00B3). "
+            "To fly around a single surface, start an R\u00B3 scene and add it. While it is on:\n"
             "W / S: speed up / down; the speed stays when you let go (below zero, backwards); Space: brake.\n"
             "A / D or Left / Right: turn; Up / Down: nose up / down; Q / E: roll.\n"
             "R / F: rise / sink; Z / X: toward W (4D: from outside it looks like a zoom). Shift: faster.\n"

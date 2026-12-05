@@ -48,7 +48,7 @@ void MainWindow::setupVolumeControls()
     m_radioVolume = new QRadioButton(QStringLiteral("Volume"), ui->panelBackgroundTarget);
     m_radioVolume->setObjectName(QStringLiteral("radioVolume"));
     m_radioVolume->setToolTip(QStringLiteral(
-        "The volume of the scene: glowing gas and dust that fill the space of a 3D scene. The objects sit inside "
+        "The volume of the scene: glowing gas and dust that fill the space of an R³ scene. The objects sit inside "
         "it: the gas between the camera and an object veils it. Its texture comes from Library > Textures > "
         "Volumes; the colours, the Texture checkbox and the Script dock act on it."));
     ui->horizontalLayoutBackgroundTarget->addWidget(m_radioVolume);

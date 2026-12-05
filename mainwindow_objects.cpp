@@ -664,7 +664,7 @@ bool MainWindow::refuseSceneObjectP(bool givesP, bool fromScript)
     if (k <= 0 || k >= int(m_objectSessions.size()) || m_objectSessions[k].enteredWithP) return false;
     InputValidator::showSceneObjectPError(this,
         sceneSpaceCurved() ? QStringLiteral("This scene is %1, a 3D space").arg(curvedSceneAdjective())
-                           : QStringLiteral("This scene is 3D"),
+                           : QStringLiteral("This scene is R³"),
         fromScript);
     return true;
 }
@@ -672,7 +672,7 @@ bool MainWindow::refuseSceneObjectP(bool givesP, bool fromScript)
 void MainWindow::showSceneSpaceMenu()
 {
     QMenu menu(this);
-    connect(menu.addAction(QStringLiteral("3D")), &QAction::triggered, this,
+    connect(menu.addAction(QStringLiteral("R³")), &QAction::triggered, this,
             [this]() { startScene(SceneSpace::Space3D); });
     connect(menu.addAction(QStringLiteral("4D")), &QAction::triggered, this,
             [this]() { startScene(SceneSpace::Space4D); });
@@ -760,7 +760,7 @@ void MainWindow::showSceneSpaceSwitchMenu()
                                                     "and choose 4D."));
         connect(action, &QAction::triggered, this, [this, space]() { switchSceneSpace(space); });
     };
-    add(QStringLiteral("3D"), SceneSpace::Space3D);
+    add(QStringLiteral("R³"), SceneSpace::Space3D);
     add(QStringLiteral("4D"), SceneSpace::Space4D);
     add(QStringLiteral("H³"), SceneSpace::SpaceH3);
     add(QStringLiteral("S³"), SceneSpace::SpaceS3);
@@ -1082,7 +1082,7 @@ void MainWindow::addShapeToScene(const QString &shapePath)
                  ? QStringLiteral("This shape is defined in hyperbolic space: its picture is already a Poincare ball, "
                                   "not a surface of R³.")
                  : QStringLiteral("This shape is defined in %1 geometry, not in R³.").arg(geometry))
-                + QStringLiteral(" 3D, hyperbolic and spherical scenes only take surfaces of R³: it can be added to a 4D "
+                + QStringLiteral(" R³, hyperbolic and spherical scenes only take surfaces of R³: it can be added to a 4D "
                                  "scene."));
         return;
     }
@@ -1093,7 +1093,7 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     if (scene4D && d->isImplicitMode) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
             QStringLiteral("This scene is 4D: ray marching shapes, cross sections included, can only be "
-                           "added to 3D scenes."));
+                           "added to R³ scenes."));
         return;
     }
     // La P anche di uno script col campo P vuoto (itemHasP): l'avviso lo dice,
@@ -1106,7 +1106,7 @@ void MainWindow::addShapeToScene(const QString &shapePath)
             (sceneSpaceCurved()
                  ? QStringLiteral("This scene is %1, a 3D space: objects with a P coordinate can only "
                                   "be added to 4D scenes.").arg(curvedSceneAdjective())
-                 : QStringLiteral("This scene is 3D: objects with a P coordinate can only be added to 4D scenes."))
+                 : QStringLiteral("This scene is R³: objects with a P coordinate can only be added to 4D scenes."))
                 + fromScript);
         return;
     }
@@ -1576,13 +1576,13 @@ void MainWindow::setupObjectsDock()
     auto *w = new QWidget(m_dockObjects);
     auto *lay = new QVBoxLayout(w);
 
-    auto *help = new QLabel(QStringLiteral("Press NEW, then Scene in the status bar, and choose 3D, 4D, H³ or S³: "
+    auto *help = new QLabel(QStringLiteral("Press NEW, then Scene in the status bar, and choose R³, 4D, H³ or S³: "
                                            "the scene starts empty, with the camera, the background and the "
                                            "sound (in H³ and S³ the environment is the space itself). "
                                            "Add objects to it: right-click a Shape, then Add to Scene, or press Add for an "
                                            "empty object to write with equations or a script. A Fixed object "
                                            "becomes part of the environment, like a torus the scene is built inside. "
-                                           "Click 3D or H³ in the status bar to see the same scene in the other space."), w);
+                                           "Click R³, H³ or S³ in the status bar to see the same scene in another space."), w);
     help->setWordWrap(true);
     lay->addWidget(help);
 
@@ -2048,7 +2048,7 @@ void MainWindow::refreshLatticeControls()
     m_latticeCheck->setToolTip(h3
         ? QStringLiteral("The walls of hyperbolic space: the regular tiling of H³ by cubes whose dihedral angles are "
                          "72 degrees, so that five of them meet around each edge (four in ordinary space). Its size "
-                         "belongs to H³, not to the scene: each edge is 1.62 radii of curvature long. Switching to 3D "
+                         "belongs to H³, not to the scene: each edge is 1.62 radii of curvature long. Switching to R³ "
                          "it becomes the flat lattice, with the same settings.")
         : s3 ? QStringLiteral("The walls of spherical space: a regular tiling of the whole of S³ by equal cells, "
                               "chosen in Cells (the hypercube by default: eight cubes, three around each edge, four in "
@@ -2826,7 +2826,7 @@ void MainWindow::refreshSceneSlot()
         m_btnSceneSpace->setText(space == SceneSpace::SpaceH3   ? QStringLiteral("H³")
                                  : space == SceneSpace::SpaceS3 ? QStringLiteral("S³")
                                  : space == SceneSpace::Space4D ? QStringLiteral("4D")
-                                                                : QStringLiteral("3D"));
+                                                                : QStringLiteral("R³"));
     }
     m_btnObjectSelector->setVisible(started);
 }

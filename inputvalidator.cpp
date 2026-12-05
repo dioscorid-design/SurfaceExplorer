@@ -33,7 +33,7 @@ void InputValidator::showSceneNotice(QWidget* parent, const QString& reason, con
 // Warning: e' un Run fallito (errorCount), e a schermo resta l'applicato.
 void InputValidator::showSceneObjectPError(QWidget* parent, const QString &scene, bool fromScript)
 {
-    notify(parent, QMessageBox::Warning, "P Coordinate in a 3D Scene",
+    notify(parent, QMessageBox::Warning, "P Coordinate in a Scene of R³",
            scene + ": its objects can't have a P coordinate. "
            + (fromScript ? QString("This script gives one, as the fourth component of its vec4: make it 0.0.")
                          : QString("Empty the P field, or write 0."))

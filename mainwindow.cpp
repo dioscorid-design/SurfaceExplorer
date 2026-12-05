@@ -1565,7 +1565,7 @@ void MainWindow::setupStatusBar()
     m_btnSceneSpace->setFlat(true);
     m_btnSceneSpace->setFont(fontBold);
     m_btnSceneSpace->setToolTip(QStringLiteral(
-        "The space of the scene. Click to switch between 3D and H³: the objects keep their positions, sizes "
+        "The space of the scene. Click to switch between R³, H³ and S³: the objects keep their positions, sizes "
         "and paths in scene units, and the camera keeps its viewpoint."));
     m_btnSceneSpace->setVisible(false);
     connect(m_btnSceneSpace, &QPushButton::clicked, this, &MainWindow::showSceneSpaceSwitchMenu);

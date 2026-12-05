@@ -11394,7 +11394,7 @@ void ScenarioTest::runSceneSpaceScenarios()
     m_mw->m_objectList->clear();
     m_mw->m_btnObjectSelector->setText(QString());
     start(Space::Space3D);
-    check(slotShows(QStringLiteral("3D")) && m_mw->isSceneEmpty() && !m_mw->implicitMode()
+    check(slotShows(QStringLiteral("R³")) && m_mw->isSceneEmpty() && !m_mw->implicitMode()
               && m_mw->m_btnObjectSelector->text().startsWith(QStringLiteral("1/1"))
               && m_mw->m_objectList->count() == 1,
           QStringLiteral("NEW e Scene 3D: ambiente vuoto, 3D + selettore + T (%1)")
@@ -11416,7 +11416,7 @@ void ScenarioTest::runSceneSpaceScenarios()
         newScene();
         check(m_mw->implicitMode() && m_mw->isSceneEmpty(), QStringLiteral("NEW in ray marching resta nella sua linguetta"));
         start(space);
-        const QString name = space == Space::Space3D ? QStringLiteral("3D") : QStringLiteral("4D");
+        const QString name = space == Space::Space3D ? QStringLiteral("R³") : QStringLiteral("4D");
         check(!m_mw->implicitMode() && ui->tabModeSelector->currentIndex() == 0 && m_mw->isSceneEmpty()
                   && gl->getEngineMode() == GLWidget::ModeParametric && slotShows(name),
               QStringLiteral("Scene %1 da NEW in ray marching: ambiente vuoto in parametrico").arg(name));
@@ -11467,7 +11467,7 @@ void ScenarioTest::runSceneSpaceScenarios()
     // resta (come gia' in H3). La Shape entra con Add to Scene.
     popups = m_popupsClosed;
     if (!click(kTorus)) return;
-    check(m_popupsClosed > popups && slotShows(QStringLiteral("3D")) && gl->objectCount() == 4
+    check(m_popupsClosed > popups && slotShows(QStringLiteral("R³")) && gl->objectCount() == 4
               && gl->selectedObject() == 0 && m_mw->isSceneEmpty(),
           QStringLiteral("clic su una Shape a scena avviata: avviso, la scena resta com'era"));
     pressNew();
@@ -11587,14 +11587,14 @@ void ScenarioTest::runSceneSpaceScenarios()
     check(gl->objectCount() == 2 && gl->selectedObject() == 0 && !ui->panelEquations->isEnabled(),
           QStringLiteral("riaperta con il suo oggetto, selezionato l'ambiente: equazioni spente"));
     json.remove(QStringLiteral("space"));
-    reopen(json, QStringLiteral("3D"), QStringLiteral("file di prima, ambiente vuoto: dedotta 3D"));
+    reopen(json, QStringLiteral("R³"), QStringLiteral("file di prima, ambiente vuoto: dedotta 3D (nella barra R³)"));
     newScene();
     start(Space::Space3D);
     m_mw->addShapeToScene(spherePath);
     wait(500);
     json = sceneJson();
     check(json.value(QStringLiteral("space")).toString() == QLatin1String("3D"), QStringLiteral("il file dice 3D"));
-    reopen(json, QStringLiteral("3D"), QStringLiteral("scena 3D: riaperta 3D"));
+    reopen(json, QStringLiteral("R³"), QStringLiteral("scena 3D: riaperta 3D (nella barra R³)"));
     newScene();
 
     // NEW CON UN OGGETTO RAY MARCHING SELEZIONATO: la scena vuota, come con
@@ -12056,7 +12056,7 @@ void ScenarioTest::runSceneSwitchScenarios()
         m_mw->switchSceneSpace(Space::Space3D);
         wait(300);
         const auto [mesh, rm] = hyperbolicShaders();
-        check(!gl->hyperbolicSpace() && m_mw->m_sceneSpace == Space::Space3D && spaceShown(QStringLiteral("3D"))
+        check(!gl->hyperbolicSpace() && m_mw->m_sceneSpace == Space::Space3D && spaceShown(QStringLiteral("R³"))
                   && !mesh && !rm,
               QStringLiteral("H3 -> 3D: la scena e' 3D, shader euclidei (mesh %1, ray marching %2)").arg(mesh).arg(rm));
         // Il reticolo e' della scena: resta acceso, ora {4,3,4}, col lato che
