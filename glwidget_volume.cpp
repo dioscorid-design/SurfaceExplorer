@@ -26,6 +26,7 @@
 // detta all'utente). Il volume esiste solo nelle scene 3D (non 4D, H3, S3:
 // quelle verranno dopo, scelta dell'utente).
 #include "glwidget.h"
+#include "tubecurvesampler.h"
 
 #include <QDebug>
 #include <QRegularExpression>
@@ -206,8 +207,8 @@ const char *kCompositeVs =
 
 const char *kCompositeMain =
     "layout(location = 0) out vec4 fragColor;\n"
-    "layout(binding = 1) uniform sampler2D depthTex;\n"
-    "layout(binding = 2) uniform sampler3D froxels;\n"
+    "layout(binding = 1) uniform highp sampler2D depthTex;\n"
+    "layout(binding = 2) uniform highp sampler3D froxels;\n"
     "vec4 vol_gasTo(vec2 uv, float z) {\n"
     "    if (z <= vu.range.x) return vec4(0.0, 0.0, 0.0, 1.0);\n"
     "    float s = min(vol_sliceOf(z), vu.grid.z);\n"
@@ -391,11 +392,12 @@ bool GLWidget::validateVolumeCode(const QString &code, QString *error)
 {
     if (error) error->clear();
     if (!rhi()) return true;   // nessuna GPU ancora: lo dira' il primo fotogramma
-    const QShader cs = bakeShader(volumeSource(true, code).toUtf8(), QShader::ComputeStage);
-    if (!cs.isValid()) {
-        if (error) *error = m_lastCompilationError;
-        return false;
-    }
+    // I compute dalla funzione dei compute (GLSL 430/ES 310 in su, la
+    // precisione di ES): bakeShader chiede anche ES 300 e GLSL 410, che i
+    // compute non hanno, e su Linux (OpenGL) la compilazione falliva
+    // ("ESSL 3.10 required", segnalato dall'utente 2026-12-05).
+    QShader cs;
+    if (!TubeCurveSampler::bakeCompute(rhi(), volumeSource(true, code), &cs, error)) return false;
     // La composizione: col codice dentro se ha le stelle.
     const QShader fs = bakeShader(volumeSource(false, code).toUtf8(), QShader::FragmentStage);
     if (!fs.isValid()) {
@@ -600,9 +602,8 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize)
     if (m_vol.programsBuiltFor == key && m_vol.compute && m_vol.composite) return true;
     dropResource(m_vol.compute);
     dropResource(m_vol.composite);
-    const QShader cs = bakeShader(volumeSource(true, m_vol.code).toUtf8(), QShader::ComputeStage);
-    if (!cs.isValid()) {
-        m_vol.error = m_lastCompilationError;
+    QShader cs;
+    if (!TubeCurveSampler::bakeCompute(rhi(), volumeSource(true, m_vol.code), &cs, &m_vol.error)) {
         qWarning().noquote() << "Volume: il codice non compila:" << m_vol.error;
         m_vol.failed = true;
         return false;
