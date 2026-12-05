@@ -296,6 +296,45 @@ void ScenarioTest::runSceneVolumeScenarios()
         }
     }
 
+    // ORTOGONALE COL VOLUME (scelta dell'utente, 2026-12-05): si taglia al piano
+    // della camera come in prospettiva, cosi' il gas vela tutto cio' che si
+    // vede (prima gli spigoli del reticolo dietro la camera restavano righe
+    // nette sopra le nubi). Il toro dietro la camera: senza volume si vede,
+    // col volume no.
+    {
+        const auto greenPoints = [](const QImage &img) {
+            int n = 0;
+            for (int y = 0; y < img.height(); y += 4)
+                for (int x = 0; x < img.width(); x += 4) {
+                    const QColor c = img.pixelColor(x, y);
+                    if (c.green() > c.red() + 40 && c.green() > c.blue() + 40) ++n;
+                }
+            return n;
+        };
+        gl->setSceneLattice(true);
+        m_mw->refreshLatticeControls();
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        m_mw->updateProjectionButtonText();
+        wait(200);
+        const int front = greenPoints(shot(QStringLiteral("scene-volume-ortho.png")));
+        // La camera oltre il toro, che le resta alle spalle.
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, -3.0f));
+        wait(200);
+        const int behindOn = greenPoints(shot(QStringLiteral("scene-volume-ortho-behind.png")));
+        gl->setVolumeEnabled(false);
+        const int behindOff = greenPoints(shot(QStringLiteral("scene-volume-ortho-behind-off.png")));
+        gl->setVolumeEnabled(true);
+        check(front > 1000 && behindOff > 1000 && behindOn < 50,
+              QStringLiteral("Orthogonal: il toro davanti si vede (%1), dietro la camera senza volume si vede (%2), "
+                             "col volume no (%3)").arg(front).arg(behindOff).arg(behindOn));
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        m_mw->updateProjectionButtonText();
+        gl->setSceneLattice(false);
+        m_mw->refreshLatticeControls();
+        wait(200);
+    }
+
     // NEW: il volume se ne va.
     newScene();
     check(!m_mw->m_scene.volumeEnabled && !gl->isVolumeEnabled() && m_mw->m_scene.volumeCode.isEmpty()

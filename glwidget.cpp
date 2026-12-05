@@ -2188,7 +2188,11 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             // l'ampiezza la risoluzione si dimezza: a camDist=4 si passa da
             // 6.0e-06 a 1.2e-05 unita' per livello su depth a 24 bit. Margine
             // ampio; il ramo prospettico resta invariato.
-            m_projection.ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, -farPlane, farPlane);
+            // COL VOLUME DELLA SCENA si taglia al piano della camera, come in
+            // prospettiva (scelta dell'utente, 2026-12-05): il gas parte da li', e
+            // cio' che stava dietro -- gli spigoli del reticolo -- restava senza
+            // velo, righe nette sopra le nubi (glwidget_volume.cpp).
+            m_projection.ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, volumeShown() ? 0.0f : -farPlane, farPlane);
         } else {
             m_projection.perspective(effectiveCameraFov(), aspect, nearPlane, farPlane);
         }

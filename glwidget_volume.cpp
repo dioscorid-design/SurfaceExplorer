@@ -46,13 +46,13 @@ struct VolumeUbo {
     float sceneFromEye[16];   // occhio -> punto del volume (scena girata indietro, diviso Scale)
     float invProj[16];        // NDC (convenzione GL, prima di clipSpaceCorrMatrix) -> occhio
     float grid[4];            // colonne, righe, fette, verso di y (1 se y sale nel framebuffer)
-    float range[4];           // near, far (Reach), ln(far/near), 1/Scale
-    float view[4];            // larghezza e altezza in pixel, inizio della dissolvenza, apertura del pixel a distanza 1
+    float range[4];           // profondita' della prima e dell'ultima fetta, ln(ultima/prima), 1/Scale
+    float view[4];            // larghezza e altezza in pixel, inizio della dissolvenza, lato di una colonna a distanza 1 (in ortogonale: lato)
     float params[4];          // t, D, E, F
     float params2[4];         // A, B, C, S
     float col1[4];            // i due colori del dock
     float col2[4];
-    float extra[4];           // densita' (cursore Density), angolo di un pixel, libere
+    float extra[4];           // densita' (Density), un pixel (angolo; in ortogonale lato), 1 in ortogonale, libera
 };
 static_assert(sizeof(VolumeUbo) == 256, "VolumeUbo: blocco std140 di 256 byte");
 
@@ -73,7 +73,25 @@ const char *kUboBlock =
 // IL RAGGIO DI UN PUNTO DELLO SCHERMO (uv in 0..1, nel verso del framebuffer):
 // a sul piano near, dir verso il far (dir.z < 0). Prospettiva e ortogonale
 // insieme: sono due punti della proiezione inversa.
+// LE FETTE IN PROFONDITA'. In prospettiva a passo esponenziale dalla camera
+// alla portata; in ORTOGONALE a passo costante, dal piano della camera alla
+// portata. L'ortogonale di solito disegna anche cio' che sta dietro quel piano
+// (near = -far, vedi render()): col gas solo davanti, gli spigoli del reticolo
+// dietro la camera restavano senza velo, righe nette sopra le nubi (segnalato
+// dall'utente, 2026-12-05). Scelta dell'utente: col volume acceso l'ortogonale
+// taglia al piano della camera, come la prospettiva (render(), near = 0), e il
+// gas parte da li'. Le stelle in ortogonale hanno la grandezza in pixel di
+// mondo, non in angolo: i raggi sono paralleli.
 const char *kRayFunc =
+    "bool vol_ortho() { return vu.extra.z > 0.5; }\n"
+    "float vol_depthAt(float s) {\n"
+    "    float f = s / vu.grid.z;\n"
+    "    return vol_ortho() ? mix(vu.range.x, vu.range.y, f) : vu.range.x * exp(vu.range.z * f);\n"
+    "}\n"
+    "float vol_sliceOf(float z) {\n"
+    "    return vol_ortho() ? (z - vu.range.x) / (vu.range.y - vu.range.x) * vu.grid.z\n"
+    "                       : log(max(z, 1e-30) / vu.range.x) / vu.range.z * vu.grid.z;\n"
+    "}\n"
     "void vol_eyeRay(vec2 uv, out vec3 a, out vec3 dir) {\n"
     "    vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
     "    vec4 n = vu.invProj * vec4(ndc, -1.0, 1.0);\n"
@@ -154,14 +172,15 @@ const char *kComputeMain =
     "    float T = 1.0;\n"
     "    float z0 = vu.range.x;\n"
     "    for (int k = 0; k < g.z; ++k) {\n"
-    "        float z1 = vu.range.x * exp(vu.range.z * float(k + 1) / vu.grid.z);\n"
+    "        float z1 = vol_depthAt(float(k + 1));\n"
     "        float zm = 0.5 * (z0 + z1);\n"
     "        vec3 eyeP = a + dir * ((-zm - a.z) / dir.z);\n"
     "        vec3 p = (vu.sceneFromEye * vec4(eyeP, 1.0)).xyz;\n"
     "        float len = (z1 - z0) * alongRay * vu.range.w;\n"
-    "        footprint = max(len, zm * vu.view.w * vu.range.w);\n"
+    "        footprint = max(len, (vol_ortho() ? 1.0 : zm) * vu.view.w * vu.range.w);\n"
     "        vec4 v = volume(p);\n"
-    "        float fade = 1.0 - smoothstep(vu.view.z, vu.range.y, zm);\n"
+    "        float fade = vol_ortho() ? 1.0 - smoothstep(0.7 * vu.range.y, vu.range.y, abs(zm))\n"
+    "                                 : 1.0 - smoothstep(vu.view.z, vu.range.y, zm);\n"
     "        float sigma = max(v.a, 0.0) * fade * vu.extra.x;\n"
     "        vec3 em = max(v.rgb, vec3(0.0)) * fade * vu.extra.x;\n"
     "        float tau = exp(-sigma * len);\n"
@@ -191,7 +210,7 @@ const char *kCompositeMain =
     "layout(binding = 2) uniform sampler3D froxels;\n"
     "vec4 vol_gasTo(vec2 uv, float z) {\n"
     "    if (z <= vu.range.x) return vec4(0.0, 0.0, 0.0, 1.0);\n"
-    "    float s = min(log(z / vu.range.x) / vu.range.z * vu.grid.z, vu.grid.z);\n"
+    "    float s = min(vol_sliceOf(z), vu.grid.z);\n"
     "    vec4 v = texture(froxels, vec3(uv, (max(s, 1.0) - 0.5) / vu.grid.z));\n"
     "    if (s < 1.0) v = mix(vec4(0.0, 0.0, 0.0, 1.0), v, s);\n"
     "    return v;\n"
@@ -211,10 +230,11 @@ const char *kCompositeMain =
     "vec3 vol_stars(vec2 uv, vec3 a, vec3 dir, float zMax) {\n"
     "    float alongRay = length(dir) / max(-dir.z, 1e-6);\n"
     "    float pPerDepth = alongRay * vu.range.w;\n"
-    "    vec3 ro = (vu.sceneFromEye * vec4(a, 1.0)).xyz;\n"
+    "    float zNear = vol_ortho() ? vu.range.x : -a.z;\n"
+    "    vec3 ro = (vu.sceneFromEye * vec4(a + dir * ((-zNear - a.z) / dir.z), 1.0)).xyz;\n"
     "    vec3 rd = normalize(mat3(vu.sceneFromEye) * dir);\n"
-    "    float zNear = -a.z;\n"
-    "    float reach = min(vu.range.y * vu.range.w, 100.0);\n"
+    "    float reach = vol_ortho() ? min((vu.range.y - vu.range.x) * vu.range.w, 150.0)\n"
+    "                              : min(vu.range.y * vu.range.w, 100.0);\n"
     "    float sOpaque = (min(zMax, 1e20) - zNear) * pPerDepth;\n"
     "    float sMax = min(sOpaque + 0.1, reach);\n"
     "    if (sMax <= 0.0) return vec3(0.0);\n"
@@ -235,7 +255,7 @@ const char *kCompositeMain =
     "            float along = dot(w, rd);\n"
     "            if (along > 1e-3 && along < sMax) {\n"
     "                vec3 off = w - rd * along;\n"
-    "                float perPixel = along * pix;\n"
+    "                float perPixel = vol_ortho() ? pix * vu.range.w : along * pix;\n"
     "                float px = length(off) / perPixel;\n"
     "                float size = max(0.75 + 0.5 * sqrt(b), 0.03 * sqrt(b) / perPixel);\n"
     "                float core = exp(-0.5 * px * px / (size * size));\n"
@@ -245,7 +265,9 @@ const char *kCompositeMain =
     "                float spikes = 0.5 * max(b - 1.0, 0.0)\n"
     "                             * (exp(-dy / 0.7 - dx / min(6.0 * size, 0.1 / perPixel))\n"
     "                                + exp(-dx / 0.7 - dy / min(6.0 * size, 0.1 / perPixel)));\n"
-    "                float fade = 1.0 - smoothstep(0.6 * reach, reach, along);\n"
+    "                float fade = vol_ortho()\n"
+    "                    ? 1.0 - smoothstep(0.7 * vu.range.y, vu.range.y, abs(zNear + along / pPerDepth))\n"
+    "                    : 1.0 - smoothstep(0.6 * reach, reach, along);\n"
     "                float T = vol_gasTo(uv, zNear + along / pPerDepth).a;\n"
     "                float seen = smoothstep(along - 0.1, along + 0.1, sOpaque);\n"
     "                light += col * b * (core + halo + spikes) * fade * T * seen;\n"
@@ -650,6 +672,11 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     const float nearZ = std::min(0.02f * m_vol.scale, 0.05f * m_vol.reach);
     const float farZ = std::max(m_vol.reach, nearZ * 2.0f);
     const float tanHalf = std::tan(effectiveCameraFov() * 0.5f * float(M_PI) / 180.0f);
+    // IN ORTOGONALE le fette dal piano della camera (dove render() taglia, col
+    // volume) alla portata, e la mezza altezza della finestra
+    // (m_projection(1,1) = 1 / mezza altezza) per la grandezza dei pixel.
+    const bool ortho = projectionMode == Ortho4D;
+    const float orthoHalfH = std::abs(m_projection(1, 1)) > 1e-12f ? 1.0f / std::abs(m_projection(1, 1)) : 1.0f;
 
     VolumeUbo u;
     std::memset(&u, 0, sizeof(u));
@@ -660,14 +687,14 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.grid[1] = float(m_vol.gridSize.height());
     u.grid[2] = float(kSlices);
     u.grid[3] = rhi()->isYUpInFramebuffer() ? 1.0f : -1.0f;
-    u.range[0] = nearZ;
+    u.range[0] = ortho ? 0.0f : nearZ;
     u.range[1] = farZ;
-    u.range[2] = std::log(farZ / nearZ);
+    u.range[2] = ortho ? 0.0f : std::log(farZ / nearZ);
     u.range[3] = 1.0f / m_vol.scale;
     u.view[0] = float(outputSize.width());
     u.view[1] = float(outputSize.height());
     u.view[2] = 0.7f * farZ;
-    u.view[3] = 2.0f * tanHalf / float(std::max(1, m_vol.gridSize.height()));
+    u.view[3] = 2.0f * (ortho ? orthoHalfH : tanHalf) / float(std::max(1, m_vol.gridSize.height()));
     // I cursori dell'ambiente, come lo sfondo.
     u.params[0] = kClockOrigin + m_vol.time;
     u.params[1] = env.mathParams2.x();
@@ -680,7 +707,8 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.col1[0] = m_vol.col1.x(); u.col1[1] = m_vol.col1.y(); u.col1[2] = m_vol.col1.z();
     u.col2[0] = m_vol.col2.x(); u.col2[1] = m_vol.col2.y(); u.col2[2] = m_vol.col2.z();
     u.extra[0] = m_vol.density;
-    u.extra[1] = 2.0f * tanHalf / float(std::max(1, outputSize.height()));   // l'angolo di un pixel (stelle)
+    u.extra[1] = 2.0f * (ortho ? orthoHalfH : tanHalf) / float(std::max(1, outputSize.height()));   // un pixel (stelle)
+    u.extra[2] = ortho ? 1.0f : 0.0f;
     if (!updates) updates = rhi()->nextResourceUpdateBatch();
     updates->updateDynamicBuffer(m_vol.ubo, 0, sizeof(u), &u);
 

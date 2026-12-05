@@ -90,6 +90,7 @@ float star(vec3 cell, out vec3 pos, out vec3 color) {
     color = vec3(1.0);
     return 1.0;
 }</pre>
+            <p>In <strong>Orthogonal</strong>, with the volume on, what lies behind the camera is not drawn, as in Perspective: the gas starts at the camera and veils everything that can be seen. (Without a volume, Orthogonal also shows what is behind the camera, so that a camera inside an object does not cut it.)</p>
             <p>Keep the stars at least 0.15 away from the faces of their cube: their glow is drawn only along the rays that cross it. Save Texture with Volume selected writes a volume texture; the scene saves the volume with the environment.</p>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Procedural Textures (GLSL)</b></p></td></tr></table>
