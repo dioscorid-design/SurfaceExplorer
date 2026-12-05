@@ -12633,6 +12633,74 @@ void ScenarioTest::runSceneSwitchScenarios()
         }
     }
     pressNew();
+    runSceneSwitchS3FarObjectScenario();
+}
+
+// UN OGGETTO LONTANO IN S3 (segnalato dall'utente, 2026-12-05): in S3 la
+// posizione si legge lungo la geodetica dal centro, che si richiude dopo 2 pi
+// raggi: la scena dell'utente (raggio 4) aveva l'oggetto a (-98, -0.4, -100),
+// vicino in S3. Passando a 3D quei numeri erano un punto a 140 unita' e
+// l'oggetto spariva. Ora la posizione, uscendo da S3, si riporta al punto
+// equivalente piu' vicino al centro: lo stesso punto e lo stesso orientamento
+// di S3, ed entro pi raggi (la correzione chiesta dall'utente: "resettare le
+// coordinate nel passaggio da S3 a R3").
+void ScenarioTest::runSceneSwitchS3FarObjectScenario()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    using Space = MainWindow::SceneSpace;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Cambio di spazio S3 -> 3D con un oggetto spostato lontano in S3 =="));
+    const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
+    m_discardOnPrompt = true;
+    m_mw->onNewSceneClicked();
+    wait(300);
+    m_discardOnPrompt = false;
+    m_mw->startScene(Space::SpaceS3);
+    wait(300);
+    const QString torusPath = shapePath(kTorus);
+    if (torusPath.isEmpty()) { check(false, QStringLiteral("toro non trovato")); return; }
+    m_mw->addShapeToScene(torusPath);
+    wait(500);
+    if (gl->objectCount() != 2) { check(false, QStringLiteral("il toro non entra nella scena S3")); return; }
+    m_mw->selectSceneObject(1);
+    wait(100);
+    const double R = gl->curvatureRadius();
+    const QVector3D far(-98.0981674f, -0.4353746f, -100.0f);
+    gl->setObjectPosition(far);
+    m_mw->refreshObjectsUi();
+    wait(300);
+    const Space4::Vec4 pointS3 = gl->curvedObjectPlacement(1) * Curved::Space::origin();
+    m_mw->switchSceneSpace(Space::Space3D);
+    wait(400);
+    m_mw->selectSceneObject(1);
+    const QVector3D pos = gl->objectPosition();
+    // Lo stesso punto di S3: la posizione nuova, riletta come in S3, col raggio di prima.
+    const QVector3D c = pos / float(R);
+    const Space4::Vec4 back = S3::translation({ c.x(), c.y(), c.z() }) * S3::origin();
+    const double same = std::abs(back.x - pointS3.x) + std::abs(back.y - pointS3.y)
+                        + std::abs(back.z - pointS3.z) + std::abs(back.w - pointS3.w);
+    check(double(pos.length()) <= M_PI * R + 1e-3 && same < 1e-4,
+          QStringLiteral("S3 -> 3D: la posizione (%1, %2, %3) diventa quella equivalente entro pi raggi (%4, %5, %6), "
+                         "lo stesso punto di S3 (scarto %7)")
+              .arg(far.x()).arg(far.y()).arg(far.z()).arg(pos.x()).arg(pos.y()).arg(pos.z()).arg(same, 0, 'g', 3));
+    // Un oggetto entro pi raggi non cambia: andata e ritorno 3D -> S3 -> 3D.
+    {
+        const QVector3D near(2.0f, -1.0f, 3.0f);
+        gl->setObjectPosition(near);
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        m_mw->switchSceneSpace(Space::Space3D);
+        wait(300);
+        m_mw->selectSceneObject(1);
+        check((gl->objectPosition() - near).length() < 1e-4f,
+              QStringLiteral("3D -> S3 -> 3D: un oggetto entro pi raggi resta dov'era (%1, %2, %3)")
+                  .arg(gl->objectPosition().x()).arg(gl->objectPosition().y()).arg(gl->objectPosition().z()));
+    }
+    gl->grabFramebuffer().save(m_outDir + QStringLiteral("/scene-switch-s3-far-object-3d.png"));
+    m_discardOnPrompt = true;
+    m_mw->onNewSceneClicked();
+    wait(300);
+    m_discardOnPrompt = false;
 }
 
 // LA SCENA IN S3 (richiesta dell'utente, 2026-11-30): come H3 visto da dentro,

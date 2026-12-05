@@ -875,6 +875,9 @@ void MainWindow::switchSceneSpace(SceneSpace space)
         writeCurvedSpaceState(state);
         (from == SceneSpace::SpaceS3 ? m_s3SceneMemory : m_h3SceneMemory) = state;
     }
+    // Da S3 gli oggetti tornano alla posizione equivalente piu' vicina al
+    // centro: lo stesso punto, coi numeri che valgono anche in 3D e in H3.
+    if (from == SceneSpace::SpaceS3) gl->wrapSphericalObjectPositions();
     // IL RETICOLO E' DELLA SCENA (decisione dell'utente, 2026-11-16):
     // setSceneSpace non lo tocca, e acceso, densita', spessore e colore
     // passano allo spazio nuovo, {4,3,5} in H3, quello scelto in S3 e {4,3,4}

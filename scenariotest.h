@@ -339,6 +339,7 @@ private:
     // shader, camera, stato di H3, rifiuti, path, Save). Da sola:
     // --scenario-only scene-switch.
     void runSceneSwitchScenarios();
+    void runSceneSwitchS3FarObjectScenario();   // un oggetto lontano in S3, poi 3D (in coda a scene-switch)
     void runStatusBarScenarios();
     void runDisabledLookScenarios();
     void runScenePathScenarios();

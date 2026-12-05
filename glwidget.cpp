@@ -6528,6 +6528,30 @@ QQuaternion GLWidget::placementRotation(const SurfaceObject &o) const
     return q;
 }
 
+// La traslazione di S3 (S3::translation) e' periodica di 2 pi lungo la sua
+// direzione: d u e (d - 2 pi R k) u danno lo stesso punto e lo stesso
+// orientamento. Si sceglie il k che porta entro pi R; la posizione propria
+// cambia della differenza (la parte del path resta la sua). Segnalato
+// dall'utente (2026-12-05): una scena S3 col raggio 4 e l'oggetto a (-98,
+// -0.4, -100), vicino in S3; passando a 3D spariva, a 140 unita'. Sua la
+// correzione: "resettare le coordinate nel passaggio da S3 a R3". (Il destro
+// in S3 scrive gia' la posizione entro pi raggi, logAtOrigin.)
+void GLWidget::wrapSphericalObjectPositions()
+{
+    if (!m_spherical) return;
+    const double R = curvatureRadius();
+    const double period = 2.0 * M_PI * R;
+    for (size_t k = 1; k < m_objects.size(); ++k) {
+        SurfaceObject &o = *m_objects[k];
+        const QVector3D eff = effectivePosition(o);
+        const double d = double(eff.length());
+        if (d <= M_PI * R) continue;
+        const double w = d - period * std::round(d / period);
+        o.position += eff * float(w / d) - eff;
+    }
+    update();
+}
+
 Space4::Matrix GLWidget::curvedObjectPlacement(int index)
 {
     if (index < 0 || index >= int(m_objects.size())) return Space4::Matrix::identity();
