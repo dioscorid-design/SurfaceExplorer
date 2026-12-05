@@ -224,6 +224,10 @@ void ScenarioTest::runSceneVolumeScenarios()
               && gl->isVolumeAnimating(),
           QStringLiteral("load della scena: il volume torna, acceso, animato, coi suoi cursori e colori"));
     check(!m_mw->hasUnsavedWork(), QStringLiteral("scena appena aperta: niente lavoro da salvare"));
+    // La scena riaperta senza il volume, per confronto con le immagini col volume.
+    gl->setVolumeEnabled(false);
+    shot(QStringLiteral("scene-volume-reloaded-off.png"));
+    gl->setVolumeEnabled(true);
     // Un cursore del volume: lavoro da salvare.
     m_mw->m_volumeDensitySlider->setValue(150);
     wait(100);
@@ -247,6 +251,50 @@ void ScenarioTest::runSceneVolumeScenarios()
     wait(300);
     check(radio->isVisibleTo(ui->panelBackgroundTarget) && gl->volumeShown(),
           QStringLiteral("di nuovo 3D: il radio torna e il volume si rivede"));
+
+    // LE TEXTURE DELLA LIBRARY (Textures > Volumes): scelte col Volume, e
+    // rifiutate da un altro bersaglio.
+    {
+        const auto volumeIndex = [this](const QString &name) {
+            const QList<LibraryItem> &all = m_mw->m_libraryManager.m_textures;
+            for (int i = 0; i < all.size(); ++i)
+                if (all[i].isVolume && all[i].name == name) return i;
+            return -1;
+        };
+        const int nebula = volumeIndex(QStringLiteral("Nebula"));
+        const int corona = volumeIndex(QStringLiteral("Corona Glow and Stars"));
+        check(nebula >= 0 && corona >= 0,
+              QStringLiteral("in Library > Textures > Volumes: Nebula e Corona Glow and Stars"));
+        if (nebula >= 0 && corona >= 0) {
+            ui->radioBackground->click();
+            wait(200);
+            m_lastPopup.clear();
+            const QString bgBefore = m_mw->m_scene.bgTextureCode;
+            m_mw->handleTextureSelection(nebula);
+            wait(300);
+            check(m_lastPopup.contains(QLatin1String("Volume textures fill the space")) && m_mw->m_scene.bgTextureCode == bgBefore,
+                  QStringLiteral("Nebula col bersaglio Background: rifiutata, lo sfondo resta (%1)").arg(m_lastPopup));
+            radio->click();
+            wait(200);
+            for (int idx : { nebula, corona }) {
+                const LibraryItem item = m_mw->m_libraryManager.getTexture(idx);
+                m_mw->handleTextureSelection(idx);
+                wait(600);
+                const QString name = item.name;
+                check(m_mw->m_scene.volumeEnabled && m_mw->m_scene.volumeLibName == name
+                          && m_mw->m_scene.volumeCode == item.scriptCode && gl->volumeShown()
+                          && gl->volumeError().isEmpty() && m_mw->m_scene.volumeCol1 == QColor(item.color1),
+                      QStringLiteral("%1 col Volume: nel volume, coi suoi colori, compila (%2)").arg(name, gl->volumeError()));
+                const QString file = QStringLiteral("scene-volume-%1").arg(name.toLower().replace(QLatin1Char(' '), QLatin1Char('-')));
+                shot(file + QStringLiteral(".png"));
+                m_lines.append(QStringLiteral("   %1: %2 ms per fotogramma").arg(name).arg(frameMs(10), 0, 'f', 1));
+                // Dentro: la camera vola verso il centro della scena.
+                gl->setCameraPos(QVector3D(0.0f, 0.0f, 1.2f));
+                shot(file + QStringLiteral("-inside.png"));
+                gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+            }
+        }
+    }
 
     // NEW: il volume se ne va.
     newScene();

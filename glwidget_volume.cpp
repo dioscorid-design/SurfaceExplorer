@@ -52,7 +52,7 @@ struct VolumeUbo {
     float params2[4];         // A, B, C, S
     float col1[4];            // i due colori del dock
     float col2[4];
-    float extra[4];           // densita' (cursore Density), libere
+    float extra[4];           // densita' (cursore Density), angolo di un pixel, libere
 };
 static_assert(sizeof(VolumeUbo) == 256, "VolumeUbo: blocco std140 di 256 byte");
 
@@ -196,6 +196,69 @@ const char *kCompositeMain =
     "    if (s < 1.0) v = mix(vec4(0.0, 0.0, 0.0, 1.0), v, s);\n"
     "    return v;\n"
     "}\n"
+    "#ifdef HAS_STARS\n"
+    // LE STELLE: lungo il raggio del pixel, cella per cella (le celle intere di
+    // p, Amanatides-Woo), fino all'opaco o alla portata delle stelle. In ogni
+    // cella la stella del codice (star): un punto di luce di qualche pixel,
+    // una sfera se la camera le va vicino, coi raggi di diffrazione se e'
+    // brillante; velata dal gas che ha davanti. Alone e raggi restano entro
+    // pochi centesimi di p dalla stella (le celle ne lasciano 0.15 di
+    // margine: oltre la faccia della cella non si disegnerebbero), e la
+    // stella sfuma in 0.1 attorno alla profondita' dell'opaco: una stella a
+    // filo di una superficie, col taglio netto, dava un lembo d'alone col
+    // bordo sulla linea in cui la superficie passa alla sua distanza. Calcolate per pixel, non
+    // campionate a passi: nitide a ogni risoluzione, senza sfarfallio.
+    "vec3 vol_stars(vec2 uv, vec3 a, vec3 dir, float zMax) {\n"
+    "    float alongRay = length(dir) / max(-dir.z, 1e-6);\n"
+    "    float pPerDepth = alongRay * vu.range.w;\n"
+    "    vec3 ro = (vu.sceneFromEye * vec4(a, 1.0)).xyz;\n"
+    "    vec3 rd = normalize(mat3(vu.sceneFromEye) * dir);\n"
+    "    float zNear = -a.z;\n"
+    "    float reach = min(vu.range.y * vu.range.w, 100.0);\n"
+    "    float sOpaque = (min(zMax, 1e20) - zNear) * pPerDepth;\n"
+    "    float sMax = min(sOpaque + 0.1, reach);\n"
+    "    if (sMax <= 0.0) return vec3(0.0);\n"
+    "    float pix = vu.extra.y;\n"
+    "    vec3 right = normalize(mat3(vu.sceneFromEye) * vec3(1.0, 0.0, 0.0));\n"
+    "    vec3 up = normalize(mat3(vu.sceneFromEye) * vec3(0.0, 1.0, 0.0));\n"
+    "    vec3 cell = floor(ro);\n"
+    "    vec3 st = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);\n"
+    "    vec3 tDelta = 1.0 / max(abs(rd), vec3(1e-6));\n"
+    "    vec3 tMax = (st * (cell - ro) + st * 0.5 + 0.5) * tDelta;\n"
+    "    vec3 light = vec3(0.0);\n"
+    "    for (int i = 0; i < 160; ++i) {\n"
+    "        vec3 pos = vec3(0.5);\n"
+    "        vec3 col = vec3(1.0);\n"
+    "        float b = star(cell, pos, col);\n"
+    "        if (b > 0.0) {\n"
+    "            vec3 w = cell + clamp(pos, 0.0, 1.0) - ro;\n"
+    "            float along = dot(w, rd);\n"
+    "            if (along > 1e-3 && along < sMax) {\n"
+    "                vec3 off = w - rd * along;\n"
+    "                float perPixel = along * pix;\n"
+    "                float px = length(off) / perPixel;\n"
+    "                float size = max(0.75 + 0.5 * sqrt(b), 0.03 * sqrt(b) / perPixel);\n"
+    "                float core = exp(-0.5 * px * px / (size * size));\n"
+    "                float halo = 0.12 * exp(-px / min(2.5 * size, 0.04 / perPixel));\n"
+    "                float dx = abs(dot(off, right)) / perPixel;\n"
+    "                float dy = abs(dot(off, up)) / perPixel;\n"
+    "                float spikes = 0.5 * max(b - 1.0, 0.0)\n"
+    "                             * (exp(-dy / 0.7 - dx / min(6.0 * size, 0.1 / perPixel))\n"
+    "                                + exp(-dx / 0.7 - dy / min(6.0 * size, 0.1 / perPixel)));\n"
+    "                float fade = 1.0 - smoothstep(0.6 * reach, reach, along);\n"
+    "                float T = vol_gasTo(uv, zNear + along / pPerDepth).a;\n"
+    "                float seen = smoothstep(along - 0.1, along + 0.1, sOpaque);\n"
+    "                light += col * b * (core + halo + spikes) * fade * T * seen;\n"
+    "            }\n"
+    "        }\n"
+    "        if (min(tMax.x, min(tMax.y, tMax.z)) > sMax) break;\n"
+    "        if (tMax.x < tMax.y && tMax.x < tMax.z) { tMax.x += tDelta.x; cell.x += st.x; }\n"
+    "        else if (tMax.y < tMax.z) { tMax.y += tDelta.y; cell.y += st.y; }\n"
+    "        else { tMax.z += tDelta.z; cell.z += st.z; }\n"
+    "    }\n"
+    "    return light;\n"
+    "}\n"
+    "#endif\n"
     "void main() {\n"
     "    vec2 uv = gl_FragCoord.xy / vu.view.xy;\n"
     "    float d = texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r;\n"
@@ -206,7 +269,14 @@ const char *kCompositeMain =
     "        z = -e.z / e.w;\n"
     "    }\n"
     "    vec4 gas = vol_gasTo(uv, z);\n"
-    "    fragColor = vec4(gas.rgb, gas.a);\n"
+    "    vec3 col = gas.rgb;\n"
+    "#ifdef HAS_STARS\n"
+    "    vol_setGlobals();\n"
+    "    vec3 a, dir;\n"
+    "    vol_eyeRay(uv, a, dir);\n"
+    "    col += vol_stars(uv, a, dir, z);\n"
+    "#endif\n"
+    "    fragColor = vec4(col, gas.a);\n"
     "}\n";
 
 template <typename T>
@@ -304,6 +374,12 @@ bool GLWidget::validateVolumeCode(const QString &code, QString *error)
         if (error) *error = m_lastCompilationError;
         return false;
     }
+    // La composizione: col codice dentro se ha le stelle.
+    const QShader fs = bakeShader(volumeSource(false, code).toUtf8(), QShader::FragmentStage);
+    if (!fs.isValid()) {
+        if (error) *error = m_lastCompilationError;
+        return false;
+    }
     return true;
 }
 
@@ -324,6 +400,14 @@ QString GLWidget::volumeSource(bool compute, const QString &userCode) const
         src += QStringLiteral("// ---- il codice del volume ----\n") + code + QStringLiteral("\n// ----\n");
         src += QString::fromLatin1(kComputeMain);
     } else {
+        // Le stelle, se il codice le da' (float star(vec3 cell, out vec3 pos,
+        // out vec3 color)): la composizione ha anche il codice.
+        static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
+        if (code.contains(starRe)) {
+            src += QStringLiteral("#define HAS_STARS 1\n");
+            src += QString::fromLatin1(kPrelude);
+            src += QStringLiteral("// ---- il codice del volume ----\n") + code + QStringLiteral("\n// ----\n");
+        }
         src += QString::fromLatin1(kCompositeMain);
     }
     return src;
@@ -596,6 +680,7 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.col1[0] = m_vol.col1.x(); u.col1[1] = m_vol.col1.y(); u.col1[2] = m_vol.col1.z();
     u.col2[0] = m_vol.col2.x(); u.col2[1] = m_vol.col2.y(); u.col2[2] = m_vol.col2.z();
     u.extra[0] = m_vol.density;
+    u.extra[1] = 2.0f * tanHalf / float(std::max(1, outputSize.height()));   // l'angolo di un pixel (stelle)
     if (!updates) updates = rhi()->nextResourceUpdateBatch();
     updates->updateDynamicBuffer(m_vol.ubo, 0, sizeof(u), &u);
 
