@@ -199,12 +199,15 @@ void MainWindow::setEditTarget(EditTarget target)
     // fatta (la fa chi chiama). Dal gestore del clic sono gia' giusti.
     QAbstractButton *shown = bg ? static_cast<QAbstractButton*>(ui->radioBackground)
                            : target == EditTarget::Border ? static_cast<QAbstractButton*>(ui->radioBorder)
+                           : target == EditTarget::Volume && m_radioVolume ? static_cast<QAbstractButton*>(m_radioVolume)
                                                           : static_cast<QAbstractButton*>(ui->radioSurface);
     if (!shown->isChecked()) {
         const QSignalBlocker bBg(ui->radioBackground), bSurf(ui->radioSurface),
-                             bBorder(ui->radioBorder);
+                             bBorder(ui->radioBorder), bVolume(m_radioVolume);
         shown->setChecked(true);
     }
+    // Col Volume i suoi cursori al posto della forma dello sfondo.
+    refreshVolumeControls();
     // Lo spessore del bordo si regola solo col bersaglio Border.
     const bool border = (target == EditTarget::Border);
     if (ui->lblBorderThickness)   ui->lblBorderThickness->setEnabled(border);
@@ -222,6 +225,7 @@ void MainWindow::setEditTarget(EditTarget target)
 MainWindow::ScriptSlot MainWindow::targetTextureSlot() const
 {
     if (editingBackground()) return SlotBackgroundTexture;
+    if (editingVolume()) return SlotVolumeTexture;
     if (editingBorder()) return SlotBorderTexture;
     if (ui->glWidget && ui->glWidget->activeMeshPart() >= 0) return SlotMeshTexture;
     return SlotSurfaceTexture;
@@ -278,6 +282,7 @@ QString MainWindow::scriptText(ScriptSlot slot) const
     case SlotMeshTexture:       syncMeshTextureSlot(); return m_meshTextureScriptText;
     case SlotBorderTexture:     syncBorderTextureSlot(); return m_borderTextureScriptText;
     case SlotBackgroundTexture: return m_scene.bgTextureScriptText;
+    case SlotVolumeTexture:     return m_scene.volumeScriptText;
     case SlotSound:             return m_scene.soundScriptText;
     case SlotNone:              break;
     }
@@ -292,6 +297,7 @@ QString MainWindow::appliedScriptText(ScriptSlot slot) const
     case SlotMeshTexture:       syncMeshTextureSlot(); return m_meshTextureScriptBase;
     case SlotBorderTexture:     syncBorderTextureSlot(); return m_borderTextureScriptBase;
     case SlotBackgroundTexture: return m_scene.bgTextureCode;
+    case SlotVolumeTexture:     return m_scene.volumeCode;
     // Il suono non ha un "applicato" distinto: si suona cio' che e' scritto.
     case SlotSound:             return m_scene.soundScriptText;
     case SlotNone:              break;
@@ -307,6 +313,7 @@ void MainWindow::setScriptText(ScriptSlot slot, const QString &text)
     case SlotMeshTexture:       syncMeshTextureSlot(); m_meshTextureScriptText = text; break;
     case SlotBorderTexture:     syncBorderTextureSlot(); m_borderTextureScriptText = text; break;
     case SlotBackgroundTexture: m_scene.bgTextureScriptText = text; break;
+    case SlotVolumeTexture:     m_scene.volumeScriptText = text; break;
     case SlotSound:             m_scene.soundScriptText = text; break;
     case SlotNone:              return;
     }
@@ -772,6 +779,22 @@ MainWindow::SceneState MainWindow::defaultScene(int index, bool loadDefaultSurfa
     s.surfaceTextureCode.clear();
     s.bgTextureScriptText.clear();          // forgetBackgroundTexture, in entrambi i modi
     s.bgTextureCode.clear();
+    // Il volume della scena: spento e vuoto, coi cursori di default.
+    {
+        const SceneState none;
+        s.volumeEnabled = none.volumeEnabled;
+        s.volumeScriptText.clear();
+        s.volumeCode.clear();
+        s.volumeLibName.clear();
+        s.volumeCol1 = none.volumeCol1;
+        s.volumeCol2 = none.volumeCol2;
+        s.volumeScale = none.volumeScale;
+        s.volumeReach = none.volumeReach;
+        s.volumeDensity = none.volumeDensity;
+        s.volumeQuality = none.volumeQuality;
+        s.volumeHintText.clear();
+        s.volumeHintSeconds = none.volumeHintSeconds;
+    }
     s.textureLibName.clear();
     s.bgTextureLibName.clear();
     s.soundLibName.clear();
@@ -886,6 +909,20 @@ void MainWindow::assignSceneTexts(const SceneState &s)
     m_scene.textureLibName = s.textureLibName;
     m_scene.bgTextureLibName = s.bgTextureLibName;
     m_scene.soundLibName = s.soundLibName;
+    // Il volume della scena, e il motore che lo disegna.
+    setScriptText(SlotVolumeTexture, s.volumeScriptText);
+    m_scene.volumeEnabled = s.volumeEnabled;
+    m_scene.volumeCode = s.volumeCode;
+    m_scene.volumeLibName = s.volumeLibName;
+    m_scene.volumeCol1 = s.volumeCol1;
+    m_scene.volumeCol2 = s.volumeCol2;
+    m_scene.volumeScale = s.volumeScale;
+    m_scene.volumeReach = s.volumeReach;
+    m_scene.volumeDensity = s.volumeDensity;
+    m_scene.volumeQuality = s.volumeQuality;
+    m_scene.volumeHintText = s.volumeHintText;
+    m_scene.volumeHintSeconds = s.volumeHintSeconds;
+    syncVolumeToEngine();
 
     m_scene.lim = s.lim;
     m_scene.path = s.path;
@@ -945,6 +982,9 @@ void MainWindow::textureTextsFromItem(const LibraryItem &d, bool isRecord,
     // Sfondo spento: niente codice e niente ancora (forgetBackgroundTexture).
     s->bgTextureLibName = d.bgTextureEnabled ? d.bgLibName : QString();
     s->soundLibName = d.soundLibName;
+    // Il volume della scena: quello del record (dell'ambiente di una scena),
+    // o nessuno.
+    volumeFromJson(d.volume, s);
 }
 
 void MainWindow::choicesFromItem(const LibraryItem &d, SceneState *s)

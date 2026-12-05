@@ -358,7 +358,7 @@ void MainWindow::runReset(bool askWhenBoth)
     // RESET di uno sfondo che si muove: animato (Motions ne azzera
     // l'orologio) o a cielo (View ne rimette la direzione).
     if (isWholeSceneEmpty()
-        && !masterActivity().bgAvailable
+        && !masterActivity().bgAvailable && !masterActivity().volAvailable
         && !(ui->glWidget->isBackgroundTextureEnabled()
              && ui->glWidget->backgroundSkyMode() != GLWidget::BgFixed)) {
         InputValidator::showEmptySceneNotice(this, "Nothing to reset");
@@ -383,7 +383,7 @@ void MainWindow::runReset(bool askWhenBoth)
     // domanda non ha senso: si rimette tutto (anche l'orientamento girato col
     // mouse). Che cosa si muove lo dice la stessa sede del master (masterActivity).
     const MasterActivity act = masterActivity();
-    if (!act.eqAvailable && !act.eqRunning && !act.texAvailable && !act.bgAvailable
+    if (!act.eqAvailable && !act.eqRunning && !act.texAvailable && !act.bgAvailable && !act.volAvailable
         && !act.borderAvailable && !act.cameraAvailable) {
         resetView();
         resetMotions(camPath);

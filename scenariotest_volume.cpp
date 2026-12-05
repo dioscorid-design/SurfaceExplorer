@@ -1,35 +1,42 @@
 // scenariotest_volume.cpp - Gli scenari del volume della scena (gas e polvere
-// che riempiono lo spazio di una scena 3D, glwidget_volume.cpp): sezione
-// "scene-volume" di ScenarioTest, in un file suo.
+// che riempiono lo spazio di una scena 3D, glwidget_volume.cpp e
+// mainwindow_volume.cpp): sezione "scene-volume" di ScenarioTest, in un file suo.
 #include "scenariotest.h"
 
 #include "mainwindow.h"
 #include "mainwindow_p.h"
 #include "ui_mainwindow.h"
 #include "glwidget.h"
+#include "presetserializer.h"
 
 #include <QElapsedTimer>
+#include <QFile>
 #include <QImage>
+#include <QJsonDocument>
 #include <cmath>
 
 void ScenarioTest::runSceneVolumeScenarios()
 {
     GLWidget *gl = m_mw->ui->glWidget;
+    Ui::MainWindow *ui = m_mw->ui;
     using Space = MainWindow::SceneSpace;
     m_lines.append(QString());
-    m_lines.append(QStringLiteral("== Volume della scena: gas che riempie una scena 3D, oggetti immersi =="));
+    m_lines.append(QStringLiteral("== Volume della scena: gas che riempie una scena 3D, oggetti immersi; il bersaglio "
+                                  "Volume del Renderer, i suoi cursori, lo Script, Save e load =="));
     const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
+    const QString kSphere = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json");
+    QRadioButton *radio = m_mw->m_radioVolume;
+    if (!radio || !m_mw->m_volumePanel) {
+        check(false, QStringLiteral("il radio Volume o il suo pannello mancano"));
+        return;
+    }
 
-    m_discardOnPrompt = true;
-    m_mw->onNewSceneClicked();
-    wait(300);
-    m_discardOnPrompt = false;
-    m_mw->startScene(Space::Space3D);
-    wait(300);
-    if (!buildSceneOn(false, kTorus)) return;
-    gl->setVolumeEnabled(false);
-    wait(300);
-
+    const auto newScene = [this]() {
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+    };
     const auto shot = [&](const QString &file) {
         wait(200);
         const QImage img = gl->grabFramebuffer();
@@ -53,40 +60,197 @@ void ScenarioTest::runSceneVolumeScenarios()
         return n;
     };
 
+    // FUORI DA UNA SCENA 3D il radio non c'e'.
+    newScene();
+    check(!radio->isVisible() || !radio->isVisibleTo(ui->panelBackgroundTarget),
+          QStringLiteral("dopo NEW, senza scena: il radio Volume non c'e'"));
+    m_mw->startScene(Space::Space4D);
+    wait(200);
+    check(!radio->isVisibleTo(ui->panelBackgroundTarget), QStringLiteral("scena 4D: il radio Volume non c'e'"));
+    newScene();
+    m_mw->startScene(Space::Space3D);
+    wait(300);
+    check(radio->isVisibleTo(ui->panelBackgroundTarget), QStringLiteral("scena 3D: il radio Volume c'e'"));
+    if (!buildSceneOn(false, kTorus)) return;
+    wait(300);
+
+    // IL CLIC SU VOLUME: il bersaglio, i cursori al posto della forma, la casella.
     const QImage off = shot(QStringLiteral("scene-volume-off.png"));
     const double msOff = frameMs(20);
-    gl->setVolumeEnabled(true);
+    radio->click();
+    wait(200);
+    check(m_mw->editingVolume() && radio->isChecked() && !ui->radioBackground->isChecked()
+              && !ui->radioSurface->isChecked(),
+          QStringLiteral("clic su Volume: il bersaglio e' il volume, gli altri radio spenti"));
+    check(m_mw->m_volumePanel->isVisibleTo(ui->panelBackgroundControls)
+              && !ui->panelBgLock->isVisibleTo(ui->panelBackgroundControls),
+          QStringLiteral("col Volume i suoi cursori al posto della forma dello sfondo"));
+    check(ui->chkBoxTexture->text() == QLatin1String("Volume Texture") && ui->chkBoxTexture->isEnabled()
+              && !ui->chkBoxTexture->isChecked(),
+          QStringLiteral("la casella dice Volume Texture, accesa, senza spunta (%1)").arg(ui->chkBoxTexture->text()));
+    check(!ui->panelSurfaceModes->isEnabled() && !ui->btnFlatPreview->isEnabled(),
+          QStringLiteral("col Volume i modi della superficie e la vista 2D sono spenti"));
+
+    // LA CASELLA: il volume di prova del motore, che si vede.
+    ui->chkBoxTexture->click();
     const QImage on = shot(QStringLiteral("scene-volume-on.png"));
-    check(gl->volumeShown() && gl->volumeError().isEmpty(),
-          QStringLiteral("volume di prova acceso in una scena 3D: si disegna, il codice compila (%1)")
-              .arg(gl->volumeError()));
+    check(m_mw->m_scene.volumeEnabled && gl->isVolumeEnabled() && gl->volumeShown() && gl->volumeError().isEmpty(),
+          QStringLiteral("casella spuntata: il volume di prova si disegna, il codice compila (%1)").arg(gl->volumeError()));
     const int changed = differing(off, on);
     check(changed > 100, QStringLiteral("col volume l'immagine cambia (%1 punti su %2)")
                              .arg(changed).arg((off.width() / 4) * (off.height() / 4)));
+    check(ui->radioTexColor1->isEnabled() && ui->radioTexColor2->isEnabled() && ui->sliderR->isEnabled(),
+          QStringLiteral("il volume di prova usa i due colori: Color 1/2 e gli slider accesi"));
     const double msOn = frameMs(20);
     m_lines.append(QStringLiteral("   tempo per fotogramma (grab): senza volume %1 ms, col volume %2 ms, %3x%4 pixel, colonne di %5 px")
                        .arg(msOff, 0, 'f', 1).arg(msOn, 0, 'f', 1).arg(on.width()).arg(on.height())
                        .arg(gl->volumeTilePixels()));
-    for (int px : { 2, 8 }) {
-        gl->setVolumeTilePixels(px);
-        shot(QStringLiteral("scene-volume-tile%1.png").arg(px));
-        m_lines.append(QStringLiteral("   colonne di %1 px: %2 ms").arg(px).arg(frameMs(20), 0, 'f', 1));
+
+    // IL COLORE: lo slider R su Color 1 cambia il colore del volume.
+    ui->radioTexColor1->click();
+    const QColor before = m_mw->m_scene.volumeCol1;
+    ui->sliderR->setValue(before.red() > 128 ? 20 : 240);
+    wait(100);
+    check(m_mw->m_scene.volumeCol1.red() == ui->sliderR->value() && m_mw->m_scene.volumeCol1 != before,
+          QStringLiteral("slider R con Color 1: cambia il colore 1 del volume (%1 -> %2)")
+              .arg(before.name(), m_mw->m_scene.volumeCol1.name()));
+
+    // I CURSORI: Density, Quality, Scale, Reach scrivono scena e motore.
+    m_mw->m_volumeDensitySlider->setValue(m_mw->m_volumeDensitySlider->maximum());
+    m_mw->m_volumeQualitySlider->setValue(GLWidget::kVolumeQualityMax);
+    m_mw->m_volumeScaleSlider->setValue(50);
+    m_mw->m_volumeReachSlider->setValue(m_mw->m_volumeReachSlider->maximum());
+    wait(100);
+    check(std::abs(gl->volumeDensity() - 10.0f) < 0.01f && std::abs(m_mw->m_scene.volumeDensity - 10.0f) < 0.01f,
+          QStringLiteral("Density al massimo: 10 (%1)").arg(gl->volumeDensity()));
+    check(gl->volumeTilePixels() == 2 && m_mw->m_scene.volumeQuality == GLWidget::kVolumeQualityMax,
+          QStringLiteral("Quality al massimo: colonne di 2 pixel (%1)").arg(gl->volumeTilePixels()));
+    check(std::abs(gl->volumeScale() - std::sqrt(0.1f)) < 0.01f,
+          QStringLiteral("Scale a un quarto: 0.32 (%1)").arg(gl->volumeScale()));
+    check(std::abs(gl->volumeReach() - 200.0f) < 0.01f, QStringLiteral("Reach al massimo: 200 (%1)").arg(gl->volumeReach()));
+    shot(QStringLiteral("scene-volume-dense.png"));
+    m_lines.append(QStringLiteral("   colonne di 2 px, Density 10: %1 ms").arg(frameMs(10), 0, 'f', 1));
+    m_mw->m_volumeDensitySlider->setValue(100);
+    m_mw->m_volumeQualitySlider->setValue(GLWidget::defaultVolumeQuality());
+    m_mw->m_volumeScaleSlider->setValue(100);
+    m_mw->m_volumeReachSlider->setValue(140);   // 2 * 100^0.7 = 50.2
+    wait(100);
+
+    // LO SCRIPT: un codice animato, eseguito col Run del dock.
+    setScriptMode(MainWindow::ScriptModeTexture);
+    const QString animated = QStringLiteral(
+        "vec4 volume(vec3 p) {\n"
+        "    float d = vol_fbm(p * 0.4 + vec3(0.0, 0.0, 0.3 * t), 4);\n"
+        "    d = smoothstep(0.5, 0.8, d);\n"
+        "    return vec4(u_col1 * d * 0.6 + u_col2 * 0.05, d * 0.3);\n"
+        "}\n");
+    m_mw->setScriptText(MainWindow::SlotVolumeTexture, animated);
+    m_mw->updateScriptButtonText();
+    check(ui->txtScriptEditor->toPlainText() == animated
+              && ui->btnRunCurrentScript->text() == QLatin1String("Run Volume Texture"),
+          QStringLiteral("dock Script col Volume: l'editor mostra il suo slot, il tasto dice Run Volume Texture (%1)")
+              .arg(ui->btnRunCurrentScript->text()));
+    ui->btnRunCurrentScript->click();
+    wait(300);
+    const float t0 = gl->volumeTime();
+    wait(500);
+    check(m_mw->m_scene.volumeCode == animated && gl->volumeCode() == animated && gl->isVolumeAnimating()
+              && gl->volumeTime() > t0 && m_mw->m_scene.volumeLibName.isEmpty(),
+          QStringLiteral("Run: il codice va nel volume, l'orologio gira (%1 -> %2 s)").arg(t0).arg(gl->volumeTime()));
+    check(ui->btnRunCurrentScript->text() == QLatin1String("Stop Volume Texture"),
+          QStringLiteral("orologio in moto: il tasto dice Stop Volume Texture (%1)").arg(ui->btnRunCurrentScript->text()));
+    ui->btnRunCurrentScript->click();
+    wait(200);
+    const float t1 = gl->volumeTime();
+    wait(400);
+    check(!gl->isVolumeAnimating() && std::abs(gl->volumeTime() - t1) < 1e-6f && m_mw->m_userStoppedVolumeClock,
+          QStringLiteral("Stop: l'orologio del volume si ferma (%1 s)").arg(gl->volumeTime()));
+    ui->btnRunCurrentScript->click();
+    wait(300);
+    check(gl->isVolumeAnimating() && !m_mw->m_userStoppedVolumeClock,
+          QStringLiteral("Run di nuovo: l'orologio riparte"));
+    // Il master: STOP ferma anche il volume, START lo riaccende.
+    if (m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP")) m_mw->m_btnStart->click();
+    else m_mw->performMasterStop();
+    wait(100);
+    check(!gl->isVolumeAnimating(), QStringLiteral("master STOP: il volume si ferma"));
+    check(m_mw->m_btnStart->text().toUpper() == QLatin1String("START"),
+          QStringLiteral("dopo lo STOP il master dice START (%1)").arg(m_mw->m_btnStart->text()));
+    m_mw->m_btnStart->click();
+    wait(200);
+    check(gl->isVolumeAnimating(), QStringLiteral("master START: il volume riparte"));
+    shot(QStringLiteral("scene-volume-script.png"));
+
+    // UNA TEXTURE NON VOLUME col bersaglio Volume: rifiutata.
+    {
+        const LibraryItem *proc = nullptr;
+        for (const LibraryItem &it : m_mw->m_libraryManager.m_textures)
+            if (!it.isVolume && !it.isImage && !it.isImplicitMode) { proc = &it; break; }
+        if (proc) {
+            m_lastPopup.clear();
+            const QString codeBefore = m_mw->m_scene.volumeCode;
+            m_mw->handleTextureSelection(int(proc - m_mw->m_libraryManager.m_textures.data()));
+            wait(300);
+            check(m_lastPopup.contains(QLatin1String("Only volume textures")) && m_mw->m_scene.volumeCode == codeBefore,
+                  QStringLiteral("texture procedurale col Volume: rifiutata, il volume resta (%1)").arg(m_lastPopup));
+        }
     }
-    gl->setVolumeTilePixels(4);
 
-    // Dentro il gas: la camera avanza verso il toro.
-    gl->setCameraPos(QVector3D(0.0f, 0.0f, 12.0f));
-    shot(QStringLiteral("scene-volume-far.png"));
-    gl->setCameraPos(QVector3D(0.0f, 0.0f, 2.5f));
-    shot(QStringLiteral("scene-volume-near.png"));
-    gl->setVolumeScale(0.3f);
-    shot(QStringLiteral("scene-volume-scale03.png"));
-    gl->setVolumeScale(1.0f);
+    // SAVE della scena e LOAD: il volume nel record dell'ambiente, e torna.
+    PresetSerializer::MotionRunState run;
+    const QJsonObject scene = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Volume"), run, false);
+    const QJsonObject vol = scene.value(QStringLiteral("environment")).toObject().value(QStringLiteral("volume")).toObject();
+    check(vol.value(QStringLiteral("enabled")).toBool() && vol.value(QStringLiteral("code")).toString() == animated
+              && std::abs(vol.value(QStringLiteral("reach")).toDouble() - m_mw->m_scene.volumeReach) < 1e-3
+              && vol.value(QStringLiteral("col1")).toString() == m_mw->m_scene.volumeCol1.name(),
+          QStringLiteral("Save della scena: il volume nel record dell'ambiente (acceso, codice, Reach, colore)"));
+    const QString path = m_outDir + QStringLiteral("/scene-volume.json");
+    {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(scene).toJson()) > 0,
+              QStringLiteral("scena scritta in %1").arg(path));
+    }
+    const float savedReach = m_mw->m_scene.volumeReach;
+    const QColor savedCol1 = m_mw->m_scene.volumeCol1;
+    if (!loadSurface(kSphere)) return;
+    check(!m_mw->m_scene.volumeEnabled && !gl->isVolumeEnabled() && m_mw->m_scene.volumeCode.isEmpty(),
+          QStringLiteral("dopo una superficie il volume e' spento e vuoto"));
+    m_discardOnPrompt = true;
+    const bool loaded = m_mw->loadSceneFile(path);
+    m_discardOnPrompt = false;
+    wait(400);
+    check(loaded && m_mw->m_scene.volumeEnabled && gl->volumeShown() && gl->volumeCode() == animated
+              && std::abs(gl->volumeReach() - savedReach) < 1e-3f && m_mw->m_scene.volumeCol1 == savedCol1
+              && gl->isVolumeAnimating(),
+          QStringLiteral("load della scena: il volume torna, acceso, animato, coi suoi cursori e colori"));
+    check(!m_mw->hasUnsavedWork(), QStringLiteral("scena appena aperta: niente lavoro da salvare"));
+    // Un cursore del volume: lavoro da salvare.
+    m_mw->m_volumeDensitySlider->setValue(150);
+    wait(100);
+    check(m_mw->hasUnsavedWork(), QStringLiteral("Density cambiata: lavoro da salvare"));
+    m_mw->m_volumeDensitySlider->setValue(100);
+    wait(100);
 
-    // Spento: torna l'immagine di prima.
-    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
-    gl->setVolumeEnabled(false);
-    const QImage back = shot(QStringLiteral("scene-volume-off-again.png"));
-    check(!gl->volumeShown(), QStringLiteral("volume spento: non si disegna"));
-    Q_UNUSED(back);
+    // Da un oggetto selezionato il bersaglio Volume resta disponibile.
+    radio->click();
+    wait(100);
+    m_mw->selectSceneObject(1);
+    wait(200);
+    check(m_mw->editingVolume(), QStringLiteral("selezionando un oggetto il bersaglio Volume resta"));
+
+    // CAMBIO DI SPAZIO: in H3 il radio sparisce e il dock torna sullo sfondo.
+    m_mw->setSceneSpace(Space::SpaceH3);
+    wait(300);
+    check(!radio->isVisibleTo(ui->panelBackgroundTarget) && m_mw->editingBackground() && !gl->volumeShown(),
+          QStringLiteral("scena H3: niente radio Volume, il dock e' sullo sfondo, il volume non si disegna"));
+    m_mw->setSceneSpace(Space::Space3D);
+    wait(300);
+    check(radio->isVisibleTo(ui->panelBackgroundTarget) && gl->volumeShown(),
+          QStringLiteral("di nuovo 3D: il radio torna e il volume si rivede"));
+
+    // NEW: il volume se ne va.
+    newScene();
+    check(!m_mw->m_scene.volumeEnabled && !gl->isVolumeEnabled() && m_mw->m_scene.volumeCode.isEmpty()
+              && !m_mw->editingVolume(),
+          QStringLiteral("NEW: volume spento e vuoto, bersaglio non piu' Volume"));
 }

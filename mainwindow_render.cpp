@@ -50,6 +50,8 @@ void MainWindow::setupRendererDock()
     // già onColorTargetChanged), quindi per Background non rifacciamo nulla.
     connect(m_bgTargetGroup, &QButtonGroup::buttonClicked, this, [this](QAbstractButton *btn){
         if (btn == ui->radioBackground) return;
+        // Il Volume della scena (mainwindow_volume.cpp).
+        if (btn && btn == m_radioVolume) { enterVolumeTarget(); return; }
         // Fra Surface e Border il gestore di radioBackground non scatta: il
         // bersaglio lo scrive il clic.
         setEditTarget(btn == ui->radioBorder ? EditTarget::Border : EditTarget::Surface);
@@ -98,7 +100,7 @@ void MainWindow::setupRendererDock()
         if (!editingSingleMesh)
             m_scene.renderMode = id;
 
-        if (!editingBackground()) {
+        if (!editingSceneLayer()) {
             refreshTextureCheckbox();
 
             updateTextureUIState(m_scene.surfaceTextureState);
@@ -142,7 +144,10 @@ void MainWindow::setupRendererDock()
         // essere Surface o Border.
         setEditTarget(checked ? EditTarget::Background
                               : ui->radioBorder->isChecked() ? EditTarget::Border
+                              : m_radioVolume && m_radioVolume->isChecked() ? EditTarget::Volume
                                                              : EditTarget::Surface);
+        // Verso il Volume la transizione del dock la fa il suo clic (enterVolumeTarget).
+        if (!checked && editingVolume()) return;
 
         if (checked) {
             // ENTRO in editing sfondo. Lo stato della texture di superficie
@@ -387,6 +392,8 @@ void MainWindow::setupRendererDock()
         // il loro momento pulito all'uscita.
         std::optional<AbsorbChangesGuard> absorbToggle;
         if (m_uiReady) absorbToggle.emplace(this);
+        // IL VOLUME della scena (mainwindow_volume.cpp).
+        if (editingVolume()) { onVolumeCheckboxToggled(checked); return; }
         // BORDO: accende o spegne la SUA texture. Senza un codice proprio parte
         // dalla scacchiera di default, coi suoi due colori, come una fascia.
         if (editingBorder()) {
@@ -1070,6 +1077,14 @@ void MainWindow::setupRendererDock()
                 gl->setBorderColor(newColor);
             }
         }
+        else if (editingVolume()) {
+            // Il volume: Color 1/2 scelgono la tinta (solo se il codice la usa).
+            if (targetTextureOn() && activeTextureUsesColors()) {
+                if (ui->radioTexColor2->isChecked()) m_scene.volumeCol2 = newColor;
+                else m_scene.volumeCol1 = newColor;
+                ui->glWidget->setVolumeColors(m_scene.volumeCol1, m_scene.volumeCol2);
+            }
+        }
         else if (editingBackground()) {
             if (targetTextureOn() && activeTextureUsesColors()) {
                 // Texture di sfondo colorata: Color1/Color2 scelgono quale tinta.
@@ -1278,7 +1293,7 @@ void MainWindow::setupRendererDock()
         // In "All" il checkbox torna a mostrare lo stato GLOBALE della texture:
         // in "Mesh" ci pensa syncAppearanceControlsToActiveMesh (display della
         // parte), ma quella esce presto quando non c'e' parte attiva.
-        if (!single && !editingBackground()
+        if (!single && !editingSceneLayer()
             && !implicitMode()) {
             refreshTextureCheckbox();
         }
@@ -1962,7 +1977,7 @@ void MainWindow::updateRenderState()
     // il ramo Texture del dock Library (l'albero treeTextures), cosi' non si puo'
     // applicare una texture che non avrebbe effetto. In editing sfondo la texture
     // di background e' indipendente dal wireframe, quindi resta tutto attivo.
-    bool wireframeSurface = (mode == 2 && !editingBackground());
+    bool wireframeSurface = (mode == 2 && !editingSceneLayer());
     // Il checkbox Texture e' la vista della texture del bersaglio: etichetta,
     // abilitazione (spento in wireframe sulla superficie e a scena vuota) e
     // spunta si decidono in un posto solo.
@@ -2252,7 +2267,7 @@ void MainWindow::updatePath4DControls()
 
 void MainWindow::updateSurfaceControlsGate()
 {
-    const bool onBackground = editingBackground();
+    const bool onBackground = editingSceneLayer();
     if (ui->panelSurfaceModes) ui->panelSurfaceModes->setEnabled(!onBackground);
     // FOV in ENTRAMBI i versi: nessun'altra regola lo riaccende tornando su
     // Surface (applyEmptySceneGating lo fa solo all'uscita dalla scena vuota).
@@ -2341,7 +2356,7 @@ void MainWindow::applyEmptySceneGating()
         // In editing sfondo decide lo stato della texture di background, che
         // resta legittimamente componibile.
         // Su un oggetto fisso la texture di superficie resta sua (applySceneEnvironmentGating).
-        updateTextureUIState((editingBackground() || selectedObjectFixed()) && targetTextureOn());
+        updateTextureUIState((editingSceneLayer() || selectedObjectFixed()) && targetTextureOn());
 
         // Slider RGB: NON si toccano da qui. La loro sede unica e'
         // onColorTargetChanged, che gira anche dopo questo gate e li
@@ -2443,8 +2458,8 @@ bool MainWindow::ensureSurfaceForTexture()
 {
     if (!isSceneEmpty()) return false;
     // In editing SFONDO non serve: lo sfondo esiste anche senza superficie ed e'
-    // proprio il caso che a scena vuota resta componibile.
-    if (editingBackground()) return false;
+    // proprio il caso che a scena vuota resta componibile. Il volume lo stesso.
+    if (editingSceneLayer()) return false;
     // Ne' sull'ambiente di una scena, che non ha superficie: li' la texture va
     // allo sfondo (applySceneEnvironmentGating).
     if (sceneStarted()) return false;
@@ -2724,7 +2739,7 @@ int MainWindow::meshVisibleCount() const
 bool MainWindow::meshScopeUsable() const
 {
     if (!ui->glWidget) return false;
-    if (editingBackground()) return false;
+    if (editingSceneLayer()) return false;
     // Scena vuota (tasto NEW): non ci sono parti da selezionare. Il controllo
     // sta QUI e non solo in applyEmptySceneGating perche' updateMeshSelectorRange
     // riabilita i radio All/Mesh per conto suo (~13813) sull'onda di
@@ -2774,7 +2789,7 @@ void MainWindow::updateMeshScopeEnabled()
 
     // BACKGROUND: i controlli sono gia' spenti qui sopra e basta cosi'. La
     // selezione va LASCIATA com'era, per ritrovarla uscendo.
-    if (editingBackground()) return;
+    if (editingSceneLayer()) return;
 
     // MESH SINGOLA: qui "Mesh" non ha significato, quindi si torna ad "All".
     // I valori per-parte NON si toccano (restano in MeshPart e ricompaiono se
@@ -3149,7 +3164,7 @@ void MainWindow::syncAppearanceControlsToActiveMesh()
         // sulla texture dell'ultima fascia guardata -- o si perdeva del tutto,
         // perche' syncTextureTreeSelection deseleziona quando non trova
         // corrispondenza.
-        if (!editingBackground())
+        if (!editingSceneLayer())
             syncTextureTreeSelection();
 
         // I colori della texture nei picker non vanno riallineati: li legge
@@ -3203,7 +3218,7 @@ void MainWindow::syncAppearanceControlsToActiveMesh()
     // mesh l'albero restava fermo sulla texture della fascia precedente -- o su
     // quella globale. Non e' condizionata a ScriptModeTexture: l'albero e' un
     // pannello a se', visibile qualunque cosa mostri l'editor.
-    if (!editingBackground())
+    if (!editingSceneLayer())
         syncTextureTreeSelection();
 
     // COLORI u_col1/u_col2 DELLA PARTE nei picker: nessun riallineamento, li
@@ -3215,7 +3230,7 @@ void MainWindow::syncAppearanceControlsToActiveMesh()
     // proprio se dichiarato, altrimenti il globale che sta ereditando), come i
     // radio Base/Phong/Wireframe. A segnali bloccati, o il toggled riscriverebbe
     // sulla parte cio' che stiamo solo mostrando.
-    if (!editingBackground() && !implicitMode()) {
+    if (!editingSceneLayer() && !implicitMode()) {
         // In MULTI-mesh una parte mai configurata NON eredita la texture
         // globale (resta in tinta unita): il display deve dire la stessa cosa
         // del render, o il checkbox risulterebbe acceso su una fascia che si
@@ -3490,7 +3505,7 @@ std::vector<MeshPart> MainWindow::countMeshParts(const std::vector<MeshPart> &se
 
 bool MainWindow::meshCountUsable() const
 {
-    if (!ui->glWidget || isSceneEmpty() || implicitMode() || editingBackground()) return false;
+    if (!ui->glWidget || isSceneEmpty() || implicitMode() || editingSceneLayer()) return false;
     // Flusso geodetico e script metrici: la mesh e' gia' pronta, non da parti.
     if (!m_metricScriptBody.trimmed().isEmpty() || ui->glWidget->isCustomMesh()) return false;
     // Piu' sezioni //MESH_BEGIN: le mesh le dichiara lo script. Senza `mesh`
@@ -3595,6 +3610,8 @@ void MainWindow::updateMeshCountControls()
         why = tr("Meshes is unavailable in ray marching.");
     else if (editingBackground())
         why = tr("Meshes is unavailable while editing the background.");
+    else if (editingVolume())
+        why = tr("Meshes is unavailable while editing the volume.");
     else if (!m_metricScriptBody.trimmed().isEmpty() || ui->glWidget->isCustomMesh())
         why = tr("Meshes is unavailable: this surface is built as a single ready-made mesh.");
     else if (m_lastSectionCount > 1)

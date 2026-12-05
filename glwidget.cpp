@@ -8800,6 +8800,7 @@ void GLWidget::resetTime() {
     m_obj->timeGeom = 0.0f;
     m_obj->timeTex = 0.0f;
     m_timeBg = 0.0f;
+    m_vol.time = 0.0f;   // il volume della scena (glwidget_volume.cpp)
     update();
 }
 

@@ -168,6 +168,7 @@ qt_add_executable(SurfaceExplorer
     mainwindow_run.cpp
     mainwindow_motion.cpp
     mainwindow_drive.cpp
+    mainwindow_volume.cpp
     mainwindow_texture.cpp
     mainwindow_render.cpp
     mainwindow_script.cpp

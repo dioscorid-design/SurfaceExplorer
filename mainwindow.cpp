@@ -803,6 +803,7 @@ MainWindow::MainWindow(QWidget *parent)
     setupStatusBar();
     setupEquationsDock();
     setupRendererDock();
+    setupVolumeControls();   // il bersaglio Volume e i suoi cursori (mainwindow_volume.cpp)
     setupMotionDocks();
     setupScriptDock();
     setupLibraryDock();

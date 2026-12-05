@@ -47,7 +47,12 @@ void MainWindow::syncTextureTreeSelection()
     // m_scene.bgTextureLibName, una fascia MeshPart::textureLibName
     // (vedi LibraryTreeFocus::selectTexture).
     QString libName;
-    if (editingBorder()) {
+    if (editingVolume()) {
+        // VOLUME: il suo codice e la sua ancora, se e' acceso.
+        if (!targetTextureOn()) return;
+        activeCode = m_scene.volumeCode;
+        libName = m_scene.volumeLibName;
+    } else if (editingBorder()) {
         // BORDO: la sua texture e la sua ancora, se si vede.
         if (!ui->glWidget || !ui->glWidget->borderTextureShown()) return;
         activeCode = ui->glWidget->borderTextureCode();
@@ -705,6 +710,16 @@ void MainWindow::onColorTargetChanged()
             target = gl ? gl->borderColor() : QColor(Qt::white);
         }
     }
+    else if (editingVolume()) {
+        // Il volume: i suoi Color 1/2 se il codice li usa; altrimenti gli
+        // slider non hanno niente da colorare.
+        if (targetTextureOn() && activeTextureUsesColors()) {
+            target = ui->radioTexColor2->isChecked() ? m_scene.volumeCol2 : m_scene.volumeCol1;
+        } else {
+            target = Qt::black;
+            slidersEnabled = false;
+        }
+    }
     else if (editingBackground()) {
         if (targetTextureOn() && activeTextureUsesColors()) {
             target = ui->radioTexColor2->isChecked() ? m_scene.bgTexColor2 : m_scene.bgTexColor1;
@@ -780,7 +795,7 @@ void MainWindow::onColorTargetChanged()
     // in applyEmptySceneGating non bastava, perche' questa funzione gira DOPO
     // (la chiamano il reset stesso, i cambi di target, updateMasterButtonState)
     // e li riaccendeva.
-    if (!editingBackground() && isSceneEmpty()) slidersEnabled = false;
+    if (!editingSceneLayer() && isSceneEmpty()) slidersEnabled = false;
 
     ui->sliderR->setEnabled(slidersEnabled);
     ui->sliderG->setEnabled(slidersEnabled);
@@ -862,6 +877,12 @@ void MainWindow::handleTextureSelection(int index)
     // La SCENA invece e' cambiata rispetto al suo file: il record la salva, e
     // l'avviso di scena la difende. All'uscita, quando la texture e' applicata.
     TexturePickedGuard texturePickedGuard(this);
+
+    // IL VOLUME della scena: la voce va a lui, e qui finisce.
+    if (editingVolume()) {
+        applyLibraryTextureToVolume(data);
+        return;
+    }
 
     static int lastTextureIndex = -1;
     static bool lastWasBg = false;
@@ -1141,6 +1162,8 @@ void MainWindow::applyLibraryTextureToBackground(const LibraryItem &data)
 
 bool MainWindow::textureIncompatible(const LibraryItem &data) const
 {
+    // Le texture Volumes vanno solo sul volume, e il volume prende solo quelle.
+    if (data.isVolume != editingVolume()) return true;
     if (data.isImage) return false;
     if (editingBackground() || editingBorder()) return data.isImplicitMode;
     return data.isImplicitMode != implicitMode();
@@ -1157,7 +1180,16 @@ bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
 {
     if (!textureIncompatible(data)) return false;
     QString text;
-    if (editingBorder())          text = QStringLiteral("Ray marching textures can't go on the border.");
+    QString hint = QStringLiteral("Pick a texture made for this kind of surface, or an image.");
+    if (editingVolume()) {
+        text = QStringLiteral("Only volume textures can fill the scene.");
+        hint = QStringLiteral("Pick one in Library > Textures > Volumes.");
+    } else if (data.isVolume) {
+        text = QStringLiteral("Volume textures fill the space of a 3D scene.");
+        hint = volumeTargetAvailable()
+                   ? QStringLiteral("Select Volume in Background Controls, then pick it again.")
+                   : QStringLiteral("Start a 3D scene, select Volume in Background Controls, then pick it again.");
+    } else if (editingBorder())   text = QStringLiteral("Ray marching textures can't go on the border.");
     else if (editingBackground()) text = QStringLiteral("Ray marching textures can't go on the background.");
     else if (implicitMode())      text = QStringLiteral("Parametric textures can't go on a ray marching surface.");
     else                          text = QStringLiteral("Ray marching textures can't go on a parametric surface.");
@@ -1165,7 +1197,7 @@ bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
     box.setIcon(QMessageBox::Information);
     box.setWindowTitle(QStringLiteral("Incompatible Texture"));
     box.setText(text);
-    box.setInformativeText(QStringLiteral("Pick a texture made for this kind of surface, or an image."));
+    box.setInformativeText(hint);
     box.exec();
     // Il clic ha selezionato la voce rifiutata: il focus torna su quella in vigore.
     syncTextureTreeSelection();
@@ -1881,6 +1913,7 @@ bool MainWindow::surfaceTextureShown() const
 
 bool MainWindow::targetTextureOn() const
 {
+    if (editingVolume()) return m_scene.volumeEnabled;
     if (editingBorder())
         return ui->glWidget && ui->glWidget->borderTextureEnabled()
                && !ui->glWidget->borderTextureCode().trimmed().isEmpty();
@@ -1913,6 +1946,7 @@ void MainWindow::refreshTextureCheckbox()
     const QSignalBlocker blocker(ui->chkBoxTexture);
     ui->chkBoxTexture->setText(onBackground ? QStringLiteral("Background Texture")
                                : editingBorder() ? QStringLiteral("Border Texture")
+                               : editingVolume() ? QStringLiteral("Volume Texture")
                                                  : QStringLiteral("Texture"));
     // Lo sfondo esiste anche senza superficie e in wireframe; la texture di
     // superficie no. Quella del bordo segue la modalita' del bordo.
@@ -1924,7 +1958,8 @@ void MainWindow::refreshTextureCheckbox()
     // solo a vista: spegnerla davvero la cancellerebbe (forgetBackgroundTexture),
     // e in Orthogonal torna.
     const bool bgHidden = onBackground && ui->glWidget && !ui->glWidget->backgroundTextureDrawable();
-    ui->chkBoxTexture->setEnabled(onBackground ? !bgHidden : (!wire && !isSceneEmpty()));
+    ui->chkBoxTexture->setEnabled(editingVolume() ? true
+                                  : onBackground ? !bgHidden : (!wire && !isSceneEmpty()));
     ui->chkBoxTexture->setChecked(targetTextureOn());
     ui->chkBoxTexture->setToolTip(bgHidden ? QStringLiteral(
         "In a spherical scene the background texture is drawn only in Orthogonal, behind the two balls. From "
@@ -2031,6 +2066,10 @@ bool MainWindow::activeTextureUsesColorToken(const QString &token) const
     if (editingBackground()) {
         return m_scene.bgTextureCode.contains(token);
     }
+    // Il volume: il suo codice (vuoto = quello di prova, che li usa entrambi).
+    if (editingVolume()) {
+        return m_scene.volumeCode.trimmed().isEmpty() || m_scene.volumeCode.contains(token);
+    }
 
     // In Ray Marching la texture vive SEMPRE nel campo dedicato (lineTexture) e i
     // "codice custom" e immagine sono un concetto del solo modo parametrico:
@@ -2088,6 +2127,12 @@ bool MainWindow::samplesImageWithoutOne(const QString &code) const
 
 bool MainWindow::hasSavableTexture() const
 {
+    // VOLUME: il suo script, come lo mostra il dock, o il codice applicato.
+    if (editingVolume()) {
+        const QString code = (m_currentScriptMode == ScriptModeTexture) ? scriptText(shownScriptSlot())
+                                                                        : m_scene.volumeCode;
+        return !code.trimmed().isEmpty();
+    }
     // BORDO: il suo codice (o la sua immagine), come lo mostra il dock Script o
     // com'e' nel motore. Prima della regola sull'immagine della SUPERFICIE, che
     // qui non c'entra.
@@ -2130,7 +2175,7 @@ void MainWindow::updateTextureUIState(bool isTextureOn, bool resetColorTargetToF
     //    Eccezione: in WIREFRAME sulla SUPERFICIE la texture è nascosta e gli slider
     //    editano il colore uniforme delle linee, quindi Color1/2 non hanno senso e
     //    vanno spenti (lo sfondo invece può mostrare la sua texture anche in wireframe).
-    bool surfaceWireframe = shownRenderMode() == 2 && !editingBackground();
+    bool surfaceWireframe = shownRenderMode() == 2 && !editingSceneLayer();
     bool baseActive = isTextureOn && !surfaceWireframe;
     // Ogni picker abilitato solo se la texture referenzia il SUO colore: una texture
     // che usa solo u_col1 (es. "Xor") lascia spento il picker di col2, che sarebbe
@@ -2232,6 +2277,8 @@ void MainWindow::updateFlatPreviewButton() {
     // La texture deve essere attiva (isTexActive)
     // Se è Background va bene tutto, se è Superficie DEVE essere Parametrica (isParametric)
     bool canBeEnabled = isTextureScriptMode && isTexActive && (bgMode || isParametric);
+    // Il volume e' nello spazio, non su un rettangolo: niente vista 2D.
+    if (editingVolume()) canBeEnabled = false;
 
     ui->btnFlatPreview->setEnabled(canBeEnabled);
 

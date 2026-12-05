@@ -118,6 +118,12 @@ MainWindow::FingerprintPart MainWindow::fingerprintPart(const QString &key)
     if (key.startsWith(QLatin1String("background/")))
         return (key == QLatin1String("background/color") || key == QLatin1String("background/skyMode"))
                    ? PartCore : PartTexture;
+    // Del volume sono della scena i quattro cursori del Renderer; il resto e'
+    // la sua texture (mainwindow_volume.cpp).
+    if (key.startsWith(QLatin1String("volume/")))
+        return (key == QLatin1String("volume/scale") || key == QLatin1String("volume/reach")
+                || key == QLatin1String("volume/density") || key == QLatin1String("volume/quality"))
+                   ? PartCore : PartTexture;
     if (key.startsWith(QLatin1String("meshParts[")))
         return key.section(QLatin1Char('/'), 1).startsWith(QLatin1String("tex")) ? PartTexture : PartCore;
     // Del bordo e' del modulo texture la sola texture (la salva Save Texture
@@ -170,6 +176,15 @@ MainWindow::SceneFingerprint MainWindow::sceneFingerprint() const
     bg.remove(QLatin1String("hintText"));
     bg.remove(QLatin1String("hintSeconds"));
     root.insert(QLatin1String("background"), bg);
+    // IL VOLUME della scena, qualunque oggetto sia selezionato (il record lo
+    // scrive solo per l'ambiente): senza il messaggio, come lo sfondo.
+    root.remove(QLatin1String("volume"));
+    {
+        QJsonObject vol = volumeJson();
+        vol.remove(QLatin1String("hintText"));
+        vol.remove(QLatin1String("hintSeconds"));
+        if (!vol.isEmpty()) root.insert(QLatin1String("volume"), vol);
+    }
 
     flattenFingerprint(QString(), root, fp);
 
@@ -215,6 +230,7 @@ QString MainWindow::targetTextureOwner() const
 {
     switch (targetTextureSlot()) {
     case SlotBackgroundTexture: return QStringLiteral("background");
+    case SlotVolumeTexture:     return QStringLiteral("volume");
     case SlotBorderTexture:     return QStringLiteral("border");
     case SlotMeshTexture:
         return QStringLiteral("meshParts[%1]").arg(ui->glWidget ? ui->glWidget->activeMeshPart() : 0);
@@ -1610,6 +1626,8 @@ void MainWindow::warnSharedConstantsOnRecordLoad(const QString &recordPath)
         }
         if (ui->glWidget && ui->glWidget->isBackgroundTextureEnabled())
             parts << qMakePair(QStringLiteral("the background"), constantsUsedIn(m_scene.bgTextureCode));
+        if (m_scene.volumeEnabled)
+            parts << qMakePair(QStringLiteral("the volume"), constantsUsedIn(m_scene.volumeCode));
 
         QStringList lines, signature, free;
         for (const QChar c : QStringLiteral("ABCDEF")) {
@@ -1693,6 +1711,7 @@ void MainWindow::applySurfaceExample(LibraryItem d, bool asObject)
     m_userStoppedGeomClock = false;
     m_userStoppedTexClock = false;
     if (!asObject) m_userStoppedBgClock = false;
+    if (!asObject) m_userStoppedVolumeClock = false;
     m_userStoppedMeshTexClock = false;
 
     // 1. Pulizia totale. Della SCENA (moti, camera, sfondo, suono): un oggetto
@@ -2146,6 +2165,7 @@ void MainWindow::stopMotionForRecordLoad()
     m_userStoppedGeomClock = false;
     m_userStoppedTexClock = false;
     m_userStoppedBgClock = false;
+    m_userStoppedVolumeClock = false;
 
     // Moto camera del record: riletto piu' sotto dal JSON ("activeMotion");
     // azzerato qui perche' un residuo di sessione non guidi l'avvio automatico
@@ -2951,6 +2971,11 @@ void MainWindow::restartRecordClocks(const LibraryItem &data, bool asObject)
         // Lo sfondo e' della scena.
         if (!asObject && data.bgTextureEnabled && hasTimeVariable(m_scene.bgTextureCode)) {
             ui->glWidget->setBackgroundTextureAnimating(true);
+        }
+        // E il volume, se acceso e animato (dal suo orologio azzerato).
+        if (!asObject) {
+            ui->glWidget->resetVolumeTime();
+            ui->glWidget->setVolumeAnimating(volumeWantsClock());
         }
     }
 

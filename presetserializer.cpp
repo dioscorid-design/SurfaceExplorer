@@ -813,6 +813,8 @@ LibraryItem PresetSerializer::captureMotionState(const QString &name, const Moti
         d.activeMotion = QStringLiteral("drive");
         if (run.driveFlight) d.driveFlight = mw->m_drive->toJson();
     }
+    // IL VOLUME della scena, nel record dell'ambiente (mainwindow_volume.cpp).
+    if (gl->selectedObject() == 0) d.volume = mw->volumeJson();
 
     // Codice delle texture parametriche: lo SCRIPT (surfaceTextureScript /
     // backgroundTextureScript), cioe' l'editor se le mostra, altrimenti il loro
@@ -1109,6 +1111,7 @@ bool PresetSerializer::refuseEmptyTexture()
     if (m_mainWindow->hasSavableTexture()) return false;
     const QString target = m_mainWindow->editingBorder()     ? QStringLiteral("border")
                          : m_mainWindow->editingBackground() ? QStringLiteral("background")
+                         : m_mainWindow->editingVolume()     ? QStringLiteral("volume")
                                                              : QStringLiteral("surface");
     QMessageBox::information(m_mainWindow, "Save Texture",
                              QStringLiteral("There is no %1 texture to save: the default one is built in.").arg(target));
@@ -1134,6 +1137,7 @@ bool PresetSerializer::refuseEmptyRecordOrScene(bool scene)
     const bool onlyEnvironment = mw->ui->glWidget->objectCount() <= 1;
     if (mw->isSceneEmpty() && (!scene || onlyEnvironment)
         && mw->m_scene.bgTextureCode.trimmed().isEmpty()
+        && !mw->volumeHasContent()
         && mw->m_scene.soundScriptText.trimmed().isEmpty()) {
         QMessageBox::information(mw, scene ? "Save Scene" : "Save Record",
                                  scene ? "There is nothing to save as a Scene: the scene is empty."
@@ -1349,13 +1353,18 @@ void PresetSerializer::saveTexture(const QString &path)
     // lo tiene il motore (BorderStyle), quindi si chiede su una copia e la si
     // riscrive dopo la conferma.
     const bool isBorder = m_mainWindow->editingBorder();
+    // IL VOLUME della scena: il suo codice, i suoi colori e il suo messaggio,
+    // con "isVolume" (la Library lo offre solo al bersaglio Volume).
+    const bool isVolume = m_mainWindow->editingVolume();
     GLWidget *gl = m_mainWindow->ui->glWidget;
     QString borderHint = (isBorder && gl) ? gl->borderTextureHint() : QString();
     float borderHintSecs = (isBorder && gl) ? gl->borderTextureHintSeconds() : 6.0f;
     QString &hintRef  = isBorder ? borderHint
+                      : isVolume ? m_mainWindow->m_scene.volumeHintText
                       : isBg ? m_mainWindow->m_currentBgTextureHintText
                              : m_mainWindow->m_currentTextureHintText;
     float   &hintSecs = isBorder ? borderHintSecs
+                      : isVolume ? m_mainWindow->m_scene.volumeHintSeconds
                       : isBg ? m_mainWindow->m_currentBgTextureHintSeconds
                              : m_mainWindow->m_currentTextureHintSeconds;
     if (!askSceneHint(m_mainWindow, &hintRef, "texture"))
@@ -1375,7 +1384,12 @@ void PresetSerializer::saveTexture(const QString &path)
     // texture di fascia la faceva diventare la texture di superficie.
     // Lo SFONDO non dipende dal modo (ha il suo shader): in Ray Marching col
     // bersaglio Background si salvava il campo della texture di superficie.
-    if (isBorder) {
+    if (isVolume) {
+        currentCode = m_mainWindow->scriptText(MainWindow::SlotVolumeTexture);
+        if (currentCode.trimmed().isEmpty()) currentCode = m_mainWindow->m_scene.volumeCode;
+        root["isImplicitMode"] = false;
+        root["isVolume"] = true;
+    } else if (isBorder) {
         // BORDO: cio' che il dock Script mostra (lo slot del bordo) o, col dock
         // su un altro modulo, il codice nel motore. Sempre parametrico.
         currentCode = (m_mainWindow->m_currentScriptMode == MainWindow::ScriptModeTexture)
@@ -1415,7 +1429,8 @@ void PresetSerializer::saveTexture(const QString &path)
     currentCode.remove(imgRe);
     // L'immagine del bersaglio: lo sfondo ha il suo percorso (prima si metteva
     // quella della superficie anche salvando lo sfondo).
-    const QString imagePath = isBorder ? borderImage
+    const QString imagePath = isVolume ? QString()
+                            : isBorder ? borderImage
                             : isBg ? m_mainWindow->backgroundImagePath()
                                    : m_mainWindow->surfaceImagePath();
     if (!imagePath.isEmpty()) {
@@ -1425,7 +1440,11 @@ void PresetSerializer::saveTexture(const QString &path)
     if (currentCode.trimmed().isEmpty()) currentCode = "// Texture Preset";
     root["code"] = currentCode;
 
-    if (isBorder && gl) {
+    if (isVolume) {
+        root["hasCustomColors"] = true;
+        root["color1"] = m_mainWindow->m_scene.volumeCol1.name();
+        root["color2"] = m_mainWindow->m_scene.volumeCol2.name();
+    } else if (isBorder && gl) {
         // Inquadratura e colori della texture del BORDO.
         const GLWidget::BorderStyle b = gl->borderStyle();
         root["pan_x"] = (double)b.texPan.x();

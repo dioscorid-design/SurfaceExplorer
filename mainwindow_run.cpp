@@ -9,8 +9,9 @@ void MainWindow::performMasterStop()
 {
     m_masterStopped = true;
 
-    // Lo sfondo e' della scena (T si ferma col path, qui sotto).
+    // Lo sfondo e' della scena (T si ferma col path, qui sotto), e il volume.
     if (ui->glWidget) ui->glWidget->setBackgroundTextureAnimating(false);
+    if (ui->glWidget) ui->glWidget->setVolumeAnimating(false);
 
     // Gli OGGETTI: il selezionato, poi (in una scena) tutti gli altri.
     stopObjectForMaster();
@@ -363,6 +364,7 @@ void MainWindow::runScene(RunOrigin origin, QPushButton *dockBtn)
         m_userStoppedSound = false;
         m_userStoppedTexClock = false;
         m_userStoppedBgClock = false;
+        m_userStoppedVolumeClock = false;
         m_userStoppedCameraMotion = false;
         // Anche gli stop delle SINGOLE mesh: il master rimette in moto qualunque
         // cosa, quindi riarma pure il gate che li protegge dai ricalcoli.
@@ -397,7 +399,7 @@ void MainWindow::runScene(RunOrigin origin, QPushButton *dockBtn)
         && isSceneEmpty()) {
         runOutcomeGuard.surfaceApplied = false;
         const MasterActivity act = masterActivity();
-        if (isWholeSceneEmpty() && !act.texAvailable && !act.bgAvailable && !act.borderAvailable
+        if (isWholeSceneEmpty() && !act.texAvailable && !act.bgAvailable && !act.volAvailable && !act.borderAvailable
             && !act.cameraAvailable && !act.audioAvailable) {
             InputValidator::showEmptySceneNotice(this, "Nothing to start");
             return;
@@ -641,6 +643,7 @@ void MainWindow::runSceneScript(RunOrigin origin, bool runDockOnly)
     //    PROPRIO tempo"). Stessa correzione fatta nel load dei record.
     const bool geomHasTime = hasTimeVariable(currentScript);
     const bool otherHasTime = hasTimeVariable(m_scene.surfaceTextureCode + "\n" + m_scene.bgTextureCode)
+                              || (m_scene.volumeEnabled && hasTimeVariable(m_scene.volumeCode))
                               || anyMeshTextureCodeAnimated();
     if (!applyOnly && (geomHasTime || otherHasTime)) {
         applyAnimationState(geomHasTime, runDockOnly);
@@ -786,6 +789,7 @@ void MainWindow::runSceneImplicit(RunOrigin origin, bool runDockOnly)
     if (ui->glWidget->isBackgroundTextureEnabled() && hasTimeVariable(m_scene.bgTextureCode)) {
         texAnimated = true;
     }
+    if (m_scene.volumeEnabled && hasTimeVariable(m_scene.volumeCode)) texAnimated = true;
 
     const bool applyOnly = (origin == RunOrigin::ServiceCommit);
 
@@ -1899,6 +1903,9 @@ MainWindow::MasterActivity MainWindow::masterActivity() const
     // SFONDO: come START (applyAnimationState).
     a.bgAvailable = gl->isBackgroundTextureEnabled() && hasTimeVariable(m_scene.bgTextureCode);
     a.bgRunning = a.bgAvailable && gl->isBackgroundTextureAnimating();
+    // IL VOLUME della scena: acceso, disegnato e animato.
+    a.volAvailable = m_scene.volumeEnabled && gl->volumeShown() && hasTimeVariable(m_scene.volumeCode);
+    a.volRunning = a.volAvailable && gl->isVolumeAnimating();
 
     // MOTO DELLA CAMERA: rotazioni, path 4D e path 3D si escludono a vicenda e
     // START ne avvia uno (applyStartSideEffects): basta che uno giri.
@@ -2176,6 +2183,8 @@ void MainWindow::applyAnimationState(bool animated, bool dockOnly) {
                         !m_masterStopped && hasTimeVariable(m_scene.bgTextureCode)
                                   && ui->glWidget->isBackgroundTextureEnabled()
                                   && !m_userStoppedBgClock);
+            // E il VOLUME della scena: il suo tempo e il suo stop a mano.
+            ui->glWidget->setVolumeAnimating(volumeWantsClock());
         }
     }
 

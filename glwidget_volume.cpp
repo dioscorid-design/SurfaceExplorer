@@ -52,8 +52,9 @@ struct VolumeUbo {
     float params2[4];         // A, B, C, S
     float col1[4];            // i due colori del dock
     float col2[4];
+    float extra[4];           // densita' (cursore Density), libere
 };
-static_assert(sizeof(VolumeUbo) == 240, "VolumeUbo: blocco std140 di 240 byte");
+static_assert(sizeof(VolumeUbo) == 256, "VolumeUbo: blocco std140 di 256 byte");
 
 const char *kUboBlock =
     "layout(std140, binding = 0) uniform VolumeUBO {\n"
@@ -66,6 +67,7 @@ const char *kUboBlock =
     "    vec4 params2;\n"
     "    vec4 col1;\n"
     "    vec4 col2;\n"
+    "    vec4 extra;\n"
     "} vu;\n";
 
 // IL RAGGIO DI UN PUNTO DELLO SCHERMO (uv in 0..1, nel verso del framebuffer):
@@ -160,8 +162,8 @@ const char *kComputeMain =
     "        footprint = max(len, zm * vu.view.w * vu.range.w);\n"
     "        vec4 v = volume(p);\n"
     "        float fade = 1.0 - smoothstep(vu.view.z, vu.range.y, zm);\n"
-    "        float sigma = max(v.a, 0.0) * fade;\n"
-    "        vec3 em = max(v.rgb, vec3(0.0)) * fade;\n"
+    "        float sigma = max(v.a, 0.0) * fade * vu.extra.x;\n"
+    "        vec3 em = max(v.rgb, vec3(0.0)) * fade * vu.extra.x;\n"
     "        float tau = exp(-sigma * len);\n"
     "        vec3 sLoc = sigma > 1e-4 ? em * ((1.0 - tau) / sigma) : em * len;\n"
     "        acc += T * sLoc;\n"
@@ -263,11 +265,53 @@ void GLWidget::setVolumeTilePixels(int px)
     update();
 }
 
+void GLWidget::setVolumeDensity(float density)
+{
+    m_vol.density = std::max(density, 0.0f);
+    update();
+}
+
+int GLWidget::volumeTileForQuality(int quality)
+{
+    static const int tiles[kVolumeQualityMax] = { 12, 8, 6, 4, 3, 2 };
+    return tiles[std::clamp(quality, 1, kVolumeQualityMax) - 1];
+}
+
+int GLWidget::defaultVolumeQuality()
+{
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    return 2;
+#else
+    return 4;
+#endif
+}
+
+void GLWidget::setVolumeAnimating(bool animating)
+{
+    m_vol.animating = animating;
+    if (animating && m_animTimer && !m_animTimer->isActive()) {
+        m_surfaceTimer.restart();   // azzera la base del dt: niente salti
+        m_animTimer->start();
+    }
+}
+
+bool GLWidget::validateVolumeCode(const QString &code, QString *error)
+{
+    if (error) error->clear();
+    if (!rhi()) return true;   // nessuna GPU ancora: lo dira' il primo fotogramma
+    const QShader cs = bakeShader(volumeSource(true, code).toUtf8(), QShader::ComputeStage);
+    if (!cs.isValid()) {
+        if (error) *error = m_lastCompilationError;
+        return false;
+    }
+    return true;
+}
+
 // IL SORGENTE DI UN PROGRAMMA DEL VOLUME: il blocco, il raggio, cio' che il
 // codice trova, il codice (quello della libreria o la prova), il main.
-QString GLWidget::volumeSource(bool compute) const
+QString GLWidget::volumeSource(bool compute, const QString &userCode) const
 {
-    const QString code = m_vol.code.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : m_vol.code;
+    const QString code = userCode.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : userCode;
     QString src = QStringLiteral("#version 450\n");
     if (compute) {
         src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
@@ -450,7 +494,7 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize)
     if (m_vol.programsBuiltFor == key && m_vol.compute && m_vol.composite) return true;
     dropResource(m_vol.compute);
     dropResource(m_vol.composite);
-    const QShader cs = bakeShader(volumeSource(true).toUtf8(), QShader::ComputeStage);
+    const QShader cs = bakeShader(volumeSource(true, m_vol.code).toUtf8(), QShader::ComputeStage);
     if (!cs.isValid()) {
         m_vol.error = m_lastCompilationError;
         qWarning().noquote() << "Volume: il codice non compila:" << m_vol.error;
@@ -466,7 +510,7 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize)
         return false;
     }
     const QShader vs = bakeShader(QByteArray(kCompositeVs), QShader::VertexStage);
-    const QShader fs = bakeShader(volumeSource(false).toUtf8(), QShader::FragmentStage);
+    const QShader fs = bakeShader(volumeSource(false, m_vol.code).toUtf8(), QShader::FragmentStage);
     if (!vs.isValid() || !fs.isValid()) {
         m_vol.failed = true;
         return false;
@@ -551,6 +595,7 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.params2[3] = env.mathParams.w();
     u.col1[0] = m_vol.col1.x(); u.col1[1] = m_vol.col1.y(); u.col1[2] = m_vol.col1.z();
     u.col2[0] = m_vol.col2.x(); u.col2[1] = m_vol.col2.y(); u.col2[2] = m_vol.col2.z();
+    u.extra[0] = m_vol.density;
     if (!updates) updates = rhi()->nextResourceUpdateBatch();
     updates->updateDynamicBuffer(m_vol.ubo, 0, sizeof(u), &u);
 

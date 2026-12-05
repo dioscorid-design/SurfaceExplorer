@@ -1048,9 +1048,26 @@ public:
     // Fin dove arriva il gas dalla camera (unita' della scena).
     void setVolumeReach(float reach);
     float volumeReach() const { return m_vol.reach; }
+    // Quanto e' fitto il gas: moltiplica luce e oscuramento del codice.
+    void setVolumeDensity(float density);
+    float volumeDensity() const { return m_vol.density; }
     // Il lato in pixel delle colonne della griglia del gas (qualita').
     void setVolumeTilePixels(int px);
     int volumeTilePixels() const { return m_vol.tilePx; }
+    // LA QUALITA' del cursore Quality (1..kVolumeQualityMax): il lato delle
+    // colonne, da 12 pixel a 2. Il default del dispositivo: 4 pixel sul
+    // desktop, 8 sui telefoni.
+    static constexpr int kVolumeQualityMax = 6;
+    static int volumeTileForQuality(int quality);
+    static int defaultVolumeQuality();
+    // L'orologio del volume: gira se il codice usa il tempo e nessuno l'ha
+    // fermato (MainWindow::applyAnimationState, Run/Stop del dock Script).
+    void setVolumeAnimating(bool animating);
+    bool isVolumeAnimating() const { return m_vol.animating; }
+    void resetVolumeTime() { m_vol.time = 0.0f; update(); }
+    // Compila subito il codice (compute e composizione) senza toccare il volume
+    // in uso: false col messaggio dell'errore. Per il Run del dock Script.
+    bool validateVolumeCode(const QString &code, QString *error);
     // Il volume si disegna: acceso, in una scena 3D, nella vista 3D, e il suo
     // codice compila.
     bool volumeShown() const;
@@ -2394,8 +2411,9 @@ private:
     struct VolumeState {
         bool enabled = false;
         bool failed = false;          // codice che non compila o GPU senza compute: spento
-        bool animating = true;
+        bool animating = false;
         float time = 0.0f;            // il suo orologio (advanceClocksBy)
+        float density = 1.0f;
         QString code;
         QString error;
         QVector3D col1 { 1.0f, 0.62f, 0.35f };
@@ -2428,7 +2446,7 @@ private:
         QSize targetsSize;
     };
     VolumeState m_vol;
-    QString volumeSource(bool compute) const;
+    QString volumeSource(bool compute, const QString &code) const;
     bool ensureVolumeTargets(const QSize &size);
     bool ensureVolumeGrid(const QSize &outputSize);
     // Prima del main pass; false = niente volume in questo fotogramma.

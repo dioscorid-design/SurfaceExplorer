@@ -689,6 +689,7 @@ LibraryItem LibraryManager::parseJsonObject(const QJsonObject &root, LibraryType
         // Moto camera da riavviare. "none" resta "none": lo interpreta il load.
         d.activeMotion = root["activeMotion"].toString();
         d.driveFlight = root["driveFlight"].toObject();
+        d.volume = root["volume"].toObject();
         d.observer4D = (float)root["observer4D"].toDouble(4.0);
         // Il record porta DUE messaggi: quello della scena (hintText, comune) e
         // quello della sua TEXTURE. I record salvati prima hanno solo il primo.
@@ -761,6 +762,7 @@ LibraryItem LibraryManager::parseJsonObject(const QJsonObject &root, LibraryType
         if (root.contains("isImplicitMode")) {
             d.isImplicitMode = root["isImplicitMode"].toBool();
         }
+        d.isVolume = root.value("isVolume").toBool();
         // Messaggio opzionale in sovrimpressione, stesse chiavi dei rami Motion e
         // Surface. Serve alle texture che usano le costanti A..F/S: gli slider si
         // sbloccano da soli (updateConstantsUIState legge il codice), ma nulla
@@ -1186,6 +1188,7 @@ QJsonObject LibraryManager::toJson(const LibraryItem &d)
         root["pathMode3D"] = d.pathMode3D;
         root["activeMotion"] = d.activeMotion;
         if (!d.driveFlight.isEmpty()) root["driveFlight"] = d.driveFlight;
+        if (!d.volume.isEmpty()) root["volume"] = d.volume;
 
         QJsonObject tex;
         tex["enabled"] = d.textureEnabled;

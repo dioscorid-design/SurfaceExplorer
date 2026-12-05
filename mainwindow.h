@@ -34,6 +34,7 @@ class QCheckBox;
 class QComboBox;
 class QGroupBox;
 class QRadioButton;
+class QLabel;
 class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -869,6 +870,7 @@ private:
         SlotMeshTexture,        // texture della fascia selezionata
         SlotBorderTexture,      // texture del bordo (bersaglio Border)
         SlotBackgroundTexture,  // texture di sfondo
+        SlotVolumeTexture,      // texture del volume della scena (bersaglio Volume)
         SlotSound               // suono
     };
     // Lo slot della TEXTURE su cui agiscono i comandi adesso: sfondo, fascia
@@ -1235,6 +1237,44 @@ private:
     // il path di un record.
     void applyDriveFlight(const LibraryItem &d);
 
+    // ==========================================================
+    // IL VOLUME DELLA SCENA (mainwindow_volume.cpp)
+    // ==========================================================
+    // Il bersaglio Volume del Renderer (solo nelle scene 3D) e i suoi
+    // cursori Scale, Reach, Density, Quality. Lo stato e' in m_scene
+    // (SceneState::volume*); il motore ne e' la copia (syncVolumeToEngine).
+    void setupVolumeControls();
+    // Il radio Volume c'e' solo in una scena 3D; uscendone col bersaglio
+    // Volume il dock torna sullo sfondo.
+    void refreshVolumeTargetAvailability();
+    bool volumeTargetAvailable() const;
+    // I cursori e le loro etichette dallo stato.
+    void refreshVolumeControls();
+    // Il clic su Volume: lo stato, poi checkbox, colori, Script e Library.
+    void enterVolumeTarget();
+    void onVolumeCheckboxToggled(bool checked);
+    void applyLibraryTextureToVolume(const LibraryItem &data);
+    // Il Run del dock Script col bersaglio Volume: compila e applica.
+    void applyVolumeScript(const QString &code);
+    // Il motore dalla scena: acceso, codice, colori, cursori.
+    void syncVolumeToEngine();
+    // L'orologio del volume secondo le regole degli altri: master, stop a mano, tempo nel codice.
+    bool volumeWantsClock() const;
+    bool volumeHasContent() const;
+    // Il blocco "volume" del record dell'ambiente, e il suo contrario.
+    QJsonObject volumeJson() const;
+    static void volumeFromJson(const QJsonObject &json, SceneState *s);
+    QRadioButton *m_radioVolume = nullptr;
+    QWidget *m_volumePanel = nullptr;
+    QSlider *m_volumeScaleSlider = nullptr;
+    QSlider *m_volumeReachSlider = nullptr;
+    QSlider *m_volumeDensitySlider = nullptr;
+    QSlider *m_volumeQualitySlider = nullptr;
+    QLabel *m_volumeScaleLabel = nullptr;
+    QLabel *m_volumeReachLabel = nullptr;
+    QLabel *m_volumeDensityLabel = nullptr;
+    QLabel *m_volumeQualityLabel = nullptr;
+
     // LA TRAIETTORIA DEI PATH DELLA CAMERA MODELLATA COL MOUSE (pathreshape.h).
     // Col tasto MOUSE: PATH (seconda riga dei dock dei path, accanto a RESET),
     // con l'ambiente selezionato e fuori dal REC, il mouse ruota (sinistro; con
@@ -1326,6 +1366,7 @@ private:
     // e master Start (il master governa tutti i moduli).
     bool m_userStoppedTexClock  = false;
     bool m_userStoppedBgClock   = false;
+    bool m_userStoppedVolumeClock = false;
     bool m_userStoppedGeomClock = false;
     // CHI CHIEDE IL RUN (punto 5, tappa 5.5). Prima lo si deduceva da sender(),
     // da flag alzati attorno alla chiamata (Invio, commit di servizio) e da
@@ -1948,10 +1989,17 @@ private:
     // al radio. Col bersaglio Border gli slider RGB editano il colore del bordo
     // (o il Color 1/2 della sua texture), lo slider Border Thickness il suo
     // spessore, il checkbox Texture e la Library la sua texture.
-    enum class EditTarget { Surface, Border, Background };
+    // VOLUME (scene 3D, mainwindow_volume.cpp): il gas che riempie la scena;
+    // agiscono su di lui checkbox, colori, Library > Textures > Volumes e dock
+    // Script, e i suoi cursori prendono il posto della forma dello sfondo.
+    enum class EditTarget { Surface, Border, Background, Volume };
     EditTarget m_editTarget = EditTarget::Surface;
     bool editingBackground() const { return m_editTarget == EditTarget::Background; }
     bool editingBorder() const { return m_editTarget == EditTarget::Border; }
+    bool editingVolume() const { return m_editTarget == EditTarget::Volume; }
+    // Sfondo o volume: i bersagli della SCENA, non dell'oggetto. I controlli
+    // della superficie (modi, mesh, FOV...) non li riguardano.
+    bool editingSceneLayer() const { return editingBackground() || editingVolume(); }
     // Unico scrittore del bersaglio e delle sue viste (radio a segnali
     // bloccati, slider dello spessore, vista 2D). NON fa la transizione del
     // dock (editor, checkbox, colori, comandi spenti): quella la fa il gestore
@@ -2911,6 +2959,7 @@ private:
         // almeno uno (qualcosa si muove).
         bool texAvailable = false, texRunning = false, texAnyRunning = false;
         bool bgAvailable = false, bgRunning = false;          // texture di sfondo
+        bool volAvailable = false, volRunning = false;        // volume della scena (mainwindow_volume.cpp)
         // Texture del BORDO: un modulo a se', col suo orologio. Sommata alla
         // texture di superficie la faceva risultare "in moto" anche ferma, e
         // il master diceva STOP con un modulo spento.
@@ -2924,12 +2973,13 @@ private:
         // Il path dell'oggetto selezionato (dock Objects), col suo orologio.
         bool objectPathAvailable = false, objectPathRunning = false;
         bool anyRunning() const {
-            return eqRunning || texAnyRunning || bgRunning || borderRunning || cameraRunning || audioRunning
-                || rotationRunning || objectPathRunning;
+            return eqRunning || texAnyRunning || bgRunning || volRunning || borderRunning || cameraRunning
+                || audioRunning || rotationRunning || objectPathRunning;
         }
         bool allRunning() const {
             return (!eqAvailable || eqRunning) && (!texAvailable || texRunning)
-                && (!bgAvailable || bgRunning) && (!borderAvailable || borderRunning)
+                && (!bgAvailable || bgRunning) && (!volAvailable || volRunning)
+                && (!borderAvailable || borderRunning)
                 && (!cameraAvailable || cameraRunning) && (!audioAvailable || audioRunning)
                 && (!rotationAvailable || rotationRunning) && (!objectPathAvailable || objectPathRunning);
         }

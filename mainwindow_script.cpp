@@ -161,6 +161,14 @@ void MainWindow::onRunCurrentScript()
 
     } else if (m_currentScriptMode == ScriptModeTexture) {
         if (ui->btnRunCurrentScript->text().startsWith("Stop")) {
+            // VOLUME: lo Stop ferma il suo solo orologio, protetto dai ricalcoli.
+            if (editingVolume() && ui->glWidget) {
+                ui->glWidget->setVolumeAnimating(false);
+                m_userStoppedVolumeClock = true;
+                updateMasterButtonState();
+                updateScriptButtonText();
+                return;
+            }
             // BORDO: lo Stop ferma il SOLO orologio della texture del bordo, e
             // il gate lo protegge dai ricalcoli (applyAnimationState).
             if (editingBorder() && ui->glWidget) {
@@ -207,6 +215,19 @@ void MainWindow::onRunCurrentScript()
                 }
             }
             updateMasterButtonState();   // riallinea i pulsanti -> "Run ..."
+            return;
+        }
+
+        // RUN COL BERSAGLIO VOLUME sul codice gia' applicato e animato: solo il
+        // riavvio del suo orologio.
+        if (editingVolume() && ui->glWidget && !ui->glWidget->isVolumeAnimating()
+            && m_scene.volumeEnabled
+            && currentText.trimmed() == m_scene.volumeCode.trimmed()
+            && hasTimeVariable(m_scene.volumeCode)) {
+            m_userStoppedVolumeClock = false;
+            ui->glWidget->setVolumeAnimating(true);
+            updateMasterButtonState();
+            updateScriptButtonText();
             return;
         }
 
@@ -758,8 +779,10 @@ bool MainWindow::confirmTextureConstantClash(const QString& texCode, const QStri
     // conflitto con se stesso -- ricaricare la stessa texture darebbe l'avviso.
     QSet<QString> inScene = constantsIn(surfaceCode);
     if (forBackground) {
-        // Sfondo in arrivo: contano superficie e texture di superficie.
+        // Sfondo in arrivo: contano superficie e texture di superficie, e il
+        // volume, che legge gli stessi cursori dell'ambiente.
         inScene.unite(constantsIn(m_scene.surfaceTextureCode));
+        if (m_scene.volumeEnabled) inScene.unite(constantsIn(m_scene.volumeCode));
     } else {
         // Texture in arrivo: contano superficie e sfondo.
         inScene.unite(constantsIn(m_scene.bgTextureCode));
@@ -914,6 +937,12 @@ void MainWindow::onApplyTextureScriptClicked()
     // della fascia (trovati dal test degli scenari).
 
     if (code.trimmed().isEmpty()) return;
+
+    // IL VOLUME della scena: il suo codice, compilato e applicato (mainwindow_volume.cpp).
+    if (editingVolume()) {
+        applyVolumeScript(code);
+        return;
+    }
 
     QString imgPath = TextureCode::resolveImagePath(code);
     if (imgPath.startsWith("NOT_FOUND|")) {
@@ -1607,7 +1636,10 @@ void MainWindow::updateScriptButtonText() {
         // Stato reale dell'orologio della texture interessata (sfondo o superficie).
         bool texMoving = false;
         if (ui->glWidget) {
-            if (isBackground) {
+            if (editingVolume()) {
+                texMoving = ui->glWidget->isVolumeAnimating() && m_scene.volumeEnabled
+                        && hasTimeVariable(m_scene.volumeCode);
+            } else if (isBackground) {
                 texMoving = ui->glWidget->isBackgroundTextureAnimating()
                         && ui->glWidget->isBackgroundTextureEnabled()
                         && hasTimeVariable(m_scene.bgTextureCode);
@@ -1643,7 +1675,19 @@ void MainWindow::updateScriptButtonText() {
         // modifica il testo.
         bool texCodeAnimated = hasTimeVariable(codeOnly);
 
-        if (editingBorder()) {
+        if (editingVolume()) {
+            ui->btnScriptMode->setText("Texture");
+            ui->btnRunCurrentScript->setText(texMoving ? "Stop Volume Texture" : "Run Volume Texture");
+            ui->txtScriptEditor->setEnabled(true);
+            ui->txtScriptEditor->setPlaceholderText(
+                "Write GLSL for the Volume Texture: what fills the space at the point p.\n"
+                "vec4 volume(vec3 p) { ... } returns the light given off (rgb) and how much the gas\n"
+                "darkens what lies behind it (a), per unit of length.\n"
+                "Example: vec4 volume(vec3 p) { float d = vol_fbm(p * 0.3, 5); return vec4(u_col1 * d, 0.2 * d); }");
+
+            enableRun = hasGLSLCode && (texMoving || texCodeAnimated || isModified);
+            enableSave = hasGLSLCode;
+        } else if (editingBorder()) {
             ui->btnScriptMode->setText("Texture");
             ui->btnRunCurrentScript->setText(texMoving ? "Stop Border Texture" : "Run Border Texture");
             ui->txtScriptEditor->setEnabled(true);

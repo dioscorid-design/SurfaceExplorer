@@ -291,6 +291,8 @@ bool MainWindow::libraryTextureIsActive(const LibraryItem &data)
     // della superficie veniva presa per un riclic sulla superficie e al bordo
     // non arrivava.
     if (editingBorder()) return false;
+    // VOLUME: lo stesso, la voce si riapplica sempre (e riparte da capo).
+    if (editingVolume()) return false;
 
     // 1. Recuperiamo il codice attualmente in uso nel tab attivo
     QString activeCode;

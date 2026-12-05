@@ -622,6 +622,7 @@ void MainWindow::setSceneSpace(SceneSpace space)
     // I moti 4D dell'ambiente dipendono dallo spazio (environment4DUsable): da
     // Scene 3D in poi spenti finche' non entra una Cross Section.
     updateRotation4DControls();
+    refreshVolumeTargetAvailability();   // il Volume solo nelle scene 3D
 }
 
 // La P di una Shape o di un record: come environmentHasP, dal file. Prima si
@@ -980,7 +981,7 @@ void MainWindow::applySceneEnvironmentGating()
             ? QStringLiteral("The environment of a scene has no surface: its texture is the background.")
             : QString());
     bool clicked = false;
-    if (environment && !editingBackground() && ui->radioBackground) {
+    if (environment && !editingSceneLayer() && ui->radioBackground) {
         // Il clic vero, per la transizione del dock (script, colori, Library).
         ui->radioBackground->click();
         m_backgroundForcedByEnvironment = true;
