@@ -23,8 +23,27 @@
 //     griglia, e il colore diventa S + T * colore. Poi un terzo passo, con la
 //     profondita' di nuovo attaccata, per trasparenti e linee.
 // I trasparenti si disegnano dopo il gas: non ne sono velati (approssimazione
-// detta all'utente). Il volume esiste solo nelle scene 3D (non 4D, H3, S3:
-// quelle verranno dopo, scelta dell'utente).
+// detta all'utente).
+//
+// NELLE SCENE CURVE, H3 e S3 (scelte dell'utente, 2026-12-06). Solo nelle
+// viste da dentro (H3 Perspective e Wide, S3 Perspective): da fuori si guarda
+// il modello, e il gas non si disegna. I raggi di luce sono geodetiche: la
+// griglia cammina lungo la geodetica di ogni colonna (VOL_CURVED), le fette
+// sono distanze lungo il raggio (non profondita' dell'occhio), e la
+// composizione legge dalla profondita' della scena la distanza dell'opaco
+// lungo il raggio (com'e' scritta dagli shader: in H3 un punto a d / (1 + d)
+// sul raggio, hyperbolicPerspectiveClip; in S3 la distanza stessa,
+// sphericalClip). IL PUNTO p della funzione: in H3 le coordinate delle
+// posizioni degli oggetti (la carta esponenziale nel centro della scena, in
+// unita' della scena, diviso Scale): vicino al centro il gas e' quello di R3,
+// lontano si stira. In S3 quella carta si chiude all'antipodo del centro, dove
+// tutte le direzioni si incontrano: DUE CARTE, quella del centro nella sua
+// semisfera e quella dell'antipodo (con un rumore spostato, VOL_SHIFT)
+// nell'altra, sfumate attorno all'equatore (VOL_BAND): nessun punto singolare.
+// In S3 il raggio si ferma dopo un giro (2 pi raggi: torna alla camera e
+// ripeterebbe la stessa strada), e la luce del gas si spegne nella nebbia di
+// S3 come quella degli oggetti. LE STELLE seguono il raggio curvo a corde
+// (vol_starsCurved). Il 4D resta fuori.
 #include "glwidget.h"
 #include "tubecurvesampler.h"
 
@@ -53,9 +72,15 @@ struct VolumeUbo {
     float params2[4];         // A, B, C, S
     float col1[4];            // i due colori del dock
     float col2[4];
-    float extra[4];           // densita' (Density), un pixel (angolo; in ortogonale lato), 1 in ortogonale, libera
+    float extra[4];           // densita' (Density), un pixel (angolo; in ortogonale lato), 1 in ortogonale,
+                              // 1 = senza dissolvenza in fondo (S3: il giro intero)
+    // LA SCENA CURVA (VOL_CURVED; zero in R3):
+    float worldFromEye[16];   // la camera nel mondo girato dall'ambiente (curvedWorldCamera): occhio -> mondo
+    float eyeFromWorld[16];   // la sua inversa
+    float curved[4];          // p per raggio (raggio / Scale), nebbia di S3 per raggio, raggio (unita' della
+                              // scena), passo delle corde delle stelle (unita' della scena)
 };
-static_assert(sizeof(VolumeUbo) == 256, "VolumeUbo: blocco std140 di 256 byte");
+static_assert(sizeof(VolumeUbo) == 400, "VolumeUbo: blocco std140 di 400 byte");
 
 const char *kUboBlock =
     "layout(std140, binding = 0) uniform VolumeUBO {\n"
@@ -69,6 +94,9 @@ const char *kUboBlock =
     "    vec4 col1;\n"
     "    vec4 col2;\n"
     "    vec4 extra;\n"
+    "    mat4 worldFromEye;\n"
+    "    mat4 eyeFromWorld;\n"
+    "    vec4 curved;\n"
     "} vu;\n";
 
 // IL RAGGIO DI UN PUNTO DELLO SCHERMO (uv in 0..1, nel verso del framebuffer):
@@ -99,6 +127,94 @@ const char *kRayFunc =
     "    vec4 f = vu.invProj * vec4(ndc, 1.0, 1.0);\n"
     "    a = n.xyz / n.w;\n"
     "    dir = f.xyz / f.w - a;\n"
+    "}\n";
+
+// LA SCENA CURVA (VOL_CURVED; VOL_SPHERICAL in S3, altrimenti H3). I punti sono
+// quelli del modello in R^4 (curvedspace.h): (x, y, z, w), il centro della
+// scena (0, 0, 0, 1); le distanze in raggi di curvatura. Il raggio di un pixel
+// e' la geodetica che parte dalla camera (l'origine del suo riferimento)
+// nella direzione u dell'occhio; worldFromEye lo porta nel mondo girato
+// dall'ambiente, dove il gas e' fermo (come il reticolo).
+// LE DUE CARTE DI S3 (vol_chartPoint): 0, il logaritmo nel centro; 1, quello
+// nell'antipodo (-X: -I e' un'isometria di S3), spostato di VOL_SHIFT perche'
+// sia un altro tratto del campo (una struttura scritta attorno all'origine non
+// si vede due volte). Il peso della seconda (vol_antipodeWeight) passa da 0 a
+// 1 fra pi/2 - VOL_BAND e pi/2 + VOL_BAND dal centro: ogni carta si usa entro
+// 2 raggi dal suo centro, dove si stira al piu' di 2.2 volte. In H3 c'e' solo
+// la carta 0.
+// Il logaritmo in H3 da asinh |xyz|, non da acosh w: vicino al centro con la
+// camera lontana w nasce da una differenza di numeri grandi (cosh 6 ~ 200), e
+// acosh vicino a 1 la ingrandisce; asinh e' lineare li'. Scritta coi
+// logaritmi (anche per HLSL, che non ha asinh), lontano log 2n: n^2 uscirebbe
+// dal float.
+const char *kCurvedFunc =
+    "const float VOL_PI = 3.14159265;\n"
+    "const float VOL_BAND = 0.39269908;\n"
+    "const vec3 VOL_SHIFT = vec3(57.31, -23.17, 91.73);\n"
+    "vec4 vol_geodesic(vec3 u, float s) {\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    return vu.worldFromEye * vec4(sin(s) * u, cos(s));\n"
+    "#else\n"
+    "    return vu.worldFromEye * vec4(sinh(s) * u, cosh(s));\n"
+    "#endif\n"
+    "}\n"
+    // La distanza dall'origine del modello, in raggi.
+    "float vol_radius(vec4 X) {\n"
+    "    float n = length(X.xyz);\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    return atan(n, X.w);\n"
+    "#else\n"
+    "    return n < 1.0e4 ? log(n + sqrt(n * n + 1.0)) : log(2.0 * n);\n"
+    "#endif\n"
+    "}\n"
+    "vec3 vol_log(vec4 X) {\n"
+    "    float n = length(X.xyz);\n"
+    "    return n > 1.0e-30 ? X.xyz * (vol_radius(X) / n) : vec3(0.0);\n"
+    "}\n"
+    "vec4 vol_exp(vec3 v) {\n"
+    "    float r = length(v);\n"
+    "    vec3 d = r > 1.0e-30 ? v / r : vec3(0.0);\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    return vec4(sin(r) * d, cos(r));\n"
+    "#else\n"
+    "    return vec4(sinh(r) * d, cosh(r));\n"
+    "#endif\n"
+    "}\n"
+    // La larghezza di un fascio di raggi a distanza s (raggi) per unita'
+    // d'angolo: sinh s in H3, |sin s| in S3 (oltre pi i raggi si riaprono).
+    "float vol_spread(float s) {\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    return abs(sin(s));\n"
+    "#else\n"
+    "    return sinh(s);\n"
+    "#endif\n"
+    "}\n"
+    "vec3 vol_chartPoint(vec4 X, int chart) {\n"
+    "    if (chart == 1) return vol_log(-X) * vu.curved.x + VOL_SHIFT;\n"
+    "    return vol_log(X) * vu.curved.x;\n"
+    "}\n"
+    "vec4 vol_chartToWorld(vec3 p, int chart) {\n"
+    "    if (chart == 1) return -vol_exp((p - VOL_SHIFT) / vu.curved.x);\n"
+    "    return vol_exp(p / vu.curved.x);\n"
+    "}\n"
+    "float vol_antipodeWeight(vec4 X) {\n"
+    "    return smoothstep(0.5 * VOL_PI - VOL_BAND, 0.5 * VOL_PI + VOL_BAND, vol_radius(X));\n"
+    "}\n"
+    // LA DISTANZA DELL'OPACO lungo il raggio (unita' della scena) dalla
+    // profondita' d del pixel; il fondo (d = 1) e' infinito. La profondita' e'
+    // quella di un punto sul raggio: in H3 a d / (1 + d) (raggi), in S3 alla
+    // profondita' d stessa.
+    "float vol_opaqueDistance(vec2 uv, float d) {\n"
+    "    if (d >= 1.0) return 1e30;\n"
+    "    vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
+    "    vec4 e = vu.invProj * vec4(ndc, 2.0 * d - 1.0, 1.0);\n"
+    "    vec3 q = e.xyz / e.w;\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    return -q.z * vu.curved.z;\n"
+    "#else\n"
+    "    float m = min(length(q), 0.999999);\n"
+    "    return m / (1.0 - m) * vu.curved.z;\n"
+    "#endif\n"
     "}\n";
 
 // CIO' CHE IL CODICE DEL VOLUME TROVA: il tempo e i cursori come nelle altre
@@ -193,6 +309,65 @@ const char *kComputeMain =
     "    }\n"
     "}\n";
 
+// LA GRIGLIA NELLA SCENA CURVA: le fette sono distanze lungo il raggio (unita'
+// della scena), il punto di ogni fetta sta sulla geodetica. In S3 due carte
+// (vol_sample: ciascuna col suo peso, ognuna non negativa prima di
+// sommarle). La grandezza della cella (footprint): la lunghezza della fetta,
+// o il lato della colonna a quella distanza, che in H3 cresce come sinh. LA
+// NEBBIA DI S3 (fogPerP: la densita' per raggio, in unita' di p): la luce del
+// gas arriva attenuata come quella degli oggetti, dentro la fetta insieme
+// all'assorbimento del gas; T resta la trasparenza del solo gas, perche' il
+// colore degli oggetti dietro ha gia' la sua nebbia (surface.frag). Cosi' la
+// nebbia davanti al gas si conta come se fosse dietro: approssimazione, piccola
+// col gas sottile. La dissolvenza in fondo manca se il raggio fa il giro intero
+// (extra.w).
+const char *kCurvedComputeMain =
+    "vec4 vol_sample(vec4 X) {\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    float w2 = vol_antipodeWeight(X);\n"
+    "    vec4 v = vec4(0.0);\n"
+    "    if (w2 < 1.0) v += (1.0 - w2) * max(volume(vol_chartPoint(X, 0)), vec4(0.0));\n"
+    "    if (w2 > 0.0) v += w2 * max(volume(vol_chartPoint(X, 1)), vec4(0.0));\n"
+    "    return v;\n"
+    "#else\n"
+    "    return volume(vol_chartPoint(X, 0));\n"
+    "#endif\n"
+    "}\n"
+    "void main() {\n"
+    "    ivec3 g = ivec3(vu.grid.xyz);\n"
+    "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
+    "    if (xy.x >= g.x || xy.y >= g.y) return;\n"
+    "    vol_setGlobals();\n"
+    "    vec2 uv = (vec2(xy) + 0.5) / vec2(g.xy);\n"
+    "    vec3 a, dir;\n"
+    "    vol_eyeRay(uv, a, dir);\n"
+    "    vec3 u = normalize(dir);\n"
+    "    float perRadius = 1.0 / vu.curved.z;\n"
+    "    float fogPerP = vu.curved.y / vu.curved.x;\n"
+    "    vec3 acc = vec3(0.0);\n"
+    "    float T = 1.0;\n"
+    "    float Tf = 1.0;\n"
+    "    float z0 = vu.range.x;\n"
+    "    for (int k = 0; k < g.z; ++k) {\n"
+    "        float z1 = vol_depthAt(float(k + 1));\n"
+    "        float zm = 0.5 * (z0 + z1);\n"
+    "        float sm = zm * perRadius;\n"
+    "        float len = (z1 - z0) * vu.range.w;\n"
+    "        footprint = max(len, vol_spread(sm) * vu.curved.x * vu.view.w);\n"
+    "        vec4 v = vol_sample(vol_geodesic(u, sm));\n"
+    "        float fade = vu.extra.w > 0.5 ? 1.0 : 1.0 - smoothstep(vu.view.z, vu.range.y, zm);\n"
+    "        float sigma = max(v.a, 0.0) * fade * vu.extra.x;\n"
+    "        vec3 em = max(v.rgb, vec3(0.0)) * fade * vu.extra.x;\n"
+    "        float st = sigma + fogPerP;\n"
+    "        vec3 sLoc = st > 1e-4 ? em * ((1.0 - exp(-st * len)) / st) : em * len;\n"
+    "        acc += T * Tf * sLoc;\n"
+    "        T *= exp(-sigma * len);\n"
+    "        Tf *= exp(-fogPerP * len);\n"
+    "        imageStore(froxels, ivec3(xy, k), vec4(acc, T));\n"
+    "        z0 = z1;\n"
+    "    }\n"
+    "}\n";
+
 // LA COMPOSIZIONE: il triangolo a tutto schermo; la profondita' del pixel
 // diventa la profondita' dell'occhio, e da li' la fetta (continua) della
 // griglia. Il valore alla fine della fetta j sta nel texel j-1: fra due fette
@@ -282,22 +457,156 @@ const char *kCompositeMain =
     "    return light;\n"
     "}\n"
     "#endif\n"
+    "#if defined(HAS_STARS) && defined(VOL_CURVED)\n"
+    // LE STELLE NELLA SCENA CURVA. Le celle sono quelle di p (la carta, o le
+    // due carte di S3), dove il raggio non e' dritto: lo si segue a CORDE,
+    // da un punto della geodetica al successivo, e ogni corda passa le sue
+    // celle come in R3. Il passo (curved.w) e' tale che la corda resti entro
+    // 0.05 di p dall'arco (in H3 la curvatura del raggio nella carta, per
+    // unita' di lunghezza, non supera 1 raggio^-1; in S3, entro 2 raggi dal
+    // centro di una carta, 3.2): una stella si vede solo dai raggi che le
+    // passano entro ~0.15, e sta ad almeno 0.2 dalle facce della sua cella,
+    // quindi la corda di quei raggi entra nella stessa cella. Le corde si
+    // toccano agli estremi: una cella appena vista non si riconta (last, per
+    // carta). La stella pero' si misura esatta: dal suo punto nel mondo, nel
+    // riferimento dell'occhio, la direzione e la distanza lungo il raggio;
+    // lo scarto dal raggio del pixel e' un angolo, e la grandezza di un pixel
+    // alla stella e' quella di un fascio di raggi (sinh in H3, |sin| in S3).
+    // In S3 la stella si vede nei due versi del cerchio massimo: oltre meta'
+    // giro (pi raggi) la corda incontra l'altra immagine, nella direzione
+    // opposta e a 2 pi meno la distanza. Ogni stella col peso della sua carta
+    // e la nebbia di S3.
+    "vec3 vol_curvedStar(vec2 uv, vec3 cell, int chart, vec3 u, bool otherImage, float sOpaque, float sMax,\n"
+    "                    float reach, bool fadeEnd) {\n"
+    "    vec3 pos = vec3(0.5);\n"
+    "    vec3 col = vec3(1.0);\n"
+    "    float b = star(cell, pos, col);\n"
+    "    if (b <= 0.0) return vec3(0.0);\n"
+    "    vec4 X = vol_chartToWorld(cell + clamp(pos, 0.0, 1.0), chart);\n"
+    "    float weight = 1.0;\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    float w2 = vol_antipodeWeight(X);\n"
+    "    weight = chart == 1 ? w2 : 1.0 - w2;\n"
+    "    if (weight <= 0.0) return vec3(0.0);\n"
+    "#endif\n"
+    "    vec4 E = vu.eyeFromWorld * X;\n"
+    "    float n = length(E.xyz);\n"
+    "    if (n < 1e-30) return vec3(0.0);\n"
+    "    vec3 v = E.xyz / n;\n"
+    "    float dist = vol_radius(E);\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    if (otherImage) { v = -v; dist = 2.0 * VOL_PI - dist; }\n"
+    "#endif\n"
+    "    float c = dot(v, u);\n"
+    "    float along = dist * vu.curved.x;\n"
+    "    if (c <= 0.0 || along <= 1e-3 || along >= sMax) return vec3(0.0);\n"
+    "    vec3 off = v - u * c;\n"
+    "    float pix = vu.extra.y;\n"
+    "    float perPixel = max(pix * vol_spread(dist) * vu.curved.x, 1e-12);\n"
+    "    float px = length(off) / pix;\n"
+    "    float size = max(0.75 + 0.5 * sqrt(b), 0.03 * sqrt(b) / perPixel);\n"
+    "    float core = exp(-0.5 * px * px / (size * size));\n"
+    "    float halo = 0.12 * exp(-px / min(2.5 * size, 0.04 / perPixel));\n"
+    "    float dx = abs(off.x) / pix;\n"
+    "    float dy = abs(off.y) / pix;\n"
+    "    float spikes = 0.5 * max(b - 1.0, 0.0)\n"
+    "                 * (exp(-dy / 0.7 - dx / min(6.0 * size, 0.1 / perPixel))\n"
+    "                    + exp(-dx / 0.7 - dy / min(6.0 * size, 0.1 / perPixel)));\n"
+    "    float fade = fadeEnd ? 1.0 - smoothstep(0.6 * reach, reach, along) : 1.0;\n"
+    "    float T = vol_gasTo(uv, along / vu.range.w).a;\n"
+    "    float seen = smoothstep(along - 0.1, along + 0.1, sOpaque);\n"
+    "    float fog = exp(-vu.curved.y * dist);\n"
+    "    return col * b * (core + halo + spikes) * fade * T * seen * fog * weight;\n"
+    "}\n"
+    "vec3 vol_chordStars(vec2 uv, vec3 pa, vec3 pb, int chart, vec3 u, bool otherImage, float sOpaque,\n"
+    "                    float sMax, float reach, bool fadeEnd, inout vec3 last, inout int budget) {\n"
+    "    vec3 light = vec3(0.0);\n"
+    "    vec3 d = pb - pa;\n"
+    "    float len = length(d);\n"
+    "    vec3 rd = len > 1e-9 ? d / len : vec3(0.0, 0.0, 1.0);\n"
+    "    vec3 cell = floor(pa);\n"
+    "    vec3 st = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);\n"
+    "    vec3 tDelta = 1.0 / max(abs(rd), vec3(1e-6));\n"
+    "    vec3 tMax = (st * (cell - pa) + st * 0.5 + 0.5) * tDelta;\n"
+    "    for (int i = 0; i < 32; ++i) {\n"
+    "        if (budget <= 0) break;\n"
+    "        if (cell != last) {\n"
+    "            light += vol_curvedStar(uv, cell, chart, u, otherImage, sOpaque, sMax, reach, fadeEnd);\n"
+    "            last = cell;\n"
+    "            --budget;\n"
+    "        }\n"
+    "        if (min(tMax.x, min(tMax.y, tMax.z)) > len) break;\n"
+    "        if (tMax.x < tMax.y && tMax.x < tMax.z) { tMax.x += tDelta.x; cell.x += st.x; }\n"
+    "        else if (tMax.y < tMax.z) { tMax.y += tDelta.y; cell.y += st.y; }\n"
+    "        else { tMax.z += tDelta.z; cell.z += st.z; }\n"
+    "    }\n"
+    "    return light;\n"
+    "}\n"
+    // Fino all'opaco o alla portata delle stelle (unita' di p: 100 al piu',
+    // come in R3); in S3 al piu' un giro, senza dissolvenza se il giro e'
+    // intero (extra.w) e dentro la portata.
+    "vec3 vol_starsCurved(vec2 uv, vec3 u, float zMax) {\n"
+    "    float reach = min(vu.range.y * vu.range.w, 100.0);\n"
+    "    bool fadeEnd = !(vu.extra.w > 0.5 && vu.range.y * vu.range.w <= 100.0);\n"
+    "    float sOpaque = min(zMax, 1e20) * vu.range.w;\n"
+    "    float sMax = min(sOpaque + 0.1, reach);\n"
+    "    if (sMax <= 0.0) return vec3(0.0);\n"
+    "    float perRadius = 1.0 / vu.curved.z;\n"
+    "    float sEnd = sMax / vu.range.w;\n"
+    "    vec3 light = vec3(0.0);\n"
+    "    vec3 last0 = vec3(1e9);\n"
+    "    vec3 last1 = vec3(1e9);\n"
+    "    int budget = 320;\n"
+    "    float s0 = vu.range.x;\n"
+    "    vec4 X0 = vol_geodesic(u, s0 * perRadius);\n"
+    "    for (int j = 0; j < 256; ++j) {\n"
+    "        if (s0 >= sEnd || budget <= 0) break;\n"
+    "        float s1 = min(s0 + vu.curved.w, sEnd);\n"
+    "        vec4 X1 = vol_geodesic(u, s1 * perRadius);\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "        bool otherImage = 0.5 * (s0 + s1) * perRadius > VOL_PI;\n"
+    "        float r0 = vol_radius(X0);\n"
+    "        float r1 = vol_radius(X1);\n"
+    "        if (min(r0, r1) < 0.5 * VOL_PI + VOL_BAND + 0.05)\n"
+    "            light += vol_chordStars(uv, vol_chartPoint(X0, 0), vol_chartPoint(X1, 0), 0, u, otherImage,\n"
+    "                                    sOpaque, sMax, reach, fadeEnd, last0, budget);\n"
+    "        if (max(r0, r1) > 0.5 * VOL_PI - VOL_BAND - 0.05)\n"
+    "            light += vol_chordStars(uv, vol_chartPoint(X0, 1), vol_chartPoint(X1, 1), 1, u, otherImage,\n"
+    "                                    sOpaque, sMax, reach, fadeEnd, last1, budget);\n"
+    "#else\n"
+    "        light += vol_chordStars(uv, vol_chartPoint(X0, 0), vol_chartPoint(X1, 0), 0, u, false,\n"
+    "                                sOpaque, sMax, reach, fadeEnd, last0, budget);\n"
+    "#endif\n"
+    "        s0 = s1;\n"
+    "        X0 = X1;\n"
+    "    }\n"
+    "    return light;\n"
+    "}\n"
+    "#endif\n"
     "void main() {\n"
     "    vec2 uv = gl_FragCoord.xy / vu.view.xy;\n"
     "    float d = texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r;\n"
+    "#ifdef VOL_CURVED\n"
+    "    float z = vol_opaqueDistance(uv, d);\n"
+    "#else\n"
     "    float z = 1e30;\n"
     "    if (d < 1.0) {\n"
     "        vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
     "        vec4 e = vu.invProj * vec4(ndc, 2.0 * d - 1.0, 1.0);\n"
     "        z = -e.z / e.w;\n"
     "    }\n"
+    "#endif\n"
     "    vec4 gas = vol_gasTo(uv, z);\n"
     "    vec3 col = gas.rgb;\n"
     "#ifdef HAS_STARS\n"
     "    vol_setGlobals();\n"
     "    vec3 a, dir;\n"
     "    vol_eyeRay(uv, a, dir);\n"
+    "#ifdef VOL_CURVED\n"
+    "    col += vol_starsCurved(uv, normalize(dir), z);\n"
+    "#else\n"
     "    col += vol_stars(uv, a, dir, z);\n"
+    "#endif\n"
     "#endif\n"
     "    fragColor = vec4(col, gas.a);\n"
     "}\n";
@@ -313,7 +622,9 @@ void dropResource(T *&r)
 
 bool GLWidget::volumeShown() const
 {
-    return m_vol.enabled && m_scene3D && !curvedSpace() && !m_isFlatView && !m_vol.failed;
+    // Nelle scene curve solo da dentro (scelta dell'utente, 2026-12-06).
+    const bool view = !curvedSpace() || curvedView() == CurvedView::Inside;
+    return m_vol.enabled && m_scene3D && view && !m_isFlatView && !m_vol.failed;
 }
 
 void GLWidget::setVolumeEnabled(bool on)
@@ -408,21 +719,27 @@ bool GLWidget::validateVolumeCode(const QString &code, QString *error)
 }
 
 // IL SORGENTE DI UN PROGRAMMA DEL VOLUME: il blocco, il raggio, cio' che il
-// codice trova, il codice (quello della libreria o la prova), il main.
+// codice trova, il codice (quello della libreria o la prova), il main. Nella
+// scena curva (lo spazio di adesso: i programmi si rifanno cambiandolo) anche
+// la geodetica e le carte, e il main suo.
 QString GLWidget::volumeSource(bool compute, const QString &userCode) const
 {
     const QString code = userCode.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : userCode;
+    const bool curved = curvedSpace();
     QString src = QStringLiteral("#version 450\n");
+    if (curved) src += QStringLiteral("#define VOL_CURVED 1\n");
+    if (m_spherical) src += QStringLiteral("#define VOL_SPHERICAL 1\n");
     if (compute) {
         src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
     }
     src += QString::fromLatin1(kUboBlock);
     if (compute) src += QStringLiteral("layout(binding = 1, rgba16f) uniform writeonly highp image3D froxels;\n");
     src += QString::fromLatin1(kRayFunc);
+    if (curved) src += QString::fromLatin1(kCurvedFunc);
     if (compute) {
         src += QString::fromLatin1(kPrelude);
         src += QStringLiteral("// ---- il codice del volume ----\n") + code + QStringLiteral("\n// ----\n");
-        src += QString::fromLatin1(kComputeMain);
+        src += QString::fromLatin1(curved ? kCurvedComputeMain : kComputeMain);
     } else {
         // Le stelle, se il codice le da' (float star(vec3 cell, out vec3 pos,
         // out vec3 color)): la composizione ha anche il codice.
@@ -596,9 +913,10 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize)
         m_vol.programsBuiltFor.clear();
     }
 
-    // I programmi: una volta per codice (e quando le risorse cambiano). Un
-    // codice che non compila spegne il volume finche' non cambia.
-    const QString key = m_vol.code + QStringLiteral("|%1").arg(quintptr(m_vol.rpCompose));
+    // I programmi: una volta per codice e spazio (e quando le risorse
+    // cambiano). Un codice che non compila spegne il volume finche' non cambia.
+    const int space = m_spherical ? 2 : m_hyperbolic ? 1 : 0;
+    const QString key = m_vol.code + QStringLiteral("|%1|%2").arg(quintptr(m_vol.rpCompose)).arg(space);
     if (m_vol.programsBuiltFor == key && m_vol.compute && m_vol.composite) return true;
     dropResource(m_vol.compute);
     dropResource(m_vol.composite);
@@ -670,8 +988,25 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     sceneFromEye.scale(1.0f / m_vol.scale);
     sceneFromEye *= world.inverted() * m_view.inverted();
 
-    const float nearZ = std::min(0.02f * m_vol.scale, 0.05f * m_vol.reach);
-    const float farZ = std::max(m_vol.reach, nearZ * 2.0f);
+    // NELLA SCENA CURVA le fette sono distanze lungo il raggio: in H3 fino a
+    // 40 raggi al piu' (le coordinate crescono come e^d: a 40 restano sotto
+    // 1e20 in float), in S3 fino a un giro (2 pi raggi: poi il raggio
+    // ripercorre la stessa strada). Un giro intero dentro la portata non ha
+    // dissolvenza in fondo: oltre c'e' il colore della nebbia, come per gli
+    // oggetti.
+    const bool curved = curvedSpace();
+    const float radius = curved ? float(curvatureRadius()) : 1.0f;
+    float reach = m_vol.reach;
+    bool wholeTurn = false;
+    if (curved && m_spherical) {
+        const float turn = float(2.0 * M_PI) * radius * 0.999f;
+        wholeTurn = reach >= turn;
+        reach = std::min(reach, turn);
+    } else if (curved) {
+        reach = std::min(reach, 40.0f * radius);
+    }
+    const float nearZ = std::min(0.02f * m_vol.scale, 0.05f * reach);
+    const float farZ = std::max(reach, nearZ * 2.0f);
     const float tanHalf = std::tan(effectiveCameraFov() * 0.5f * float(M_PI) / 180.0f);
     // IN ORTOGONALE le fette dal piano della camera (dove render() taglia, col
     // volume) alla portata, e la mezza altezza della finestra
@@ -710,6 +1045,32 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.extra[0] = m_vol.density;
     u.extra[1] = 2.0f * (ortho ? orthoHalfH : tanHalf) / float(std::max(1, outputSize.height()));   // un pixel (stelle)
     u.extra[2] = ortho ? 1.0f : 0.0f;
+    u.extra[3] = wholeTurn ? 1.0f : 0.0f;
+    if (curved) {
+        // La camera nel mondo girato dall'ambiente (come il reticolo) e la sua
+        // inversa, colonna per colonna come le mat4 di GLSL.
+        const Space4::Matrix camera = curvedWorldCamera();
+        const Space4::Matrix inverse = curvedGeometry().inverse(camera);
+        for (int col = 0; col < 4; ++col)
+            for (int row = 0; row < 4; ++row) {
+                u.worldFromEye[col * 4 + row] = float(camera.m[row][col]);
+                u.eyeFromWorld[col * 4 + row] = float(inverse.m[row][col]);
+            }
+        u.curved[0] = radius / m_vol.scale;
+        u.curved[1] = m_spherical ? float(m_s3FogDensity) : 0.0f;
+        u.curved[2] = radius;
+        // IL PASSO DELLE CORDE DELLE STELLE (vol_starsCurved): la corda di un
+        // passo h (raggi) si scosta dall'arco di A h^2 / 8 al piu' (A la
+        // curvatura del raggio nella carta: 1 in H3, 3.2 in S3, misurate),
+        // cioe' di A h^2 / 8 * raggio / Scale in p: entro 0.05 con
+        // h = sqrt(0.4 Scale / (A raggio)). In unita' della scena h * raggio;
+        // non oltre 8 celle, e al piu' 240 corde fino alla portata delle stelle.
+        const float bend = m_spherical ? 3.2f : 1.0f;
+        float chord = std::sqrt(0.4f * m_vol.scale * radius / bend);
+        chord = std::min(chord, 8.0f * m_vol.scale);
+        const float starReach = std::min(farZ, 100.0f * m_vol.scale);
+        u.curved[3] = std::max(chord, starReach / 240.0f);
+    }
     if (!updates) updates = rhi()->nextResourceUpdateBatch();
     updates->updateDynamicBuffer(m_vol.ubo, 0, sizeof(u), &u);
 

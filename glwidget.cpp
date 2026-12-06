@@ -6031,6 +6031,7 @@ void GLWidget::setHyperbolicSpace(bool on)
     // ...ed e' la camera a cui la riporta il RESET View (hyperbolicStartCamera).
     m_h3StartCamera = m_h3Camera;
     m_h3StartRadiiPerSceneUnit = m_h3RadiiPerSceneUnit;
+    m_vol.failed = false;   // il volume ha i programmi dello spazio (glwidget_volume.cpp): si riprova
     update();
 }
 
@@ -6059,6 +6060,7 @@ void GLWidget::setSphericalSpace(bool on)
     m_s3FogDensity = kS3DefaultFogDensity;
     m_s3Tiling = S3::Tiling::Cubes8;
     m_s3Subdivisions = kS3DefaultLatticeSubdivisions;
+    m_vol.failed = false;   // il volume ha i programmi dello spazio (glwidget_volume.cpp): si riprova
     update();
 }
 

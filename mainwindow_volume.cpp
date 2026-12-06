@@ -1,10 +1,10 @@
 // mainwindow_volume.cpp - MainWindow: IL VOLUME DELLA SCENA. Il bersaglio
-// Volume del Renderer (solo nelle scene 3D), accanto a Background: col Volume
+// Volume del Renderer (nelle scene R3, H3 e S3), accanto a Background: col Volume
 // scelto il checkbox Texture lo accende, i colori sono i suoi, la Library da'
 // le texture di Textures > Volumes, il dock Script ne mostra il codice, e al
 // posto della forma dello sfondo ci sono i suoi cursori Scale, Reach, Density
-// e Quality. Scelte dell'utente, 2026-12-05. Il disegno e' in
-// glwidget_volume.cpp.
+// e Quality. Scelte dell'utente, 2026-12-05; H3 e S3 dal 2026-12-06 (il gas si
+// disegna nelle loro viste da dentro). Il disegno e' in glwidget_volume.cpp.
 // Parte della classe MainWindow divisa per argomento (mainwindow_p.h).
 #include "mainwindow_p.h"
 
@@ -39,7 +39,7 @@ QString twoDecimals(float x) { return QString::number(double(x), 'f', 2); }
 
 bool MainWindow::volumeTargetAvailable() const
 {
-    return m_sceneSpace == SceneSpace::Space3D;
+    return m_sceneSpace == SceneSpace::Space3D || sceneSpaceCurved();
 }
 
 void MainWindow::setupVolumeControls()
@@ -48,9 +48,10 @@ void MainWindow::setupVolumeControls()
     m_radioVolume = new QRadioButton(QStringLiteral("Volume"), ui->panelBackgroundTarget);
     m_radioVolume->setObjectName(QStringLiteral("radioVolume"));
     m_radioVolume->setToolTip(QStringLiteral(
-        "The volume of the scene: glowing gas and dust that fill the space of an R³ scene. The objects sit inside "
-        "it: the gas between the camera and an object veils it. Its texture comes from Library > Textures > "
-        "Volumes; the colours, the Texture checkbox and the Script dock act on it."));
+        "The volume of the scene: glowing gas and dust that fill the space of an R³, H³ or S³ scene. The objects "
+        "sit inside it: the gas between the camera and an object veils it. In H³ and S³ it shows in the views "
+        "from inside, not from outside the model. Its texture comes from Library > Textures > Volumes; the "
+        "colours, the Texture checkbox and the Script dock act on it."));
     ui->horizontalLayoutBackgroundTarget->addWidget(m_radioVolume);
     m_bgTargetGroup->addButton(m_radioVolume);
     m_radioVolume->setVisible(false);
@@ -86,7 +87,7 @@ void MainWindow::setupVolumeControls()
         m_volumeScaleSlider, m_volumeScaleLabel);
     row(QStringLiteral("Reach"),
         QStringLiteral("How far from the camera the gas goes, in scene units, from 2 to 200. Beyond it fades "
-                       "away and the background shows."),
+                       "away and the background shows. In S³ at most one turn around the space."),
         m_volumeReachSlider, m_volumeReachLabel);
     row(QStringLiteral("Density"),
         QStringLiteral("Thinner or thicker gas, from a tenth to ten times: how much it glows, and how much it "
@@ -158,8 +159,8 @@ void MainWindow::refreshVolumeTargetAvailability()
     if (!m_radioVolume) return;
     const bool available = volumeTargetAvailable();
     m_radioVolume->setVisible(available);
-    // Fuori da una scena 3D col bersaglio Volume: il dock torna sullo sfondo
-    // (il volume resta nella scena, e si rivede tornando in 3D).
+    // Fuori dalle scene R3, H3 e S3 (nel 4D) col bersaglio Volume: il dock
+    // torna sullo sfondo (il volume resta nella scena, e si rivede tornando).
     if (!available && editingVolume() && ui->radioBackground) ui->radioBackground->click();
 }
 

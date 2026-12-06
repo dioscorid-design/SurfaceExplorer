@@ -622,7 +622,7 @@ void MainWindow::setSceneSpace(SceneSpace space)
     // I moti 4D dell'ambiente dipendono dallo spazio (environment4DUsable): da
     // Scene 3D in poi spenti finche' non entra una Cross Section.
     updateRotation4DControls();
-    refreshVolumeTargetAvailability();   // il Volume solo nelle scene 3D
+    refreshVolumeTargetAvailability();   // il Volume nelle scene R3, H3 e S3
 }
 
 // La P di una Shape o di un record: come environmentHasP, dal file. Prima si

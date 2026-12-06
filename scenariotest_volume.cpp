@@ -1,5 +1,5 @@
 // scenariotest_volume.cpp - Gli scenari del volume della scena (gas e polvere
-// che riempiono lo spazio di una scena 3D, glwidget_volume.cpp e
+// che riempiono lo spazio di una scena R3, H3 o S3, glwidget_volume.cpp e
 // mainwindow_volume.cpp): sezione "scene-volume" di ScenarioTest, in un file suo.
 #include "scenariotest.h"
 
@@ -21,7 +21,7 @@ void ScenarioTest::runSceneVolumeScenarios()
     Ui::MainWindow *ui = m_mw->ui;
     using Space = MainWindow::SceneSpace;
     m_lines.append(QString());
-    m_lines.append(QStringLiteral("== Volume della scena: gas che riempie una scena 3D, oggetti immersi; il bersaglio "
+    m_lines.append(QStringLiteral("== Volume della scena: gas che riempie una scena R3, H3 o S3, oggetti immersi; il bersaglio "
                                   "Volume del Renderer, i suoi cursori, lo Script, Save e load =="));
     const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
     const QString kSphere = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json");
@@ -242,15 +242,18 @@ void ScenarioTest::runSceneVolumeScenarios()
     wait(200);
     check(m_mw->editingVolume(), QStringLiteral("selezionando un oggetto il bersaglio Volume resta"));
 
-    // CAMBIO DI SPAZIO: in H3 il radio sparisce e il dock torna sullo sfondo.
-    m_mw->setSceneSpace(Space::SpaceH3);
-    wait(300);
-    check(!radio->isVisibleTo(ui->panelBackgroundTarget) && m_mw->editingBackground() && !gl->volumeShown(),
-          QStringLiteral("scena H3: niente radio Volume, il dock e' sullo sfondo, il volume non si disegna"));
-    m_mw->setSceneSpace(Space::Space3D);
-    wait(300);
-    check(radio->isVisibleTo(ui->panelBackgroundTarget) && gl->volumeShown(),
-          QStringLiteral("di nuovo 3D: il radio torna e il volume si rivede"));
+    // CAMBIO DI SPAZIO: in H3 e in S3 il volume resta e si disegna (da dentro;
+    // scelte dell'utente, 2026-12-06), il bersaglio Volume resta.
+    for (Space space : { Space::SpaceH3, Space::SpaceS3, Space::Space3D }) {
+        const QString name = space == Space::SpaceH3 ? QStringLiteral("H3")
+                           : space == Space::SpaceS3 ? QStringLiteral("S3") : QStringLiteral("R3");
+        m_mw->switchSceneSpace(space);
+        wait(300);
+        check(m_mw->m_sceneSpace == space && radio->isVisibleTo(ui->panelBackgroundTarget) && m_mw->editingVolume()
+                  && gl->volumeShown() && gl->volumeError().isEmpty(),
+              QStringLiteral("cambio di spazio in %1: il radio Volume resta, il volume si disegna e compila (%2)")
+                  .arg(name, gl->volumeError()));
+    }
 
     // LE TEXTURE DELLA LIBRARY (Textures > Volumes): scelte col Volume, e
     // rifiutate da un altro bersaglio.
@@ -333,6 +336,124 @@ void ScenarioTest::runSceneVolumeScenarios()
         gl->setSceneLattice(false);
         m_mw->refreshLatticeControls();
         wait(200);
+    }
+
+    // IL VOLUME IN H3 E IN S3 (scelte dell'utente, 2026-12-06): i raggi sono
+    // geodetiche, p sono le coordinate delle posizioni degli oggetti (in S3 due
+    // carte sfumate all'equatore), il gas solo nelle viste da dentro.
+    {
+        radio->click();
+        wait(100);
+        const auto volumeIndex = [this](const QString &name) {
+            const QList<LibraryItem> &all = m_mw->m_libraryManager.m_textures;
+            for (int i = 0; i < all.size(); ++i)
+                if (all[i].isVolume && all[i].name == name) return i;
+            return -1;
+        };
+        // LE TEXTURE DELLA LIBRARY nei due spazi, col toro: compilano (le stelle
+        // di Corona Glow and Stars passano dal raggio curvo), e le immagini per
+        // l'occhio. In S3 anche dall'antipodo del centro, dove si incontrano le
+        // due carte (nessun nodo a raggiera).
+        for (Space space : { Space::SpaceH3, Space::SpaceS3 }) {
+            const QString sp = space == Space::SpaceH3 ? QStringLiteral("h3") : QStringLiteral("s3");
+            m_mw->switchSceneSpace(space);
+            wait(300);
+            for (const QString &name : { QStringLiteral("Nebula"), QStringLiteral("Corona Glow and Stars") }) {
+                const int idx = volumeIndex(name);
+                if (idx < 0) continue;
+                m_mw->handleTextureSelection(idx);
+                wait(600);
+                check(m_mw->m_scene.volumeLibName == name && gl->volumeShown() && gl->volumeError().isEmpty(),
+                      QStringLiteral("%1 in %2: si disegna, compila (%3)").arg(name, sp.toUpper(), gl->volumeError()));
+                const QString file = QStringLiteral("scene-volume-%1-%2")
+                                         .arg(sp, name.toLower().replace(QLatin1Char(' '), QLatin1Char('-')));
+                shot(file + QStringLiteral(".png"));
+                m_lines.append(QStringLiteral("   %1 in %2: %3 ms per fotogramma")
+                                   .arg(name, sp.toUpper()).arg(frameMs(10), 0, 'f', 1));
+                if (space == Space::SpaceS3) {
+                    const double far = M_PI * gl->curvatureRadius() * 0.95;
+                    gl->setCurvedCameraLookAt(QVector3D(0.0f, 0.0f, float(far)), QVector3D(0.0f, 0.0f, 0.0f),
+                                              QVector3D(0.0f, 1.0f, 0.0f), 0.0f);
+                    shot(file + QStringLiteral("-antipode.png"));
+                    gl->setCurvedCamera(gl->curvedStartCamera());
+                }
+            }
+            // DA FUORI il gas non si disegna; tornando dentro si rivede.
+            const QList<int> outside = space == Space::SpaceH3 ? QList<int>{ GLWidget::Ortho4D }
+                                                               : QList<int>{ GLWidget::PerspectiveWide4D, GLWidget::Ortho4D };
+            for (int mode : outside) {
+                gl->setProjectionMode(mode);
+                m_mw->updateProjectionButtonText();
+                wait(200);
+                check(!gl->volumeShown() && m_mw->m_scene.volumeEnabled,
+                      QStringLiteral("%1, vista da fuori (%2): il volume non si disegna, resta acceso nella scena")
+                          .arg(sp.toUpper(), mode == GLWidget::Ortho4D ? QStringLiteral("Orthogonal")
+                                                                       : QStringLiteral("Stereographic")));
+            }
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            m_mw->updateProjectionButtonText();
+            wait(200);
+            check(gl->volumeShown(), QStringLiteral("%1, di nuovo Perspective: il volume si rivede").arg(sp.toUpper()));
+        }
+
+        // LO STESSO GAS DAI TRE SPAZI. Un volume fermo, nessun oggetto, la
+        // camera nel centro della scena rivolta verso -z: dal centro i raggi
+        // sono radiali e la carta del gas e' quella di R3, quindi le immagini
+        // quasi coincidono (le fette di R3 sono piani, quelle curve distanze
+        // lungo il raggio: si confronta il centro della vista). In S3, con la
+        // portata 4 (1 raggio), solo la carta del centro, e la nebbia spenta.
+        // I controlli: la camera di H3 girata indietro vede un altro gas, e
+        // senza volume l'immagine e' un'altra.
+        const QString still = QStringLiteral(
+            "vec4 volume(vec3 p) {\n"
+            "    float n = vol_fbm(p * 0.9, 4);\n"
+            "    float dens = smoothstep(0.4, 0.7, n);\n"
+            "    vec3 col = mix(vec3(0.2, 0.4, 1.0), vec3(1.0, 0.5, 0.2), vol_fbm(p * 0.5 + 3.0, 3));\n"
+            "    return vec4(col * dens * 0.25, dens * 0.3);\n"
+            "}\n");
+        m_mw->switchSceneSpace(Space::Space3D);
+        wait(300);
+        m_mw->applyVolumeScript(still);
+        while (gl->objectCount() > 1) m_mw->removeSceneObject(gl->objectCount() - 1);
+        m_mw->m_volumeScaleSlider->setValue(100);
+        m_mw->m_volumeDensitySlider->setValue(100);
+        m_mw->m_volumeReachSlider->setValue(30);   // 2 * 100^0.15 = 3.98
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.001f));
+        const QImage r3 = shot(QStringLiteral("scene-volume-centre-r3.png"));
+        gl->setVolumeEnabled(false);
+        const QImage r3off = shot(QStringLiteral("scene-volume-centre-r3-off.png"));
+        gl->setVolumeEnabled(true);
+        const auto meanDiff = [](const QImage &a, const QImage &b) {
+            if (a.size() != b.size() || a.isNull()) return 1e9;
+            double sum = 0.0;
+            int n = 0;
+            for (int y = a.height() / 4; y < 3 * a.height() / 4; y += 2)
+                for (int x = a.width() / 4; x < 3 * a.width() / 4; x += 2) {
+                    const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                    sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) + std::abs(qBlue(p) - qBlue(q));
+                    n += 3;
+                }
+            return n > 0 ? sum / n : 1e9;
+        };
+        m_mw->switchSceneSpace(Space::SpaceH3);
+        wait(300);
+        gl->setCurvedCamera(Space4::Matrix::identity());
+        const QImage h3 = shot(QStringLiteral("scene-volume-centre-h3.png"));
+        gl->setCurvedCamera(gl->curvedGeometry().rotation({ 0.0, 1.0, 0.0 }, M_PI));
+        const QImage h3back = shot(QStringLiteral("scene-volume-centre-h3-back.png"));
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        gl->setSphericalFogDensity(0.0);
+        gl->setCurvedCamera(Space4::Matrix::identity());
+        const QImage s3 = shot(QStringLiteral("scene-volume-centre-s3.png"));
+        const double dH3 = meanDiff(r3, h3), dS3 = meanDiff(r3, s3), dBack = meanDiff(r3, h3back);
+        const double dOff = meanDiff(r3, r3off);
+        check(dH3 < 4.0 && dS3 < 4.0 && dBack > 3.0 * std::max(dH3, dS3) && dOff > 3.0 * std::max(dH3, dS3),
+              QStringLiteral("dal centro lo stesso gas in R3, H3 e S3: scarto medio H3 %1, S3 %2 (su 255); "
+                             "H3 girata indietro %3, senza volume %4")
+                  .arg(dH3, 0, 'f', 2).arg(dS3, 0, 'f', 2).arg(dBack, 0, 'f', 2).arg(dOff, 0, 'f', 2));
+        m_mw->switchSceneSpace(Space::Space3D);
+        wait(300);
     }
 
     // NEW: il volume se ne va.

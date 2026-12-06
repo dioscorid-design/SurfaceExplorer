@@ -1185,10 +1185,10 @@ bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
         text = QStringLiteral("Only volume textures can fill the scene.");
         hint = QStringLiteral("Pick one in Library > Textures > Volumes.");
     } else if (data.isVolume) {
-        text = QStringLiteral("Volume textures fill the space of an R³ scene.");
+        text = QStringLiteral("Volume textures fill the space of an R³, H³ or S³ scene.");
         hint = volumeTargetAvailable()
                    ? QStringLiteral("Select Volume in Background Controls, then pick it again.")
-                   : QStringLiteral("Start an R³ scene, select Volume in Background Controls, then pick it again.");
+                   : QStringLiteral("Start an R³, H³ or S³ scene, select Volume in Background Controls, then pick it again.");
     } else if (editingBorder())   text = QStringLiteral("Ray marching textures can't go on the border.");
     else if (editingBackground()) text = QStringLiteral("Ray marching textures can't go on the background.");
     else if (implicitMode())      text = QStringLiteral("Parametric textures can't go on a ray marching surface.");
