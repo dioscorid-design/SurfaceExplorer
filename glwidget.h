@@ -1075,8 +1075,8 @@ public:
     // Compila subito il codice (compute e composizione) senza toccare il volume
     // in uso: false col messaggio dell'errore. Per il Run del dock Script.
     bool validateVolumeCode(const QString &code, QString *error);
-    // Il volume si disegna: acceso, in una scena R3, H3 o S3 (in H3 e S3 nelle
-    // viste da dentro), nella vista 3D, e il suo codice compila.
+    // Il volume si disegna: acceso, in una scena R3, H3 o S3 (in H3 e S3 da
+    // dentro e da fuori, nel modello), nella vista 3D, e il suo codice compila.
     bool volumeShown() const;
     // L'errore di compilazione dell'ultimo codice (vuoto se compila).
     QString volumeError() const { return m_vol.error; }

@@ -4192,6 +4192,7 @@ void GLWidget::setProjectionMode(int mode) {
     projectionMode = mode;           // Serve ancora alla CPU per projectPoint4Dto3D
     m_uboData.projMode = mode;       // Sincronizza con la GPU
     m_obj->meshNeedsUpdate = true;
+    m_vol.failed = false;   // il volume ha i programmi della vista (glwidget_volume.cpp): si riprova
     update();
 }
 

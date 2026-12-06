@@ -4,7 +4,7 @@
 // le texture di Textures > Volumes, il dock Script ne mostra il codice, e al
 // posto della forma dello sfondo ci sono i suoi cursori Scale, Reach, Density
 // e Quality. Scelte dell'utente, 2026-12-05; H3 e S3 dal 2026-12-06 (il gas si
-// disegna nelle loro viste da dentro). Il disegno e' in glwidget_volume.cpp.
+// disegna da dentro e da fuori). Il disegno e' in glwidget_volume.cpp.
 // Parte della classe MainWindow divisa per argomento (mainwindow_p.h).
 #include "mainwindow_p.h"
 
@@ -49,8 +49,8 @@ void MainWindow::setupVolumeControls()
     m_radioVolume->setObjectName(QStringLiteral("radioVolume"));
     m_radioVolume->setToolTip(QStringLiteral(
         "The volume of the scene: glowing gas and dust that fill the space of an R³, H³ or S³ scene. The objects "
-        "sit inside it: the gas between the camera and an object veils it. In H³ and S³ it shows in the views "
-        "from inside, not from outside the model. Its texture comes from Library > Textures > Volumes; the "
+        "sit inside it: the gas between the camera and an object veils it. In H³ and S³ it shows from inside "
+        "and, in the views from outside, inside the model. Its texture comes from Library > Textures > Volumes; the "
         "colours, the Texture checkbox and the Script dock act on it."));
     ui->horizontalLayoutBackgroundTarget->addWidget(m_radioVolume);
     m_bgTargetGroup->addButton(m_radioVolume);

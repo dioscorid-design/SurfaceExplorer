@@ -338,9 +338,10 @@ void ScenarioTest::runSceneVolumeScenarios()
         wait(200);
     }
 
-    // IL VOLUME IN H3 E IN S3 (scelte dell'utente, 2026-12-06): i raggi sono
-    // geodetiche, p sono le coordinate delle posizioni degli oggetti (in S3 due
-    // carte sfumate all'equatore), il gas solo nelle viste da dentro.
+    // IL VOLUME IN H3 E IN S3 (scelte dell'utente, 2026-12-06): da dentro i
+    // raggi sono geodetiche, p sono le coordinate delle posizioni degli oggetti
+    // (in S3 due carte sfumate all'equatore); da fuori il gas si guarda nel
+    // modello, come gli oggetti.
     {
         radio->click();
         wait(100);
@@ -378,22 +379,41 @@ void ScenarioTest::runSceneVolumeScenarios()
                     gl->setCurvedCamera(gl->curvedStartCamera());
                 }
             }
-            // DA FUORI il gas non si disegna; tornando dentro si rivede.
+            // DA FUORI il gas si vede nel modello (l'utente, 2026-12-06: "nello
+            // spazio il gas c'e', si dovrebbe vedere anche da fuori"): le due
+            // texture compilano (le stelle lungo la colonna) e cambiano
+            // l'immagine; le immagini per l'occhio.
             const QList<int> outside = space == Space::SpaceH3 ? QList<int>{ GLWidget::Ortho4D }
                                                                : QList<int>{ GLWidget::PerspectiveWide4D, GLWidget::Ortho4D };
             for (int mode : outside) {
+                const QString view = mode == GLWidget::Ortho4D ? QStringLiteral("orthogonal") : QStringLiteral("stereographic");
                 gl->setProjectionMode(mode);
                 m_mw->updateProjectionButtonText();
-                wait(200);
-                check(!gl->volumeShown() && m_mw->m_scene.volumeEnabled,
-                      QStringLiteral("%1, vista da fuori (%2): il volume non si disegna, resta acceso nella scena")
-                          .arg(sp.toUpper(), mode == GLWidget::Ortho4D ? QStringLiteral("Orthogonal")
-                                                                       : QStringLiteral("Stereographic")));
+                wait(300);
+                gl->setVolumeEnabled(false);
+                const QImage off = shot(QStringLiteral("scene-volume-%1-%2-off.png").arg(sp, view));
+                gl->setVolumeEnabled(true);
+                for (const QString &name : { QStringLiteral("Nebula"), QStringLiteral("Corona Glow and Stars") }) {
+                    const int idx = volumeIndex(name);
+                    if (idx < 0) continue;
+                    m_mw->handleTextureSelection(idx);
+                    wait(600);
+                    const QImage on = shot(QStringLiteral("scene-volume-%1-%2-%3.png")
+                                               .arg(sp, view, name.toLower().replace(QLatin1Char(' '), QLatin1Char('-'))));
+                    const QString error = gl->volumeError();
+                    const bool shown = gl->volumeShown();
+                    const int changed = differing(on, off);
+                    check(shown && error.isEmpty() && m_mw->m_scene.volumeEnabled && changed > 1000,
+                          QStringLiteral("%1 in %2, vista da fuori (%3): il volume si disegna nel modello "
+                                         "(%4 punti cambiati, %5 ms per fotogramma) %6")
+                              .arg(name, sp.toUpper(), view).arg(changed).arg(frameMs(10), 0, 'f', 1).arg(error));
+                }
             }
             gl->setProjectionMode(GLWidget::Perspective4D);
             m_mw->updateProjectionButtonText();
-            wait(200);
-            check(gl->volumeShown(), QStringLiteral("%1, di nuovo Perspective: il volume si rivede").arg(sp.toUpper()));
+            wait(300);
+            check(gl->volumeShown() && gl->volumeError().isEmpty(),
+                  QStringLiteral("%1, di nuovo Perspective: il volume di dentro").arg(sp.toUpper()));
         }
 
         // LO STESSO GAS DAI TRE SPAZI. Un volume fermo, nessun oggetto, la
@@ -452,6 +472,100 @@ void ScenarioTest::runSceneVolumeScenarios()
               QStringLiteral("dal centro lo stesso gas in R3, H3 e S3: scarto medio H3 %1, S3 %2 (su 255); "
                              "H3 girata indietro %3, senza volume %4")
                   .arg(dH3, 0, 'f', 2).arg(dS3, 0, 'f', 2).arg(dBack, 0, 'f', 2).arg(dOff, 0, 'f', 2));
+
+        // DA FUORI, UN GAS UNIFORME DI SOLA LUCE (scelte dell'utente,
+        // 2026-12-06): la luce di un pixel e' e * Density * (il gas della sua
+        // colonna, in raggi) * raggio / Scale, e il gas della colonna e' quello
+        // della scelta: in H3 2 raggi per unita' del modello (4 h, h la mezza
+        // corda della palla), nelle due palle 1 (2 h), nella stereografica la
+        // lunghezza vera fino al far F, (4 / k) atan(F / k), k = sqrt(1 + rho^2).
+        // Si misura la differenza con l'immagine senza volume in punti noti del
+        // modello (la proiezione ortogonale li porta sullo schermo), e fuori
+        // dalle palle niente. Senza reticolo, senza oggetti; e e' scelto perche'
+        // il centro arrivi a 150 su 255.
+        struct Probe { QVector2D m; double gas; };
+        const auto measure = [&](const QString &name, double centreGas, const QList<Probe> &probes) {
+            // Il raggio dello spazio di adesso (H3 e S3 partono da raggi diversi).
+            const double perRadius = double(gl->volumeDensity()) * gl->curvatureRadius() / double(gl->volumeScale());
+            const double e = 150.0 / 255.0 / (centreGas * perRadius);
+            m_mw->applyVolumeScript(QStringLiteral("vec4 volume(vec3 p) { return vec4(vec3(%1), 0.0); }\n")
+                                        .arg(e, 0, 'g', 9));
+            wait(400);
+            const QImage on = shot(QStringLiteral("scene-volume-uniform-%1.png").arg(name));
+            gl->setVolumeEnabled(false);
+            const QImage off = shot(QStringLiteral("scene-volume-uniform-%1-off.png").arg(name));
+            gl->setVolumeEnabled(true);
+            QStringList got;
+            bool good = !on.isNull() && on.size() == off.size() && gl->volumeError().isEmpty();
+            for (const Probe &pr : probes) {
+                const QVector3D ndc = gl->m_projection.map(QVector3D(pr.m.x(), pr.m.y(), 0.0f));
+                const int px = int(std::lround((ndc.x() + 1.0) * 0.5 * on.width()));
+                const int py = int(std::lround((1.0 - ndc.y()) * 0.5 * on.height()));
+                double diff = 0.0;
+                int n = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int x = std::clamp(px + dx, 0, on.width() - 1), y = std::clamp(py + dy, 0, on.height() - 1);
+                        diff += qGreen(on.pixel(x, y)) - qGreen(off.pixel(x, y));
+                        ++n;
+                    }
+                diff /= std::max(n, 1);
+                const double want = 255.0 * e * pr.gas * perRadius;
+                good = good && std::abs(diff - want) <= 3.0 + 0.03 * want;
+                got << QStringLiteral("%1 atteso %2").arg(diff, 0, 'f', 1).arg(want, 0, 'f', 1);
+            }
+            check(good, QStringLiteral("%1 da fuori, gas uniforme: %2").arg(name, got.join(QStringLiteral(", "))));
+        };
+        const auto halfChord = [](double rho) { return rho < 1.0 ? std::sqrt(1.0 - rho * rho) : 0.0; };
+        // H3 Orthogonal, la camera a 3 raggi dal centro: tutta la palla.
+        m_mw->switchSceneSpace(Space::SpaceH3);
+        wait(300);
+        gl->setSceneLattice(false);
+        gl->setCurvedCameraLookAt(QVector3D(0.0f, 0.0f, float(3.0 * gl->curvatureRadius())), QVector3D(),
+                                  QVector3D(0.0f, 1.0f, 0.0f), 0.0f);
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        m_mw->updateProjectionButtonText();
+        wait(300);
+        {
+            QList<Probe> probes;
+            for (double rho : { 0.0, 0.5, 0.8, 1.03 })
+                probes.append({ QVector2D(0.0f, float(rho)), 4.0 * halfChord(rho) });
+            probes.append({ QVector2D(-0.6f, 0.0f), 4.0 * halfChord(0.6) });
+            measure(QStringLiteral("H3 Orthogonal"), 4.0, probes);
+        }
+        // S3: Stereographic con la camera nel centro (la finestra mostra |m| fino
+        // a 0.17 circa), e Orthogonal, le due palle.
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        gl->setSceneLattice(false);
+        gl->setCurvedCamera(Space4::Matrix::identity());
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        m_mw->updateProjectionButtonText();
+        wait(300);
+        {
+            const double far = 1.0 / std::abs(double(gl->m_projection(2, 2)));
+            const auto gas = [far](double rho) {
+                const double k = std::sqrt(1.0 + rho * rho);
+                return 4.0 / k * std::atan(far / k);
+            };
+            QList<Probe> probes;
+            for (double rho : { 0.0, 0.1 }) probes.append({ QVector2D(0.0f, float(rho)), gas(rho) });
+            probes.append({ QVector2D(0.12f, 0.0f), gas(0.12) });
+            measure(QStringLiteral("S3 Stereographic"), gas(0.0), probes);
+        }
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        m_mw->updateProjectionButtonText();
+        wait(300);
+        {
+            const float c = float(GLWidget::kS3ChartBallCentre);
+            QList<Probe> probes;
+            for (double rho : { 0.0, 0.5, 0.8 }) probes.append({ QVector2D(-c, float(rho)), 2.0 * halfChord(rho) });
+            probes.append({ QVector2D(c, 0.6f), 2.0 * halfChord(0.6) });
+            probes.append({ QVector2D(0.0f, 0.0f), 0.0 });   // fra le due palle
+            measure(QStringLiteral("S3 Orthogonal"), 2.0, probes);
+        }
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        m_mw->updateProjectionButtonText();
         m_mw->switchSceneSpace(Space::Space3D);
         wait(300);
     }
