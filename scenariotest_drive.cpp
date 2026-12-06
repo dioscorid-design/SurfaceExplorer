@@ -519,12 +519,14 @@ void ScenarioTest::runDriveScenarios()
         c.throttleUp = false;
         m_mw->stopDrive();
         const bool backOutside = gl->hyperbolicOutsideView();
-        // Una proiezione cambiata in volo (la larga) resta allo spegnimento.
+        // Una proiezione cambiata in volo resta allo spegnimento (in H3 l'altra
+        // e' l'ortogonale: la Stereographic non c'e', decisione dell'utente
+        // del 2026-12-06).
         m_mw->m_btnDrive->click();
-        m_mw->toggleProjection();   // prospettiva -> larga
+        m_mw->toggleProjection();   // prospettiva -> ortogonale
         const int chosen = gl->projectionMode;
         m_mw->stopDrive();
-        const bool kept = gl->projectionMode == chosen && chosen == GLWidget::PerspectiveWide4D;
+        const bool kept = gl->projectionMode == chosen && chosen == GLWidget::Ortho4D;
         check(outside && inside && backOutside && kept,
               QStringLiteral("vista esterna di H3: DRIVE passa alla prospettiva (tasto \"%1\"), spento torna fuori "
                              "(%2); una proiezione scelta in volo resta (%3)")

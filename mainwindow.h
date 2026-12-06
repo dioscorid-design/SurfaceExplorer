@@ -2346,6 +2346,14 @@ private:
     enum class SceneSpace { None, Space3D, Space4D, SpaceH3, SpaceS3 };
     SceneSpace m_sceneSpace = SceneSpace::None;
     bool sceneSpaceCurved() const { return m_sceneSpace == SceneSpace::SpaceH3 || m_sceneSpace == SceneSpace::SpaceS3; }
+    // LE SCENE R3 E H3 NON HANNO LA STEREOGRAPHIC (decisione dell'utente,
+    // 2026-12-06): era identica a Perspective (in R3 proietta la quarta
+    // coordinata, che i loro oggetti non hanno; in H3 le due viste da dentro
+    // usano la stessa carta). Projection alterna Perspective e Orthogonal, e
+    // una Stereographic arrivata da un record diventa Perspective
+    // (updateProjectionButtonText). Una vera lente stereografica: possibile
+    // modifica futura.
+    bool sceneWithoutStereographic() const { return m_sceneSpace == SceneSpace::Space3D || m_sceneSpace == SceneSpace::SpaceH3; }
     // Il nome dello spazio nelle frasi degli avvisi: "hyperbolic", "spherical".
     QString curvedSceneAdjective() const;
     QPushButton *m_btnScene = nullptr;

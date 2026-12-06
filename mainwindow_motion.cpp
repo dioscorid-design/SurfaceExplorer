@@ -1647,6 +1647,12 @@ void MainWindow::setupSpeedControl(QPushButton* btnPlus, QPushButton* btnMinus,
 
 void MainWindow::updateProjectionButtonText()
 {
+    // Chiamata dopo ogni cambio di proiezione e di spazio (toggle, load,
+    // setSceneSpace): qui, in un posto solo, la Stereographic che le scene R3
+    // e H3 non hanno (sceneWithoutStereographic) diventa Perspective, la
+    // stessa immagine.
+    if (sceneWithoutStereographic() && ui->glWidget->projectionMode == GLWidget::PerspectiveWide4D)
+        ui->glWidget->setProjectionMode(GLWidget::Perspective4D);
     int mode = (int)ui->glWidget->projectionMode;
     QString txt;
 
@@ -1723,8 +1729,10 @@ void MainWindow::toggleProjection()
     // Leggi modo attuale forzandolo a intero (0=Ortho, 1=Persp, 2=Wide)
     int current = (int)ui->glWidget->projectionMode;
 
-    // Calcola il prossimo (aggiunge 1 e torna a 0 quando arriva a 3)
+    // Calcola il prossimo (aggiunge 1 e torna a 0 quando arriva a 3); nelle
+    // scene R3 e H3 la Stereographic si salta.
     int nextMode = (current + 1) % 3;
+    if (sceneWithoutStereographic() && nextMode == GLWidget::PerspectiveWide4D) nextMode = GLWidget::Ortho4D;
 
     // Applica
     ui->glWidget->setProjectionMode(nextMode);

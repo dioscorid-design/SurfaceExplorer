@@ -12442,6 +12442,25 @@ void ScenarioTest::runSceneSwitchScenarios()
             gl->setSceneRotation(GLWidget::SceneRotation());
             check(changed > 10000, QStringLiteral("la scena girata di 30 gradi gira il reticolo (%1 pixel diversi)").arg(changed));
         }
+        // NELLE SCENE R3 NIENTE STEREOGRAPHIC (decisione dell'utente,
+        // 2026-12-06: era identica a Perspective): Projection alterna
+        // Perspective e Orthogonal, e una Stereographic arrivata da un record
+        // diventa Perspective.
+        {
+            const int start = gl->projectionMode;
+            m_mw->toggleProjection();
+            const int first = gl->projectionMode;
+            m_mw->toggleProjection();
+            const int second = gl->projectionMode;
+            gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+            m_mw->updateProjectionButtonText();
+            check(start == GLWidget::Perspective4D && first == GLWidget::Ortho4D && second == GLWidget::Perspective4D
+                      && gl->projectionMode == GLWidget::Perspective4D
+                      && m_mw->m_btnProjection->text() == QStringLiteral("Perspective"),
+                  QStringLiteral("scena R3: Projection alterna Perspective e Orthogonal (%1 -> %2 -> %3), una "
+                                 "Stereographic arrivata diventa Perspective (%4)")
+                      .arg(start).arg(first).arg(second).arg(gl->projectionMode));
+        }
         // Size, spessore e colore dal dock.
         // Il cursore va a passi interi: il lato e' quello del suo passo.
         const double side1 = MainWindow::latticeSideFromSlider(MainWindow::latticeSliderFromSide(1.0));
@@ -14431,7 +14450,8 @@ void ScenarioTest::runSceneH3Scenarios()
             m_mw->m_btnProjection->click();
             wait(400);
             const bool changed = int(gl->projectionMode) != projection && m_lastPopup.isEmpty();
-            m_mw->m_btnProjection->click();
+            // In H3 due modi soli, Perspective e Orthogonal (niente
+            // Stereographic, decisione dell'utente del 2026-12-06): due clic.
             m_mw->m_btnProjection->click();
             wait(300);
             const bool back = int(gl->projectionMode) == projection;
@@ -14443,7 +14463,7 @@ void ScenarioTest::runSceneH3Scenarios()
                                  && int(gl->projectionMode) == projection;
             m_mw->m_latticeCheck->setChecked(true);
             check(changed && back && refused,
-                  QStringLiteral("scena H3 col solo reticolo: Projection cambia il modo senza popup (%1), tre clic "
+                  QStringLiteral("scena H3 col solo reticolo: Projection cambia il modo senza popup (%1), due clic "
                                  "tornano al modo di partenza (%2); senza reticolo il popup (%3)")
                       .arg(changed).arg(back).arg(refused));
         }
@@ -15255,8 +15275,12 @@ void ScenarioTest::runSceneH3Scenarios()
         gl->setObjectScale(scale);
         m_mw->selectSceneObject(0);
         m_mw->refreshObjectsUi();
-        m_mw->toggleProjection();   // Stereographic
+        // In H3 niente Stereographic (decisione dell'utente, 2026-12-06): da
+        // Perspective Projection passa a Orthogonal.
         m_mw->toggleProjection();   // Orthogonal
+        check(gl->projectionMode == GLWidget::Ortho4D && m_mw->m_btnProjection->text() == QStringLiteral("Orthogonal"),
+              QStringLiteral("scena H3: da Perspective Projection passa a Orthogonal, niente Stereographic (%1)")
+                  .arg(gl->projectionMode));
         const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
         const auto isNear = [](QColor a, QColor b) {
             return std::abs(a.red() - b.red()) <= 2 && std::abs(a.green() - b.green()) <= 2 && std::abs(a.blue() - b.blue()) <= 2;
