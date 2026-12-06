@@ -1546,6 +1546,21 @@ public:
     // R3 setEuclideanCameraPlacement); con un path della camera in corsa la sua
     // posa, riapplicata nello spazio nuovo (applyCameraPathPose), e il path continua.
     void carryCameraTo(const QMatrix4x4 &camera);
+    // LA CAMERA NEL CAMBIO DI SPAZIO (decisione dell'utente, 2026-12-06): da
+    // S3, dove la grandezza apparente quasi non cala con la distanza, un
+    // oggetto ben visibile diventava minuscolo in R3 e spariva in H3. La
+    // distanza dal centro cambia perche' cio' che sta al centro abbia sullo
+    // schermo la stessa grandezza: resta la larghezza di un fascio di raggi a
+    // quella distanza, per unita' d'angolo (R3 d, H3 R sinh(d / R), S3
+    // R |sin(d / R)|; in S3 al piu' R, l'equatore: niente vi appare piu'
+    // piccolo). Direzione e assi restano. Raggi in unita' della scena (in R3
+    // non contano). Andata e ritorno fra R3 e H3 tornano esatti; da S3 oltre
+    // l'equatore si torna dal lato vicino.
+    enum class SpaceKind { Flat, Hyperbolic, Spherical };
+    static double distanceKeepingCentreSize(double d, SpaceKind from, double fromRadius, SpaceKind to,
+                                            double toRadius);
+    static QMatrix4x4 placementKeepingCentreSize(const QMatrix4x4 &placement, SpaceKind from, double fromRadius,
+                                                 SpaceKind to, double toRadius);
     // In H3 (e in S3): la camera d'apertura del RESET View, da un riferimento.
     void setHyperbolicStartPlacement(const QMatrix4x4 &start) { setCurvedStartPlacement(start); }
     void setCurvedStartPlacement(const QMatrix4x4 &start);

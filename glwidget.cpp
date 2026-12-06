@@ -8155,6 +8155,30 @@ void GLWidget::carryCameraTo(const QMatrix4x4 &camera)
     update();
 }
 
+double GLWidget::distanceKeepingCentreSize(double d, SpaceKind from, double fromRadius, SpaceKind to,
+                                           double toRadius)
+{
+    if (from == to && fromRadius == toRadius) return d;
+    double spread = d;
+    if (from == SpaceKind::Spherical && fromRadius > 0.0) spread = fromRadius * std::abs(std::sin(d / fromRadius));
+    else if (from == SpaceKind::Hyperbolic && fromRadius > 0.0) spread = fromRadius * std::sinh(d / fromRadius);
+    if (to == SpaceKind::Spherical && toRadius > 0.0) return toRadius * std::asin(std::min(spread / toRadius, 1.0));
+    if (to == SpaceKind::Hyperbolic && toRadius > 0.0) return toRadius * std::asinh(spread / toRadius);
+    return spread;
+}
+
+QMatrix4x4 GLWidget::placementKeepingCentreSize(const QMatrix4x4 &placement, SpaceKind from, double fromRadius,
+                                                SpaceKind to, double toRadius)
+{
+    const QVector3D pos = placement.column(3).toVector3D();
+    const double d = double(pos.length());
+    if (d < 1e-9) return placement;
+    const double scaled = distanceKeepingCentreSize(d, from, fromRadius, to, toRadius);
+    QMatrix4x4 out = placement;
+    out.setColumn(3, QVector4D(pos * float(scaled / d), 1.0f));
+    return out;
+}
+
 void GLWidget::setCurvedStartPlacement(const QMatrix4x4 &start)
 {
     if (!curvedSpace()) return;

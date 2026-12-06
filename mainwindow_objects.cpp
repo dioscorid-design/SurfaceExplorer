@@ -863,10 +863,10 @@ void MainWindow::switchSceneSpace(SceneSpace space)
     releaseDriveCamera();
     // La camera di adesso e quella d'apertura, nello spazio di partenza (in R3
     // quella esatta, se la Framing libera non la sapeva dire).
-    const QMatrix4x4 camera = gl->cameraPlacement();
-    const QMatrix4x4 start = fromCurved             ? gl->curvedPlacement(gl->curvedStartCamera())
-                             : m_startCameraPlacement ? *m_startCameraPlacement
-                                                      : GLWidget::framingPlacement(m_startFraming);
+    QMatrix4x4 camera = gl->cameraPlacement();
+    QMatrix4x4 start = fromCurved             ? gl->curvedPlacement(gl->curvedStartCamera())
+                       : m_startCameraPlacement ? *m_startCameraPlacement
+                                                : GLWidget::framingPlacement(m_startFraming);
     // Lo stato dello spazio curvo che si lascia, messo da parte (il raggio; in
     // S3 la nebbia, le celle del reticolo e le loro parti).
     const double radius = fromCurved ? gl->curvatureRadius() : 0.0;
@@ -891,6 +891,22 @@ void MainWindow::switchSceneSpace(SceneSpace space)
         QJsonObject &memory = space == SceneSpace::SpaceS3 ? m_s3SceneMemory : m_h3SceneMemory;
         applyCurvedSpaceState(memory);
         memory = QJsonObject();
+    }
+    // LA CAMERA E QUELLA D'APERTURA NELLO SPAZIO NUOVO (decisione dell'utente,
+    // 2026-12-06): stessa direzione e stessi assi, alla distanza dal centro a
+    // cui cio' che sta al centro ha la stessa grandezza sullo schermo
+    // (GLWidget::placementKeepingCentreSize), col raggio di prima e di adesso.
+    {
+        const auto kind = [](SceneSpace s) {
+            return s == SceneSpace::SpaceS3   ? GLWidget::SpaceKind::Spherical
+                   : s == SceneSpace::SpaceH3 ? GLWidget::SpaceKind::Hyperbolic
+                                              : GLWidget::SpaceKind::Flat;
+        };
+        const double newRadius = toCurved ? gl->curvatureRadius() : 0.0;
+        camera = GLWidget::placementKeepingCentreSize(camera, kind(from), radius, kind(space), newRadius);
+        start = GLWidget::placementKeepingCentreSize(start, kind(from), radius, kind(space), newRadius);
+    }
+    if (toCurved) {
         gl->setCurvedStartPlacement(start);
         m_startCameraPlacement.reset();
         clampHyperbolicObjectScales();

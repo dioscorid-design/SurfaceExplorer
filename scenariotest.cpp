@@ -12016,6 +12016,13 @@ void ScenarioTest::runSceneSwitchScenarios()
     gl->m_cameraRoll = 3.0f;
     gl->update();
     const QMatrix4x4 camera3D = gl->cameraPlacement();
+    // LA CAMERA NEL CAMBIO DI SPAZIO (decisione dell'utente, 2026-12-06):
+    // stessa direzione e stessi assi, alla distanza dal centro a cui cio' che
+    // sta al centro ha la stessa grandezza sullo schermo.
+    using Kind = GLWidget::SpaceKind;
+    const auto carried = [](const QMatrix4x4 &p, Kind from, double fromRadius, Kind to, double toRadius) {
+        return GLWidget::placementKeepingCentreSize(p, from, fromRadius, to, toRadius);
+    };
     const GLWidget::Framing start0 = m_mw->m_startFraming;
     const QMatrix4x4 startPlacement = GLWidget::framingPlacement(start0);
     const QImage flat = shot(QStringLiteral("r3"));
@@ -12037,12 +12044,15 @@ void ScenarioTest::runSceneSwitchScenarios()
         check(!meshBefore && !rmBefore && mesh && rm,
               QStringLiteral("shader con HYPERBOLIC: mesh %1, ray marching %2 (prima %3, %4)")
                   .arg(mesh).arg(rm).arg(meshBefore).arg(rmBefore));
-        const double g = gap(gl->cameraPlacement(), camera3D);
+        const double radiusH3 = gl->hyperbolicCurvatureRadius();
+        const double g = gap(gl->cameraPlacement(), carried(camera3D, Kind::Flat, 0.0, Kind::Hyperbolic, radiusH3));
         const double d = H3::distance(H3::origin(), gl->hyperbolicCamera() * H3::origin());
-        const double expect = double(camera3D.column(3).toVector3D().length()) / gl->hyperbolicCurvatureRadius();
+        // La grandezza al centro: R sinh(d / R) in H3 come d in R3.
+        const double expect = std::asinh(double(camera3D.column(3).toVector3D().length()) / radiusH3);
         check(g < 1e-4 && std::abs(d - expect) < 1e-5,
-              QStringLiteral("la camera in H3: stesso punto e stessi assi in unita' della scena (scarto %1), a %2 raggi "
-                             "dal centro (attesi %3)").arg(g, 0, 'g', 3).arg(d, 0, 'f', 5).arg(expect, 0, 'f', 5));
+              QStringLiteral("la camera in H3: stessa direzione e stessi assi, alla distanza a cui il centro ha la "
+                             "stessa grandezza (scarto %1), a %2 raggi dal centro (attesi %3)")
+                  .arg(g, 0, 'g', 3).arg(d, 0, 'f', 5).arg(expect, 0, 'f', 5));
         const QImage curved = shot(QStringLiteral("h3"));
         const int changed = differing(flat, curved);
         check(changed > 1000, QStringLiteral("in H3 la scena si vede curva: %1 pixel diversi da R3 (scene-switch-r3/h3.png)")
@@ -12053,6 +12063,9 @@ void ScenarioTest::runSceneSwitchScenarios()
     m_mw->m_latticeCheck->setChecked(true);
     const double radius3 = gl->hyperbolicCurvatureRadius();
     {
+        // Il raggio cambiato tiene la camera in unita' della scena: cio' che
+        // si vede al centro cambia, e R3 riprende quello di adesso.
+        const QMatrix4x4 inH3 = gl->cameraPlacement();
         m_mw->switchSceneSpace(Space::Space3D);
         wait(300);
         const auto [mesh, rm] = hyperbolicShaders();
@@ -12069,11 +12082,14 @@ void ScenarioTest::runSceneSwitchScenarios()
                   .arg(gl->flatLatticeSide()).arg(side));
         shot(QStringLiteral("r3-lattice"));
         m_mw->m_latticeCheck->setChecked(false);   // per il confronto con la prima immagine
-        const double g = gap(gl->cameraPlacement(), camera3D);
+        const double g = gap(gl->cameraPlacement(), carried(inH3, Kind::Hyperbolic, radius3, Kind::Flat, 0.0));
         check(g < 1e-4 && std::abs(gl->m_cameraYaw - 8.0f) < 1e-3f && std::abs(gl->m_cameraPitch + 4.0f) < 1e-3f
                   && std::abs(gl->m_cameraRoll - 3.0f) < 1e-3f && !gl->m_isPathFollowing,
-              QStringLiteral("andata e ritorno: la camera libera di prima (scarto %1; yaw %2, pitch %3, roll %4)")
+              QStringLiteral("andata e ritorno: la camera libera, con gli assi di prima, alla distanza della grandezza "
+                             "al centro di H3 col raggio 3 (scarto %1; yaw %2, pitch %3, roll %4)")
                   .arg(g, 0, 'g', 3).arg(gl->m_cameraYaw).arg(gl->m_cameraPitch).arg(gl->m_cameraRoll));
+        // La camera di prima, per l'immagine: gli shader di R3 la rifanno uguale.
+        gl->setEuclideanCameraPlacement(camera3D);
         int worst = 0;
         const int changed = changedPixels(flat, shot(QStringLiteral("r3-again")), &worst);
         check(changed >= 0 && changed < flat.width() * flat.height() / 10000,
@@ -12089,18 +12105,23 @@ void ScenarioTest::runSceneSwitchScenarios()
                   && m_mw->m_h3CurvatureSlider->value() == MainWindow::h3CurvatureSliderFromRadius(3.0),
               QStringLiteral("di nuovo H3: raggio %1 e reticolo acceso, come li si era lasciati (anche nel dock)")
                   .arg(gl->hyperbolicCurvatureRadius()));
-        check(gap(gl->cameraPlacement(), camera3D) < 1e-4,
-              QStringLiteral("la camera col raggio 3: sempre lo stesso punto di vista (scarto %1)")
-                  .arg(gap(gl->cameraPlacement(), camera3D), 0, 'g', 3));
+        const QMatrix4x4 expected = carried(camera3D, Kind::Flat, 0.0, Kind::Hyperbolic, radius3);
+        check(gap(gl->cameraPlacement(), expected) < 1e-4,
+              QStringLiteral("la camera col raggio 3: la grandezza al centro col raggio 3 (scarto %1)")
+                  .arg(gap(gl->cameraPlacement(), expected), 0, 'g', 3));
     }
     // 3. IL RESET VIEW in H3 torna alla camera d'apertura della scena 3D,
     // portata in H3.
     {
+        // Quella portata in H3 la prima volta (col raggio di default), che il
+        // raggio cambiato e l'andata e ritorno tengono in unita' della scena.
+        const QMatrix4x4 startH3 = carried(startPlacement, Kind::Flat, 0.0, Kind::Hyperbolic,
+                                           GLWidget::kH3DefaultCurvatureRadius);
         m_mw->resetView();
         wait(200);
-        check(gap(gl->cameraPlacement(), startPlacement) < 1e-4,
+        check(gap(gl->cameraPlacement(), startH3) < 1e-4,
               QStringLiteral("RESET View in H3: la camera d'apertura della scena (scarto %1)")
-                  .arg(gap(gl->cameraPlacement(), startPlacement), 0, 'g', 3));
+                  .arg(gap(gl->cameraPlacement(), startH3), 0, 'g', 3));
     }
     // 4. UNA CAMERA GIRATA IN H3 (trascinamento e rollio), poi R3: lo stesso
     // punto di vista con la camera libera, e di nuovo H3: la stessa isometria.
@@ -12112,9 +12133,9 @@ void ScenarioTest::runSceneSwitchScenarios()
         const H3::Matrix turnedH3 = gl->hyperbolicCamera();
         m_mw->switchSceneSpace(Space::Space3D);
         wait(200);
-        const double g = gap(gl->cameraPlacement(), turned);
+        const double g = gap(gl->cameraPlacement(), carried(turned, Kind::Hyperbolic, radius3, Kind::Flat, 0.0));
         check(!gl->hyperbolicSpace() && g < 1e-4,
-              QStringLiteral("camera girata in H3, poi 3D: stesso punto di vista con la camera libera (scarto %1; yaw %2, "
+              QStringLiteral("camera girata in H3, poi 3D: la camera libera, gli assi e la grandezza al centro (scarto %1; yaw %2, "
                              "pitch %3, roll %4)").arg(g, 0, 'g', 3).arg(gl->m_cameraYaw).arg(gl->m_cameraPitch)
                   .arg(gl->m_cameraRoll));
         m_mw->switchSceneSpace(Space::SpaceH3);
@@ -12128,8 +12149,14 @@ void ScenarioTest::runSceneSwitchScenarios()
         wait(200);
         m_mw->resetView();
         wait(200);
+        // La camera d'apertura dell'inizio, passata da H3 (raggio 2 all'andata,
+        // 3 al ritorno): gli stessi assi, la grandezza al centro di H3.
+        const QMatrix4x4 startBack = carried(carried(startPlacement, Kind::Flat, 0.0, Kind::Hyperbolic,
+                                                     GLWidget::kH3DefaultCurvatureRadius),
+                                             Kind::Hyperbolic, radius3, Kind::Flat, 0.0);
         const GLWidget::Framing &f = m_mw->m_startFraming;
-        check(gap(gl->cameraPlacement(), startPlacement) < 1e-4 && (f.cameraPos - start0.cameraPos).length() < 1e-3f
+        check(gap(gl->cameraPlacement(), startBack) < 1e-4
+                  && (f.cameraPos - startBack.column(3).toVector3D()).length() < 1e-3f
                   && std::abs(f.yaw - start0.yaw) < 1e-3f && std::abs(f.pitch - start0.pitch) < 1e-3f
                   && std::abs(f.roll - start0.roll) < 1e-3f,
               QStringLiteral("RESET View in 3D dopo H3: la camera d'apertura dell'inizio, %1 (yaw %2, pitch %3, roll %4)")
@@ -12155,7 +12182,8 @@ void ScenarioTest::runSceneSwitchScenarios()
         const QImage before = shot(QStringLiteral("z-up-h3"));
         m_mw->switchSceneSpace(Space::Space3D);
         wait(200);
-        const double g = gap(gl->cameraPlacement(), pathLike);
+        const QMatrix4x4 pathLikeR3 = carried(pathLike, Kind::Hyperbolic, radius3, Kind::Flat, 0.0);
+        const double g = gap(gl->cameraPlacement(), pathLikeR3);
         const QVector3D screenUp = gl->m_view.inverted().column(1).toVector3D();
         check(!GLWidget::freeCameraReaches(pathLike) && g < 1e-4 && gl->m_isPathFollowing && screenUp.z() > 0.999f,
               QStringLiteral("alto lungo z, poi 3D: la stessa camera, come a path fermo (scarto %1, alto a schermo %2)")
@@ -12165,9 +12193,9 @@ void ScenarioTest::runSceneSwitchScenarios()
         const bool zoomChanges = m_mw->viewResetChangesSomething();
         m_mw->resetView();
         wait(200);
-        check(zoomChanges && gap(gl->cameraPlacement(), pathLike) < 1e-4 && !m_mw->viewResetChangesSomething(),
+        check(zoomChanges && gap(gl->cameraPlacement(), pathLikeR3) < 1e-4 && !m_mw->viewResetChangesSomething(),
               QStringLiteral("RESET View in 3D: la camera d'apertura con l'alto lungo z (scarto %1)")
-                  .arg(gap(gl->cameraPlacement(), pathLike), 0, 'g', 3));
+                  .arg(gap(gl->cameraPlacement(), pathLikeR3), 0, 'g', 3));
         m_mw->switchSceneSpace(Space::SpaceH3);
         wait(200);
         // Il reticolo e' acceso (dalla parte 2): i suoi fili sottili cambiano
@@ -12365,6 +12393,7 @@ void ScenarioTest::runSceneSwitchScenarios()
             wait(200);
         }
         const bool wasH3 = gl->hyperbolicSpace();
+        const double radiusBefore = wasH3 ? gl->hyperbolicCurvatureRadius() : 0.0;
         const QMatrix4x4 camera = gl->cameraPlacement();
         const QMatrix4x4 start = wasH3 ? gl->hyperbolicPlacement(gl->hyperbolicStartCamera())
                                        : GLWidget::framingPlacement(m_mw->m_startFraming);
@@ -12372,10 +12401,13 @@ void ScenarioTest::runSceneSwitchScenarios()
         const int popups = m_popupsClosed;
         m_mw->switchSceneSpace(wasH3 ? Space::Space3D : Space::SpaceH3);
         shot(name);
-        const double g = gap(gl->cameraPlacement(), camera);
+        // La camera e quella d'apertura con la grandezza al centro di prima.
+        const double radiusAfter = wasH3 ? 0.0 : gl->hyperbolicCurvatureRadius();
+        const Kind from = wasH3 ? Kind::Hyperbolic : Kind::Flat, to = wasH3 ? Kind::Flat : Kind::Hyperbolic;
+        const double g = gap(gl->cameraPlacement(), carried(camera, from, radiusBefore, to, radiusAfter));
         m_mw->resetView();
         wait(200);
-        const double gStart = gap(gl->cameraPlacement(), start);
+        const double gStart = gap(gl->cameraPlacement(), carried(start, from, radiusBefore, to, radiusAfter));
         // Indietro, dalla camera d'apertura: resta quella, e il RESET View la tiene.
         m_mw->switchSceneSpace(wasH3 ? Space::SpaceH3 : Space::Space3D);
         wait(200);
@@ -12384,7 +12416,7 @@ void ScenarioTest::runSceneSwitchScenarios()
         wait(200);
         const double gBackStart = gap(gl->cameraPlacement(), start);
         check(loaded && m_popupsClosed == popups && g < 1e-4 && gStart < 1e-4 && gBack < 1e-4 && gBackStart < 1e-4,
-              QStringLiteral("%1: da %2 a %3 la stessa camera (scarto %4), RESET View alla stessa d'apertura (%5), e "
+              QStringLiteral("%1: da %2 a %3 la stessa camera, con la grandezza al centro (scarto %4), RESET View alla stessa d'apertura (%5), e "
                              "tornando (%6, %7); scene-switch-%8*.png")
                   .arg(file, wasH3 ? "H3" : "3D", wasH3 ? "3D" : "H3").arg(g, 0, 'g', 3).arg(gStart, 0, 'g', 3)
                   .arg(gBack, 0, 'g', 3).arg(gBackStart, 0, 'g', 3).arg(name));
@@ -12597,7 +12629,6 @@ void ScenarioTest::runSceneSwitchScenarios()
         gl->m_cameraPitch = -4.0f;
         gl->m_cameraRoll = 3.0f;
         gl->update();
-        const QMatrix4x4 camera3D = gl->cameraPlacement();
         const QImage flat = shot(QStringLiteral("s3-from-r3"));
         const auto sphericalShader = [this, gl]() {
             m_mw->selectSceneObject(1);
@@ -12628,22 +12659,27 @@ void ScenarioTest::runSceneSwitchScenarios()
         m_mw->removeSceneObject(2);
         wait(300);
         popups = m_popupsClosed;
+        // La camera di R3 di adesso (l'andata e ritorno con S3 qui sopra l'ha
+        // portata all'equatore e di nuovo in R3).
+        const QMatrix4x4 inR3 = gl->cameraPlacement();
         m_mw->switchSceneSpace(Space::SpaceS3);
         wait(300);
         {
             const QVector3D t = positionOf(1);
             m_mw->selectSceneObject(0);
-            const double g = gap(gl->cameraPlacement(), camera3D);
+            const double g = gap(gl->cameraPlacement(), carried(inR3, Kind::Flat, 0.0, Kind::Spherical, gl->curvatureRadius()));
             const double d = S3::distance(S3::origin(), gl->curvedCamera() * S3::origin());
-            const double expect = double(camera3D.column(3).toVector3D().length()) / gl->curvatureRadius();
+            // La grandezza al centro: R sin(d / R) in S3 come d in R3, al piu' l'equatore.
+            const double expect = std::asin(std::min(double(inR3.column(3).toVector3D().length()) / gl->curvatureRadius(), 1.0));
             check(gl->sphericalSpace() && m_mw->m_sceneSpace == Space::SpaceS3 && spaceShown(QStringLiteral("S³"))
                       && gl->objectCount() == 2 && m_popupsClosed == popups && sphericalShader()
                       && (t - torusAt).length() < 1e-6f && !m_mw->m_s3FogRow->isHidden(),
                   QStringLiteral("3D -> S3: la scena e' S3, nella barra S³, il toro resta dov'era e ha lo shader "
                                  "SPHERICAL, la riga Fog c'e'"));
             check(g < 1e-4 && std::abs(d - expect) < 1e-5,
-                  QStringLiteral("la camera in S3: stesso punto e stessi assi in unita' della scena (scarto %1), a %2 "
-                                 "raggi dal centro (attesi %3)").arg(g, 0, 'g', 3).arg(d, 0, 'f', 5).arg(expect, 0, 'f', 5));
+                  QStringLiteral("la camera in S3: stessa direzione e stessi assi, alla distanza a cui il centro ha la "
+                                 "stessa grandezza (scarto %1), a %2 raggi dal centro (attesi %3)")
+                      .arg(g, 0, 'g', 3).arg(d, 0, 'f', 5).arg(expect, 0, 'f', 5));
             const int changed = differing(flat, shot(QStringLiteral("s3")));
             check(changed > 1000, QStringLiteral("in S3 la scena si vede curva: %1 pixel diversi da R3 "
                                                  "(scene-switch-s3-from-r3/s3.png)").arg(changed));
@@ -12668,13 +12704,15 @@ void ScenarioTest::runSceneSwitchScenarios()
               QStringLiteral("in S3 la densita' divide i cubi in %1 parti, la densita' della scena resta %2")
                   .arg(gl->sphericalLatticeSubdivisions()).arg(gl->sceneLatticeDensity()));
         {
+            const QMatrix4x4 inS3 = gl->cameraPlacement();
             m_mw->switchSceneSpace(Space::SpaceH3);
             wait(300);
-            const double g = gap(gl->cameraPlacement(), camera3D);
+            const double g = gap(gl->cameraPlacement(),
+                                 carried(inS3, Kind::Spherical, radiusS3, Kind::Hyperbolic, gl->curvatureRadius()));
             check(gl->hyperbolicSpace() && !gl->sphericalSpace() && m_mw->m_sceneSpace == Space::SpaceH3
                       && gl->objectCount() == 2 && !sphericalShader() && g < 1e-4 && m_mw->m_s3FogRow->isHidden()
                       && gl->sceneLattice() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,5}"),
-                  QStringLiteral("S3 -> H3: la scena e' H3, la camera dov'era (scarto %1), il reticolo ora {4,3,5}, "
+                  QStringLiteral("S3 -> H3: la scena e' H3, la camera con la grandezza al centro (scarto %1), il reticolo ora {4,3,5}, "
                                  "niente Fog").arg(g, 0, 'g', 3));
             check(std::abs(gl->sceneLatticeDensity() - sceneDensity) < 1e-12 && m_mw->m_latticeDensity->maximum() == 100
                       && m_mw->m_latticeDensity->value() == int(std::lround(sceneDensity * 100.0)),
@@ -12683,9 +12721,11 @@ void ScenarioTest::runSceneSwitchScenarios()
                       .arg(m_mw->m_latticeDensity->maximum()));
         }
         {
+            const QMatrix4x4 inH3 = gl->cameraPlacement();
+            const double radiusH3 = gl->curvatureRadius();
             m_mw->switchSceneSpace(Space::SpaceS3);
             wait(300);
-            const double g = gap(gl->cameraPlacement(), camera3D);
+            const double g = gap(gl->cameraPlacement(), carried(inH3, Kind::Hyperbolic, radiusH3, Kind::Spherical, radiusS3));
             check(gl->sphericalSpace() && std::abs(gl->curvatureRadius() - radiusS3) < 1e-9
                       && std::abs(gl->sphericalFogDensity() - fogS3) < 1e-12 && m_mw->m_s3FogSlider->value() == 40
                       && gl->sceneLattice() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,3}")
@@ -12694,19 +12734,20 @@ void ScenarioTest::runSceneSwitchScenarios()
                       && m_mw->m_latticeDensityValue->text() == QStringLiteral("3")
                       && std::abs(gl->sceneLatticeDensity() - sceneDensity) < 1e-12 && g < 1e-4,
                   QStringLiteral("H3 -> S3: tornano il raggio %1 e la nebbia %2 di S3, il reticolo {4,3,3} coi cubi "
-                                 "divisi in %3, la camera dov'era (scarto %4)").arg(gl->curvatureRadius())
+                                 "divisi in %3, la camera con la grandezza al centro (scarto %4)").arg(gl->curvatureRadius())
                       .arg(gl->sphericalFogDensity()).arg(gl->sphericalLatticeSubdivisions()).arg(g, 0, 'g', 3));
             shot(QStringLiteral("s3-lattice"));
         }
         {
+            const QMatrix4x4 inS3 = gl->cameraPlacement();
             m_mw->switchSceneSpace(Space::Space3D);
             wait(300);
             const double side = GLWidget::flatLatticeSideForRadius(radiusS3, true);
-            const double g = gap(gl->cameraPlacement(), camera3D);
+            const double g = gap(gl->cameraPlacement(), carried(inS3, Kind::Spherical, radiusS3, Kind::Flat, 0.0));
             check(!gl->curvedSpace() && m_mw->m_sceneSpace == Space::Space3D && !sphericalShader()
                       && gl->sceneLattice() && std::abs(gl->flatLatticeSide() - side) < 1e-9 && g < 1e-3,
                   QStringLiteral("S3 -> 3D: shader euclidei, il reticolo {4,3,4} col lato %1 (atteso %2: gli angoli del "
-                                 "cubo centrale del {4,3,3}), la camera dov'era (scarto %3)")
+                                 "cubo centrale del {4,3,3}), la camera con la grandezza al centro (scarto %3)")
                       .arg(gl->flatLatticeSide()).arg(side).arg(g, 0, 'g', 3));
             check(std::abs(gl->sceneLatticeThickness() - sceneThickness) < 1e-12
                       && gl->sceneLatticeColor() == QColor(40, 160, 200)
@@ -12716,6 +12757,52 @@ void ScenarioTest::runSceneSwitchScenarios()
                                  "intatti, e il cursore dello spessore li segue")
                       .arg(gl->sceneLatticeThickness()));
         }
+    }
+    // 11. LA GRANDEZZA AL CENTRO (segnalazione dell'utente, 2026-12-06): in S3
+    // la camera si allontana quanto vuole e l'oggetto quasi non cambia; in R3
+    // diventava minuscolo e in H3 spariva. Il toro nel centro (scala 0.5), la
+    // camera a 10 unita' in S3 (raggio 4, 2.5 raggi), senza nebbia: in R3, di
+    // nuovo in S3 e in H3 il toro occupa sullo schermo quanto in S3 (i suoi
+    // pixel entro un quarto; prima in R3 erano il 6%).
+    {
+        if (!buildScene(false, { kTorus })) return;
+        m_mw->selectSceneObject(1);
+        gl->setObjectPosition(QVector3D());
+        gl->setObjectScale(0.5f);
+        m_mw->selectSceneObject(0);
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        gl->setSphericalFogDensity(0.0);
+        gl->setCurvedCameraLookAt(QVector3D(0.0f, 0.0f, 10.0f), QVector3D(), QVector3D(0.0f, 1.0f, 0.0f), 0.0f);
+        const auto torusPixels = [&](const QString &name) {
+            const QImage img = shot(name);
+            const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
+            int n = 0;
+            for (int y = 0; y < img.height(); y += 2)
+                for (int x = 0; x < img.width(); x += 2) {
+                    const QRgb p = img.pixel(x, y);
+                    if (std::abs(qRed(p) - bg.red()) + std::abs(qGreen(p) - bg.green()) + std::abs(qBlue(p) - bg.blue()) > 24)
+                        ++n;
+                }
+            return n;
+        };
+        const int inS3 = torusPixels(QStringLiteral("centre-size-s3"));
+        m_mw->switchSceneSpace(Space::Space3D);
+        wait(300);
+        const double distanceR3 = double(gl->getCameraPos().length());
+        const int inR3 = torusPixels(QStringLiteral("centre-size-r3"));
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        gl->setSphericalFogDensity(0.0);
+        const int backS3 = torusPixels(QStringLiteral("centre-size-s3-again"));
+        m_mw->switchSceneSpace(Space::SpaceH3);
+        wait(300);
+        const int inH3 = torusPixels(QStringLiteral("centre-size-h3"));
+        const auto near = [inS3](int n) { return inS3 > 1000 && n > 0.75 * inS3 && n < 1.33 * inS3; };
+        check(near(inR3) && near(backS3) && near(inH3) && std::abs(distanceR3 - 4.0 * std::sin(2.5)) < 1e-3,
+              QStringLiteral("il toro nel centro con la camera a 10 unita' in S3: %1 pixel; in R3 %2 (camera a %3, attesa "
+                             "%4), di nuovo in S3 %5, in H3 %6; scene-switch-centre-size-*.png")
+                  .arg(inS3).arg(inR3).arg(distanceR3, 0, 'f', 3).arg(4.0 * std::sin(2.5), 0, 'f', 3).arg(backS3).arg(inH3));
     }
     pressNew();
     runSceneSwitchS3FarObjectScenario();
