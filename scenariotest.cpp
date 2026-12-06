@@ -12461,6 +12461,72 @@ void ScenarioTest::runSceneSwitchScenarios()
                                  "Stereographic arrivata diventa Perspective (%4)")
                       .arg(start).arg(first).arg(second).arg(gl->projectionMode));
         }
+        // IN ORTOGONALE IL RETICOLO GRANDE QUANTO LA FINESTRA (decisione
+        // dell'utente, 2026-12-06: allontanandosi era una palla di cubi in
+        // mezzo allo schermo). I quattro angoli della vista hanno il reticolo
+        // con la camera a 4 e a 16 dal centro, anche girata di sbieco; con la
+        // densita' 0 uno strato sottile, sempre fino agli angoli; da molto
+        // lontano, quando le celle sono di pochi pixel, sfuma e non si disegna.
+        {
+            m_mw->toggleProjection();   // Orthogonal
+            const QVector3D camera = gl->getCameraPos();
+            const auto cornersCovered = [&](const QImage &with, const QImage &without) {
+                if (with.size() != without.size() || with.isNull()) return 0;
+                const int w = with.width(), h = with.height(), box = std::max(8, h / 12);
+                int covered = 0;
+                for (const QPoint origin : { QPoint(0, 0), QPoint(w - box, 0), QPoint(0, h - box), QPoint(w - box, h - box) }) {
+                    int n = 0;
+                    for (int y = origin.y(); y < origin.y() + box; ++y)   // ogni pixel: le righe sono sottili
+                        for (int x = origin.x(); x < origin.x() + box; ++x)
+                            if (with.pixel(x, y) != without.pixel(x, y)) ++n;
+                    if (n > 4) ++covered;
+                }
+                return covered;
+            };
+            const auto pair = [&](const QString &name) {
+                m_mw->m_latticeCheck->setChecked(false);
+                const QImage off = shot(name + QStringLiteral("-off"));
+                m_mw->m_latticeCheck->setChecked(true);
+                const QImage on = shot(name);
+                return std::make_pair(on, off);
+            };
+            QStringList report;
+            bool good = true;
+            for (const float far : { 1.0f, 4.0f }) {
+                gl->setCameraPos(camera * far);
+                const auto [on, off] = pair(QStringLiteral("r3-lattice-ortho-%1").arg(int(far * 4)));
+                const int covered = cornersCovered(on, off);
+                good = good && covered == 4 && gl->m_latticeDrawn > 0 && gl->m_latticeDrawn <= 45000
+                       && gl->m_flatOrthoFade > 0.99;
+                report << QStringLiteral("a %1: %2 angoli su 4, %3 spigoli").arg(far * 4.0f).arg(covered).arg(gl->m_latticeDrawn);
+            }
+            // Di sbieco, come la vista dell'utente.
+            gl->setCameraPosAndDirection3D(QVector3D(10.0f, 3.0f, 12.0f), QVector3D(), 0.0f);
+            {
+                const auto [on, off] = pair(QStringLiteral("r3-lattice-ortho-oblique"));
+                const int covered = cornersCovered(on, off);
+                good = good && covered == 4;
+                report << QStringLiteral("di sbieco: %1 angoli").arg(covered);
+            }
+            const int full = gl->m_latticeDrawn;
+            m_mw->m_latticeDensity->setValue(0);
+            {
+                const auto [on, off] = pair(QStringLiteral("r3-lattice-ortho-density-0"));
+                const int covered = cornersCovered(on, off);
+                good = good && covered == 4 && gl->m_latticeDrawn > 0 && gl->m_latticeDrawn < full / 2
+                       && m_mw->m_latticeDensityValue->text().isEmpty();
+                report << QStringLiteral("densita' 0: %1 angoli, %2 spigoli su %3").arg(covered).arg(gl->m_latticeDrawn).arg(full);
+            }
+            m_mw->m_latticeDensity->setValue(100);
+            gl->setCameraPosAndDirection3D(camera, QVector3D(), 0.0f);
+            gl->setCameraPos(camera * 60.0f);
+            shot(QStringLiteral("r3-lattice-ortho-far"));
+            good = good && gl->m_latticeDrawn == 0 && gl->m_flatOrthoFade == 0.0;
+            report << QStringLiteral("da lontano: %1 spigoli").arg(gl->m_latticeDrawn);
+            check(good, QStringLiteral("Orthogonal: il reticolo copre la finestra (%1)").arg(report.join(QStringLiteral("; "))));
+            gl->setCameraPos(camera);
+            m_mw->toggleProjection();   // Perspective
+        }
         // Size, spessore e colore dal dock.
         // Il cursore va a passi interi: il lato e' quello del suo passo.
         const double side1 = MainWindow::latticeSideFromSlider(MainWindow::latticeSliderFromSide(1.0));

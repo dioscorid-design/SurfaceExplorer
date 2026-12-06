@@ -2095,8 +2095,11 @@ void MainWindow::refreshLatticeControls()
     // solo col reticolo acceso (chiederla genera il pezzo, che a reticolo
     // spento non serve). In H3 dipende anche dalla proiezione: la vista da
     // fuori ha il suo pezzo, piu' grande.
-    // In S3 in quante parti si divide ogni spigolo delle celle.
-    m_latticeDensityValue->setText(!on ? QString()
+    // In S3 in quante parti si divide ogni spigolo delle celle. In R3 in
+    // Orthogonal il reticolo e' grande quanto la finestra e la densita' ne fa
+    // lo spessore, che cambia con lo zoom: nessun numero.
+    const bool flatOrtho = !s3 && !h3 && gl->projectionMode == GLWidget::Ortho4D;
+    m_latticeDensityValue->setText(!on || flatOrtho ? QString()
                                    : s3 ? QString::number(gl->sphericalLatticeSubdivisions())
                                         : QString::number(h3 ? gl->hyperbolicLatticeReach() : gl->flatLatticeReach(), 'f', 1));
     m_latticeDensityRow->setToolTip(
@@ -2113,6 +2116,11 @@ void MainWindow::refreshLatticeControls()
                    .arg(GLWidget::sphericalLatticeMaxSubdivisions(tiling))
         : h3 ? QStringLiteral("Lattice density: how far the lattice reaches, in radii of curvature from the centre of "
                               "the cube around the camera (in Orthogonal, the central cube). Leftmost, that cube alone.")
+        : flatOrtho
+             ? QStringLiteral("In Orthogonal the lattice fills the window, around the point the camera looks at. "
+                              "Lattice density: how deep it goes in front of and behind that point, from one layer of "
+                              "cubes (leftmost) to as deep as the window is wide, as far as the cells allow; zooming "
+                              "far out, when the cells get small, it fades away.")
              : QStringLiteral("Lattice density: how far the lattice reaches, in scene units from the centre of the cube "
                               "around the camera; it fades out towards there. Leftmost, that cube alone."));
     // Lo spessore scelto sullo slider, accanto quello disegnato: lo stesso,

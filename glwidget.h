@@ -2831,6 +2831,20 @@ private:
     // della camera, ogni fotogramma, nella rotazione della scena.
     void prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize);
     void prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize);
+    // IN ORTOGONALE il {4,3,4} grande quanto la finestra (decisione
+    // dell'utente, 2026-12-06; glwidget.cpp): il pezzo si fa per la finestra,
+    // attorno al punto che la camera guarda. Le istanze stanno nel reticolo e
+    // la vista nel blocco: si rifanno solo quando il pezzo cambia
+    // (m_flatOrthoKey; m_flatOrthoKeyValid falso quando le istanze sono di un
+    // altro pezzo). flatOrthoLatticeDepth: quanto e' spesso, in unita' della
+    // scena attorno a quel punto (0 se non si disegna); flatOrthoLatticeFade:
+    // quanto si vede (sfuma quando le celle sono troppo piccole).
+    void prepareFlatLatticeOrtho(QRhiResourceUpdateBatch *updates, const QSize &outputSize,
+                                 const QMatrix4x4 &toCamera);
+    double m_flatOrthoKey[9] = {};
+    bool m_flatOrthoKeyValid = false;
+    double m_flatOrthoDepth = 0.0;
+    double m_flatOrthoFade = 0.0;
     // In S3 (prepareSphericalLattice) tutti gli spigoli e i vertici, nel
     // riferimento di chi guarda; in prospettiva ogni istanza due volte, le
     // due immagini (la dispari col punto opposto, come le mesh).

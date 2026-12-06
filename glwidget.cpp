@@ -6677,7 +6677,10 @@ static constexpr float kLatticeMinPixelRadius = 0.75f;
 // {4,3,3} di S3, poi quante istanze ha ogni spigolo (2 in prospettiva, le
 // due immagini, e nella carta ortogonale, le due palle; 1 nella
 // stereografica), poi 1 nella carta ortogonale (GLWidget::sphericalChartView);
-// fog = la nebbia di S3, colore e densita' (come UboData::u_fog). Un campo
+// fog = la nebbia di S3, colore e densita' (come UboData::u_fog); slab = il
+// {4,3,4} in ortogonale (prepareFlatLatticeOrtho): la z dell'occhio del punto
+// guardato, dove la dissolvenza in profondita' comincia e finisce (distanza
+// da quel piano), quanto si vede (0 = non e' l'ortogonale di R3). Un campo
 // nuovo va in coda.
 struct LatticeUbo {
     float proj[16];
@@ -6688,6 +6691,7 @@ struct LatticeUbo {
     float euclid[4];
     float sphere[4];
     float fog[4];
+    float slab[4];
 };
 static const char *kLatticeUboBlock =
     "layout(std140, binding = 0) uniform LatticeUBO {\n"
@@ -6699,6 +6703,7 @@ static const char *kLatticeUboBlock =
     "    vec4 euclid;\n"
     "    vec4 sphere;\n"
     "    vec4 fog;\n"
+    "    vec4 slab;\n"
     "} ub;\n";
 
 // Una matrice di Lorentz nei 16 float di un'istanza (per colonne, come mat4).
@@ -7090,6 +7095,10 @@ bool GLWidget::createLatticePipeline()
         // In R3 il pezzo e' finito e non rimpicciolisce come in H3: verso il
         // suo bordo si dissolve, invece di finire di netto.
         "    if (ub.euclid.z > ub.euclid.y) cover *= 1.0 - smoothstep(ub.euclid.y, ub.euclid.z, length(p.xyz));\n"
+        // In ortogonale il pezzo e' una fetta attorno al punto guardato: si
+        // dissolve verso le sue facce (davanti e dietro), e tutto insieme
+        // quando le celle diventano troppo piccole.
+        "    if (ub.slab.w > 0.0) cover *= ub.slab.w * (1.0 - smoothstep(ub.slab.y, ub.slab.z, abs(p.z - ub.slab.x)));\n"
         "    v_cover = cover;\n"
         "    gl_Position = toClip(p);\n"
         "}\n");
@@ -7243,6 +7252,7 @@ void GLWidget::prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const 
         const H3::Matrix camera = curvedWorldCamera();
         m_h3LatticeCell = H3::honeycomb435CellOf(m_h3LatticeCell, camera * H3::origin());
         const H3::Matrix toCamera = H3::inverse(camera) * m_h3LatticeCell;
+        m_flatOrthoKeyValid = false;   // le istanze diventano quelle di H3
         const quint32 bytes = quint32(std::max<size_t>(1, piece.edges.size() + piece.vertices.size()) * 16 * sizeof(float));
         if (!m_latticeInstances || m_latticeInstances->size() < bytes) {
             delete m_latticeInstances;
@@ -7295,6 +7305,16 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
         updates->uploadStaticBuffer(m_latticeVbo, m_latticeVertices.data());
         m_latticeVboUploaded = true;
     }
+    // IL MONDO GIRATO DALL'AMBIENTE: il reticolo gira con la scena attorno al
+    // centro, come gli oggetti (placementPrefix) e come in H3.
+    QMatrix4x4 world;
+    world.rotate(m_sceneRotation.rotation);
+    const QMatrix4x4 toCamera = m_view * world;
+    if (projectionMode == Ortho4D) {
+        prepareFlatLatticeOrtho(updates, outputSize, toCamera);
+        return;
+    }
+    m_flatOrthoKeyValid = false;   // le istanze qui sotto sono del pezzo della prospettiva
     // Gli spigoli entro la densita', tutti col tubo della prospettiva, e le
     // sfere dei loro vertici, tutte intere.
     m_latticeDrawn = flatLatticeDrawnEdges();
@@ -7307,13 +7327,8 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
     m_latticeVerticesFine = m_latticeVerticesDrawn;
     m_latticeWholeDraw = false;
 
-    // IL MONDO GIRATO DALL'AMBIENTE: il reticolo gira con la scena attorno al
-    // centro, come gli oggetti (placementPrefix) e come in H3. Il pezzo si
-    // sposta nella cella della camera, letta nel reticolo girato: il centro di
-    // cella piu' vicino (i centri stanno sui multipli del lato).
-    QMatrix4x4 world;
-    world.rotate(m_sceneRotation.rotation);
-    const QMatrix4x4 toCamera = m_view * world;
+    // Il pezzo si sposta nella cella della camera, letta nel reticolo girato:
+    // il centro di cella piu' vicino (i centri stanno sui multipli del lato).
     const float side = float(m_flatLatticeSide);
     const QVector3D camera = m_sceneRotation.rotation.conjugated().rotatedVector(m_cameraPos) / side;
     const QVector3D cell(std::round(camera.x()), std::round(camera.y()), std::round(camera.z()));
@@ -7375,6 +7390,170 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
     u.euclid[0] = 1.0f;
     u.euclid[1] = float((end - width) * double(side));
     u.euclid[2] = width > 0.0 ? float(end * double(side)) : u.euclid[1];
+    updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
+}
+
+// IL {4,3,4} IN ORTOGONALE: GRANDE QUANTO LA FINESTRA (decisione dell'utente,
+// 2026-12-06). La palla di 8 lati attorno alla camera, vista in parallelo da
+// lontano, era una sfera di cubi in mezzo allo schermo. Qui il pezzo si fa per
+// la finestra: gli spigoli col punto di mezzo in un cilindro attorno all'asse
+// della vista, largo quanto la mezza diagonale della finestra piu' un lato (il
+// bordo resta fuori dallo schermo), e spesso 2 D attorno al punto che la camera
+// guarda (a camDist lungo l'asse, dove render() misura la finestra). D dalla
+// densita': da mezzo lato (uno strato di cubi) a tutta la larghezza, entro un
+// tetto di spigoli (circa 3 per cella, in pi R^2 2 D celle). Quando il tetto
+// non lascia neanche un lato di spessore (celle di poche decine di pixel) il
+// reticolo sfuma, e sotto mezzo lato non si disegna. Le righe orizzontali rade
+// e le verticali fitte guardando di sbieco restano: e' la proiezione
+// parallela (detto all'utente). Molti spigoli: il tubo corto e le sfere
+// semplici, come gli spigoli fitti di S3.
+#if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
+static constexpr double kFlatOrthoBudget = 8000.0;
+#else
+static constexpr double kFlatOrthoBudget = 30000.0;
+#endif
+static constexpr int kFlatOrthoDenseEdges = 2000;
+
+void GLWidget::prepareFlatLatticeOrtho(QRhiResourceUpdateBatch *updates, const QSize &outputSize,
+                                       const QMatrix4x4 &toCamera)
+{
+    m_latticeWholeDraw = false;
+    m_flatOrthoDepth = 0.0;
+    m_flatOrthoFade = 0.0;
+    const auto nothing = [this]() {
+        m_latticeDrawn = 0;
+        m_latticeVerticesDrawn = 0;
+        m_flatOrthoKeyValid = false;
+    };
+    const double side = m_flatLatticeSide;
+    const double p00 = double(m_projection(0, 0)), p11 = double(m_projection(1, 1));
+    bool invertible = false;
+    const QMatrix4x4 fromCamera = toCamera.inverted(&invertible);
+    if (std::abs(p00) < 1e-12 || std::abs(p11) < 1e-12 || side <= 0.0 || !invertible) return nothing();
+    // La finestra (con lo spostamento di una cattura), la sua mezza diagonale
+    // in lati, il tetto dello spessore e la dissolvenza.
+    const double halfW = 1.0 / std::abs(p00), halfH = 1.0 / std::abs(p11);
+    const double cx = -double(m_projection(0, 3)) / p00, cy = -double(m_projection(1, 3)) / p11;
+    double camDist = double(m_cameraPos.length());
+    if (camDist < 0.1) camDist = 4.0;   // come render()
+    const double radius = std::sqrt(halfW * halfW + halfH * halfH) / side + 1.0;
+    const double cap = std::min(radius, kFlatOrthoBudget / (6.0 * M_PI * radius * radius));
+    const double f = std::clamp((cap - 0.5) / 0.5, 0.0, 1.0);
+    const double alpha = f * f * (3.0 - 2.0 * f);
+    if (alpha <= 0.0) return nothing();
+    const double depth = 0.5 + m_sceneLatticeDensity * (std::max(cap, 0.5) - 0.5);
+    m_flatOrthoDepth = depth * side;
+    m_flatOrthoFade = alpha;
+
+    // Il punto guardato e l'asse della vista nel reticolo (in lati). Il pezzo
+    // si rifa' quando cambia di un ottavo di lato, di mezzo millesimo di
+    // radiante, o cambiano finestra, spessore e lato.
+    const QVector3D target = fromCamera.map(QVector3D(float(cx), float(cy), float(-camDist))) / float(side);
+    const QVector3D axis = fromCamera.mapVector(QVector3D(0.0f, 0.0f, 1.0f)).normalized();
+    const double key[9] = { std::round(target.x() * 8.0), std::round(target.y() * 8.0), std::round(target.z() * 8.0),
+                            std::round(axis.x() * 2000.0), std::round(axis.y() * 2000.0), std::round(axis.z() * 2000.0),
+                            std::round(radius * 8.0), std::round(depth * 8.0), side };
+    if (!m_flatOrthoKeyValid || !std::equal(key, key + 9, m_flatOrthoKey)) {
+        // I vertici del reticolo stanno nei mezzi interi (i centri dei cubi
+        // nei multipli del lato, come in prospettiva): si scorrono le colonne
+        // lungo l'asse del reticolo piu' vicino a quello della vista, e in
+        // ognuna solo il tratto dentro la fetta.
+        const double n[3] = { axis.x(), axis.y(), axis.z() };
+        const double t[3] = { target.x(), target.y(), target.z() };
+        int a = 0;
+        for (int k = 1; k < 3; ++k)
+            if (std::abs(n[k]) > std::abs(n[a])) a = k;
+        const int b = (a + 1) % 3, c = (a + 2) % 3;
+        const double r2 = radius * radius;
+        const auto inside = [&](const double p[3]) {
+            const double d0 = p[0] - t[0], d1 = p[1] - t[1], d2 = p[2] - t[2];
+            const double dz = d0 * n[0] + d1 * n[1] + d2 * n[2];
+            return std::abs(dz) <= depth && d0 * d0 + d1 * d1 + d2 * d2 - dz * dz <= r2;
+        };
+        const auto extent = [&](int k) {
+            return radius * std::sqrt(std::max(0.0, 1.0 - n[k] * n[k])) + depth * std::abs(n[k]) + 1.0;
+        };
+        const double eb = extent(b), ec = extent(c);
+        const size_t limit = size_t(1.5 * kFlatOrthoBudget);
+        std::vector<QVector4D> edges;
+        std::vector<QVector3D> vertices;
+        for (int ib = int(std::floor(t[b] - eb)); ib <= int(std::ceil(t[b] + eb)) && edges.size() < limit; ++ib)
+            for (int ic = int(std::floor(t[c] - ec)); ic <= int(std::ceil(t[c] + ec)); ++ic) {
+                double v[3];
+                v[b] = ib + 0.5;
+                v[c] = ic + 0.5;
+                const double rest = n[b] * (v[b] - t[b]) + n[c] * (v[c] - t[c]);
+                double lo = (-(depth + 1.0) - rest) / n[a], hi = ((depth + 1.0) - rest) / n[a];
+                if (lo > hi) std::swap(lo, hi);
+                for (int ia = int(std::ceil(t[a] + lo - 0.5)); ia <= int(std::floor(t[a] + hi - 0.5)); ++ia) {
+                    v[a] = ia + 0.5;
+                    if (inside(v)) vertices.emplace_back(float(v[0]), float(v[1]), float(v[2]));
+                    for (int k = 0; k < 3; ++k) {
+                        double mid[3] = { v[0], v[1], v[2] };
+                        mid[k] += 0.5;
+                        if (inside(mid)) edges.emplace_back(float(v[0]), float(v[1]), float(v[2]), float(k));
+                    }
+                }
+            }
+        // Le istanze nel reticolo: il tubo canonico va lungo z, girato su x o su y.
+        QMatrix4x4 turn[3];
+        turn[0].rotate(90.0f, 0.0f, 1.0f, 0.0f);    // z -> x
+        turn[1].rotate(-90.0f, 1.0f, 0.0f, 0.0f);   // z -> y
+        const size_t count = edges.size() + vertices.size();
+        const quint32 bytes = quint32(std::max<size_t>(1, count) * 16 * sizeof(float));
+        if (!m_latticeInstances || m_latticeInstances->size() < bytes) {
+            delete m_latticeInstances;
+            m_latticeInstances = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, bytes);
+            if (!m_latticeInstances->create()) {
+                releaseSceneLattice();
+                m_sceneLattice = false;
+                return;
+            }
+        }
+        std::vector<float> instances(count * 16);
+        const float s = float(side);
+        for (size_t e = 0; e < edges.size(); ++e) {
+            QMatrix4x4 m;
+            m.translate(edges[e].toVector3D() * s);
+            m *= turn[int(edges[e].w())];
+            memcpy(&instances[e * 16], m.constData(), 16 * sizeof(float));
+        }
+        for (size_t v = 0; v < vertices.size(); ++v) {
+            QMatrix4x4 m;
+            m.translate(vertices[v] * s);
+            memcpy(&instances[(edges.size() + v) * 16], m.constData(), 16 * sizeof(float));
+        }
+        if (!instances.empty())
+            updates->updateDynamicBuffer(m_latticeInstances, 0, quint32(instances.size() * sizeof(float)), instances.data());
+        m_latticeDrawn = int(edges.size());
+        m_latticeVerticesDrawn = int(vertices.size());
+        m_latticeVertexInstance = m_latticeDrawn;
+        std::copy(key, key + 9, m_flatOrthoKey);
+        m_flatOrthoKeyValid = true;
+    }
+    for (int &end : m_latticeTierEnd) end = m_latticeDrawn;
+    m_latticeVerticesFine = m_latticeDrawn > kFlatOrthoDenseEdges ? 0 : m_latticeVerticesDrawn;
+
+    LatticeUbo u{};
+    const QMatrix4x4 proj = rhi()->clipSpaceCorrMatrix() * m_projection;
+    memcpy(u.proj, proj.constData(), sizeof(u.proj));
+    memcpy(u.view, toCamera.constData(), sizeof(u.view));
+    u.color[0] = float(m_sceneLatticeColor.redF());
+    u.color[1] = float(m_sceneLatticeColor.greenF());
+    u.color[2] = float(m_sceneLatticeColor.blueF());
+    u.color[3] = 1.0f;
+    u.params[0] = float(m_sceneLatticeThickness);
+    u.params[1] = float(side);
+    u.params[2] = m_objects.front()->lightIntensity;
+    u.params[3] = 1.0f;
+    u.screen[0] = 0.5f * float(outputSize.width());
+    u.screen[1] = 0.5f * float(outputSize.height());
+    u.screen[2] = kLatticeMinPixelRadius;
+    u.euclid[0] = 1.0f;   // euclid.y = euclid.z: niente dissolvenza dalla camera
+    u.slab[0] = float(-camDist);
+    u.slab[1] = float(std::max(depth - 1.0, 0.5 * depth) * side);
+    u.slab[2] = float((depth + 0.5) * side);
+    u.slab[3] = float(alpha);
     updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
 }
 
@@ -7599,7 +7778,10 @@ void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
             begin = m_latticeTierEnd[tier];
         }
     } else {
-        drawMesh(LatticeTubePerspective, 0, m_latticeDrawn);
+        // Il {4,3,4} in ortogonale con molti spigoli: il tubo corto (le sfere
+        // semplici le sceglie m_latticeVerticesFine).
+        const bool dense = !curvedSpace() && projectionMode == Ortho4D && m_latticeDrawn > kFlatOrthoDenseEdges;
+        drawMesh(dense ? LatticeTubeShort : LatticeTubePerspective, 0, m_latticeDrawn);
     }
     drawMesh(LatticeSphereFine, m_latticeVertexInstance, m_latticeVerticesFine);
     drawMesh(LatticeSphereCoarse, m_latticeVertexInstance + m_latticeVerticesFine,
@@ -7618,6 +7800,7 @@ void GLWidget::releaseSceneLattice()
     m_latticeVbo = nullptr;
     delete m_latticeInstances;
     m_latticeInstances = nullptr;
+    m_flatOrthoKeyValid = false;
     delete m_latticeWholeInstances;
     m_latticeWholeInstances = nullptr;
     delete m_s3LatticeInstances;
