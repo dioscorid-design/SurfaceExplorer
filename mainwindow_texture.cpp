@@ -856,6 +856,9 @@ void MainWindow::handleTextureSelection(int index)
     // TEXTURE INCOMPATIBILE col bersaglio: un avviso, e niente cambia. Prima
     // di qualunque altra domanda: non si chiede di una costante contesa per
     // una texture che non verra' applicata.
+    // Il bersaglio segue la texture: Volumes sul Volume, le altre via dal
+    // Volume (di solito l'ha gia' fatto il clic nella Library, confirmLibraryClick).
+    retargetForTexture(data);
     if (refuseIncompatibleTexture(data)) return;
     {
         const QString incomingTex = data.textureCode.isEmpty() ? data.scriptCode
@@ -1185,10 +1188,10 @@ bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
         text = QStringLiteral("Only volume textures can fill the scene.");
         hint = QStringLiteral("Pick one in Library > Textures > Volumes.");
     } else if (data.isVolume) {
+        // Nelle scene R3, H3 e S3 il bersaglio passa da solo al Volume
+        // (retargetForTexture): qui si arriva fuori da quelle scene.
         text = QStringLiteral("Volume textures fill the space of an R³, H³ or S³ scene.");
-        hint = volumeTargetAvailable()
-                   ? QStringLiteral("Select Volume in Background Controls, then pick it again.")
-                   : QStringLiteral("Start an R³, H³ or S³ scene, select Volume in Background Controls, then pick it again.");
+        hint = QStringLiteral("Start an R³, H³ or S³ scene (Scene on the status bar), then pick it again.");
     } else if (editingBorder())   text = QStringLiteral("Ray marching textures can't go on the border.");
     else if (editingBackground()) text = QStringLiteral("Ray marching textures can't go on the background.");
     else if (implicitMode())      text = QStringLiteral("Parametric textures can't go on a ray marching surface.");

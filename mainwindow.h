@@ -2005,6 +2005,15 @@ private:
     // dock (editor, checkbox, colori, comandi spenti): quella la fa il gestore
     // del clic, o chi chiama.
     void setEditTarget(EditTarget target);
+    // IL BERSAGLIO SEGUE LA TEXTURE (richiesta dell'utente, 2026-12-06;
+    // mainwindow_volume.cpp): una texture di Textures > Volumes scelta nella
+    // Library porta il bersaglio sul Volume (nelle scene R3, H3 e S3), un'altra
+    // lo riporta da dove si era venuti (m_targetBeforeVolume, che setEditTarget
+    // ricorda entrando nel Volume). Il clic vero sul radio, per la transizione
+    // del dock. true se il bersaglio e' cambiato.
+    bool retargetForTexture(const LibraryItem &data);
+    QAbstractButton *radioForTarget(EditTarget target) const;
+    EditTarget m_targetBeforeVolume = EditTarget::Surface;
 
     SceneState m_scene;
 

@@ -192,6 +192,7 @@ void MainWindow::pushTubeThickness()
 
 void MainWindow::setEditTarget(EditTarget target)
 {
+    if (target == EditTarget::Volume && m_editTarget != EditTarget::Volume) m_targetBeforeVolume = m_editTarget;
     m_editTarget = target;
     const bool bg = (target == EditTarget::Background);
     // I radio sono esclusivi, ma si toccano a segnali bloccati: il gestore

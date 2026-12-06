@@ -60,10 +60,33 @@ void ScenarioTest::runSceneVolumeScenarios()
         return n;
     };
 
+    // I file di Nebula e di una texture procedurale della Library, per il
+    // clic vero sulla voce (selectTexture).
+    QString nebulaFile, procFile, procCode;
+    for (const LibraryItem &it : m_mw->m_libraryManager.m_textures) {
+        if (it.isVolume && it.name == QLatin1String("Nebula")) nebulaFile = it.filePath;
+        if (procFile.isEmpty() && !it.isVolume && !it.isImage && !it.isImplicitMode) {
+            procFile = it.filePath;
+            procCode = it.textureCode.isEmpty() ? it.scriptCode : it.textureCode;
+        }
+    }
+
     // FUORI DA UNA SCENA 3D il radio non c'e'.
     newScene();
     check(!radio->isVisible() || !radio->isVisibleTo(ui->panelBackgroundTarget),
           QStringLiteral("dopo NEW, senza scena: il radio Volume non c'e'"));
+    // Una texture Volumes fuori dalle scene: rifiutata, e l'avviso dice di
+    // avviare una scena (il bersaglio Volume lo sceglie poi da se').
+    if (!nebulaFile.isEmpty()) {
+        m_lastPopup.clear();
+        selectTexture(nebulaFile);
+        check(m_lastPopup.contains(QLatin1String("Volume textures fill the space"))
+                  && m_lastPopup.contains(QLatin1String("Start an R")) && !m_mw->editingVolume()
+                  && !m_mw->m_scene.volumeEnabled,
+              QStringLiteral("Nebula dalla Library senza scena: rifiutata, l'avviso dice di avviare una scena (%1)")
+                  .arg(m_lastPopup.simplified()));
+        newScene();
+    }
     m_mw->startScene(Space::Space4D);
     wait(200);
     check(!radio->isVisibleTo(ui->panelBackgroundTarget), QStringLiteral("scena 4D: il radio Volume non c'e'"));
@@ -181,19 +204,21 @@ void ScenarioTest::runSceneVolumeScenarios()
     check(gl->isVolumeAnimating(), QStringLiteral("master START: il volume riparte"));
     shot(QStringLiteral("scene-volume-script.png"));
 
-    // UNA TEXTURE NON VOLUME col bersaglio Volume: rifiutata.
-    {
-        const LibraryItem *proc = nullptr;
-        for (const LibraryItem &it : m_mw->m_libraryManager.m_textures)
-            if (!it.isVolume && !it.isImage && !it.isImplicitMode) { proc = &it; break; }
-        if (proc) {
-            m_lastPopup.clear();
-            const QString codeBefore = m_mw->m_scene.volumeCode;
-            m_mw->handleTextureSelection(int(proc - m_mw->m_libraryManager.m_textures.data()));
-            wait(300);
-            check(m_lastPopup.contains(QLatin1String("Only volume textures")) && m_mw->m_scene.volumeCode == codeBefore,
-                  QStringLiteral("texture procedurale col Volume: rifiutata, il volume resta (%1)").arg(m_lastPopup));
-        }
+    // UNA TEXTURE NON VOLUME col bersaglio Volume (richiesta dell'utente,
+    // 2026-12-06): il bersaglio torna quello di prima del Volume, e la
+    // texture va li'; il volume resta. Poi di nuovo il Volume.
+    if (!procFile.isEmpty()) {
+        QAbstractButton *expected = m_mw->radioForTarget(m_mw->m_targetBeforeVolume);
+        if (!expected || !expected->isEnabled()) expected = ui->radioBackground;
+        m_lastPopup.clear();
+        const QString codeBefore = m_mw->m_scene.volumeCode;
+        selectTexture(procFile);
+        check(!m_mw->editingVolume() && expected->isChecked() && !radio->isChecked() && m_lastPopup.isEmpty()
+                  && m_mw->m_scene.volumeCode == codeBefore,
+              QStringLiteral("texture procedurale dalla Library col Volume: il bersaglio torna %1, il volume resta (%2)")
+                  .arg(expected->text(), m_lastPopup));
+        radio->click();
+        wait(200);
     }
 
     // SAVE della scena e LOAD: il volume nel record dell'ambiente, e torna.
@@ -269,14 +294,30 @@ void ScenarioTest::runSceneVolumeScenarios()
         check(nebula >= 0 && corona >= 0,
               QStringLiteral("in Library > Textures > Volumes: Nebula e Corona Glow and Stars"));
         if (nebula >= 0 && corona >= 0) {
+            // IL BERSAGLIO SEGUE LA TEXTURE (richiesta dell'utente, 2026-12-06):
+            // col bersaglio Background il clic su Nebula nella Library passa al
+            // Volume e la mette li', senza avvisi; lo sfondo resta. Una texture
+            // procedurale riporta il bersaglio sullo sfondo, e va li'.
             ui->radioBackground->click();
             wait(200);
             m_lastPopup.clear();
             const QString bgBefore = m_mw->m_scene.bgTextureCode;
-            m_mw->handleTextureSelection(nebula);
-            wait(300);
-            check(m_lastPopup.contains(QLatin1String("Volume textures fill the space")) && m_mw->m_scene.bgTextureCode == bgBefore,
-                  QStringLiteral("Nebula col bersaglio Background: rifiutata, lo sfondo resta (%1)").arg(m_lastPopup));
+            selectTexture(nebulaFile);
+            check(m_mw->editingVolume() && radio->isChecked() && m_lastPopup.isEmpty()
+                      && m_mw->m_scene.bgTextureCode == bgBefore && m_mw->m_scene.volumeLibName == QLatin1String("Nebula")
+                      && m_mw->m_scene.volumeEnabled && gl->volumeShown(),
+                  QStringLiteral("Nebula dalla Library col bersaglio Background: il bersaglio passa al Volume e Nebula ci "
+                                 "va, lo sfondo resta (%1)").arg(m_lastPopup));
+            if (!procFile.isEmpty()) {
+                selectTexture(procFile);
+                check(m_mw->editingBackground() && ui->radioBackground->isChecked() && !radio->isChecked()
+                          && m_mw->m_scene.bgTextureCode == procCode && m_mw->m_scene.volumeLibName == QLatin1String("Nebula"),
+                      QStringLiteral("poi una procedurale dalla Library: il bersaglio torna Background e la texture va "
+                                     "sullo sfondo, il volume resta Nebula"));
+                // Lo sfondo di nuovo spento: le immagini che seguono lo vogliono vuoto.
+                if (ui->chkBoxTexture->isChecked()) ui->chkBoxTexture->click();
+                wait(200);
+            }
             radio->click();
             wait(200);
             for (int idx : { nebula, corona }) {

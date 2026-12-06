@@ -50,7 +50,8 @@ void MainWindow::setupVolumeControls()
     m_radioVolume->setToolTip(QStringLiteral(
         "The volume of the scene: glowing gas and dust that fill the space of an R³, H³ or S³ scene. The objects "
         "sit inside it: the gas between the camera and an object veils it. In H³ and S³ it shows from inside "
-        "and, in the views from outside, inside the model. Its texture comes from Library > Textures > Volumes; the "
+        "and, in the views from outside, inside the model. Its texture comes from Library > Textures > Volumes: picking "
+        "one there selects Volume by itself, and another kind of texture goes back to the target you had. The "
         "colours, the Texture checkbox and the Script dock act on it."));
     ui->horizontalLayoutBackgroundTarget->addWidget(m_radioVolume);
     m_bgTargetGroup->addButton(m_radioVolume);
@@ -162,6 +163,39 @@ void MainWindow::refreshVolumeTargetAvailability()
     // Fuori dalle scene R3, H3 e S3 (nel 4D) col bersaglio Volume: il dock
     // torna sullo sfondo (il volume resta nella scena, e si rivede tornando).
     if (!available && editingVolume() && ui->radioBackground) ui->radioBackground->click();
+}
+
+QAbstractButton *MainWindow::radioForTarget(EditTarget target) const
+{
+    switch (target) {
+    case EditTarget::Background: return ui->radioBackground;
+    case EditTarget::Border: return ui->radioBorder;
+    case EditTarget::Volume: return m_radioVolume;
+    case EditTarget::Surface: break;
+    }
+    return ui->radioSurface;
+}
+
+bool MainWindow::retargetForTexture(const LibraryItem &data)
+{
+    // Una texture Volumes: il Volume, se la scena lo ha (fuori da R3, H3 e
+    // S3 la rifiuta refuseIncompatibleTexture, dicendo dove andare).
+    if (data.isVolume) {
+        if (editingVolume() || !volumeTargetAvailable() || !m_radioVolume) return false;
+        m_radioVolume->click();
+        return true;
+    }
+    if (!editingVolume()) return false;
+    // Un'altra texture col Volume: il bersaglio di prima. Una texture di ray
+    // marching non va su sfondo o bordo: la superficie. Sull'ambiente, che
+    // non ha superficie (radio spenti), lo sfondo.
+    EditTarget to = m_targetBeforeVolume == EditTarget::Volume ? EditTarget::Surface : m_targetBeforeVolume;
+    if (!data.isImage && data.isImplicitMode && to != EditTarget::Surface) to = EditTarget::Surface;
+    QAbstractButton *radio = radioForTarget(to);
+    if (!radio || !radio->isEnabled()) radio = ui->radioBackground;
+    if (!radio) return false;
+    radio->click();
+    return true;
 }
 
 void MainWindow::enterVolumeTarget()

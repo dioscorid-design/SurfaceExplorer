@@ -194,9 +194,16 @@ bool MainWindow::confirmLibraryClick(QTreeWidget *src, QTreeWidgetItem *item)
         // rifiutata con un avviso (refuseIncompatibleTexture) e nulla cambia,
         // quindi non c'e' niente da difendere.
         const QVariant texIdx = item->data(0, LibraryManager::itemRole(LibraryType::Texture));
+        // IL BERSAGLIO SEGUE LA TEXTURE (retargetForTexture): prima della
+        // domanda sul lavoro non salvato, che riguarda la texture del bersaglio
+        // che sta per essere sostituita. Annullando il bersaglio torna com'era.
+        const EditTarget targetBefore = m_editTarget;
+        const bool retargeted = texIdx.isValid() && retargetForTexture(m_libraryManager.getTexture(texIdx.toInt()));
         const bool incompatible = texIdx.isValid()
             && textureIncompatible(m_libraryManager.getTexture(texIdx.toInt()));
         if (!incompatible && !confirmDiscardUnsaved(ScopeTexture)) {
+            if (retargeted)
+                if (QAbstractButton *radio = radioForTarget(targetBefore)) radio->click();
             // Annullato: l'item cliccato e' gia' selezionato (la selezione
             // la fa il click) e indicherebbe una texture che non e' stata
             // caricata. Si rimette il focus su quella realmente in vigore,
