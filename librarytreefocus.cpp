@@ -21,7 +21,7 @@ void LibraryTreeFocus::focus(QTreeWidget *tree, QTreeWidgetItem *item)
 }
 
 const LibraryItem *LibraryTreeFocus::textureNamed(QTreeWidget *tree, const LibraryManager &lib,
-                                                  const QString &name)
+                                                  const QString &name, bool volume)
 {
     if (name.isEmpty() || !tree) return nullptr;
     QTreeWidgetItemIterator it(tree);
@@ -29,7 +29,7 @@ const LibraryItem *LibraryTreeFocus::textureNamed(QTreeWidget *tree, const Libra
         QVariant v = (*it)->data(0, LibraryManager::itemRole(LibraryType::Texture));
         if (v.isValid()) {
             const LibraryItem &item = lib.getTexture(v.toInt());
-            if (QString::compare(name, item.name.trimmed(), Qt::CaseInsensitive) == 0)
+            if (item.isVolume == volume && QString::compare(name, item.name.trimmed(), Qt::CaseInsensitive) == 0)
                 return &item;
         }
         ++it;
@@ -38,7 +38,7 @@ const LibraryItem *LibraryTreeFocus::textureNamed(QTreeWidget *tree, const Libra
 }
 
 void LibraryTreeFocus::selectTexture(QTreeWidget *tree, const LibraryManager &lib,
-                                     const QString &activeCode, const QString &libName)
+                                     const QString &activeCode, const QString &libName, bool volume)
 {
     // activeCode.trimmed(): cosi' anche un'immagine (solo tag //IMG:) entra.
     if (!tree || activeCode.trimmed().isEmpty()) return;
@@ -51,6 +51,8 @@ void LibraryTreeFocus::selectTexture(QTreeWidget *tree, const LibraryManager &li
         QVariant vTex = (*itTex)->data(0, LibraryManager::itemRole(LibraryType::Texture));
         if (vTex.isValid()) {
             const LibraryItem &texItem = lib.getTexture(vTex.toInt());
+            // Solo le voci del ramo del bersaglio: Volumes per il volume.
+            if (texItem.isVolume != volume) { ++itTex; continue; }
             if (!byCode && TextureCode::itemMatchesCode(texItem, activeCode, cleanedActive))
                 byCode = *itTex;
             if (!byName && !libName.isEmpty()

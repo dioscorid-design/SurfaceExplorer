@@ -123,7 +123,7 @@ void MainWindow::syncTextureTreeSelection()
         }
     }
 
-    LibraryTreeFocus::selectTexture(ui->treeTextures, m_libraryManager, activeCode, libName);
+    LibraryTreeFocus::selectTexture(ui->treeTextures, m_libraryManager, activeCode, libName, editingVolume());
 }
 
 // Sceglie e seleziona nell'albero la voce che corrisponde alla texture attiva.

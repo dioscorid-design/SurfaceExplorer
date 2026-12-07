@@ -22,13 +22,18 @@ void focus(QTreeWidget *tree, QTreeWidgetItem *item);
 // Unica scansione dell'albero per tutte le ancore (texture di superficie, di
 // sfondo, delle fasce): due copie dello stesso ciclo finirebbero per divergere
 // alla prima correzione.
+// volume: si cerca fra le texture Volumes (il bersaglio Volume) o fra le
+// altre. Lo stesso nome puo' stare nei due rami (Corona Glow and Stars, in
+// Volumes e in Procedurals > Shadertoy Style): col Volume si evidenziava la
+// procedurale omonima (segnalato dall'utente, 2026-12-07).
 const LibraryItem *textureNamed(QTreeWidget *tree, const LibraryManager &lib,
-                                const QString &name);
+                                const QString &name, bool volume = false);
 // Evidenzia nell'albero texture la voce del codice attivo. libName: l'ancora
-// della texture cercata (superficie, sfondo o fascia), che vince sul codice;
-// VUOTO se non nota, e allora si cerca per solo codice. Codice vuoto: niente.
+// della texture cercata (superficie, sfondo, fascia o volume), che vince sul
+// codice; VUOTO se non nota, e allora si cerca per solo codice. Codice vuoto:
+// niente. volume: come per textureNamed.
 void selectTexture(QTreeWidget *tree, const LibraryManager &lib,
-                   const QString &activeCode, const QString &libName);
+                   const QString &activeCode, const QString &libName, bool volume = false);
 // Deseleziona l'albero dei suoni ed evidenzia la voce del suono in scena:
 // searchCode e' il testo in cui cercarlo (slot del suono e codici delle
 // texture, che possono portare un //MUSIC:), libName la sua ancora (vuota se
