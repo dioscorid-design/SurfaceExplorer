@@ -328,6 +328,30 @@ void ScenarioTest::runSceneVolumeScenarios()
                                      "sullo sfondo, il volume resta Nebula"));
                 check(focused() == procName,
                       QStringLiteral("e la Library evidenzia la procedurale, %1 (%2)").arg(procName, focused()));
+                // DA BACKGROUND A VOLUME COI RADIO (segnalazione dell'utente,
+                // 2026-12-07): la voce dello sfondo non resta evidenziata. Col
+                // volume acceso la sua, col volume spento nessuna.
+                radio->click();
+                wait(200);
+                const QString withVolume = focused();
+                ui->chkBoxTexture->click();   // volume spento
+                wait(200);
+                ui->radioBackground->click();
+                wait(200);
+                const QString onBackground = focused();
+                radio->click();
+                wait(200);
+                const QString withoutVolume = focused();
+                const bool volumeOff = !m_mw->m_scene.volumeEnabled;
+                m_mw->handleTextureSelection(nebula);
+                wait(600);
+                check(withVolume == QLatin1String("Nebula") && onBackground == procName && volumeOff
+                          && withoutVolume.isEmpty(),
+                      QStringLiteral("da Background (%1) a Volume col radio: col volume acceso la Library evidenzia "
+                                     "Nebula (%2), col volume spento nessuna voce (%3)")
+                          .arg(onBackground, withVolume, withoutVolume));
+                ui->radioBackground->click();
+                wait(200);
                 // Lo sfondo di nuovo spento: le immagini che seguono lo vogliono vuoto.
                 if (ui->chkBoxTexture->isChecked()) ui->chkBoxTexture->click();
                 wait(200);
