@@ -12868,6 +12868,50 @@ void ScenarioTest::runSceneSwitchS3FarObjectScenario()
               QStringLiteral("3D -> S3 -> 3D: un oggetto entro pi raggi resta dov'era (%1, %2, %3)")
                   .arg(gl->objectPosition().x()).arg(gl->objectPosition().y()).arg(gl->objectPosition().z()));
     }
+    // IL PATH TORNA A t = 0 E SI FERMA USCENDO DA S3, E RIPARTE TORNANDOCI
+    // (decisione dell'utente, 2026-12-07): la scena S3/1 dell'utente, posizione
+    // a 0 e path X = t, Z = t dopo cento secondi. In S3 l'oggetto gira su un
+    // cerchio massimo; passando a H3 la posizione nel dock diventava circa -100
+    // e l'oggetto, che continuava a correre, se ne andava. Ora resta al centro,
+    // fermo; tornando in S3 il path riparte. Un comando sul path fuori da S3
+    // (Departure, il master) vale piu' del ritorno.
+    {
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        gl->setObjectPosition(QVector3D());
+        gl->setObjectPath(1, SurfaceEngine::ObjectPath3D, QStringLiteral("t"), QString(), QStringLiteral("t"), QString());
+        gl->m_objects[1]->pathKind = SurfaceEngine::ObjectPath3D;
+        gl->setObjectPathRunning(1, true);
+        gl->m_objects[1]->pathTime[SurfaceEngine::ObjectPath3D] = 100.0f;
+        const QVector3D before = gl->objectEffectivePosition(1);
+        m_mw->switchSceneSpace(Space::SpaceH3);
+        wait(300);
+        m_mw->selectSceneObject(1);
+        const QVector3D pos = gl->objectPosition();
+        const QVector3D eff = gl->objectEffectivePosition(1);
+        check(before.length() > 100.0f && pos.length() < 1e-4f && eff.length() < 1e-4f && gl->objectPathTime(1) == 0.0f
+                  && !gl->isObjectPathRunning(1),
+              QStringLiteral("S3 -> H3 col path X = t, Z = t a t = 100 e la posizione a 0: il path torna a t = 0 e si "
+                             "ferma, la posizione resta (%1, %2, %3), l'oggetto e' al centro (prima a %4, dopo a %5, "
+                             "t %6)")
+                  .arg(pos.x()).arg(pos.y()).arg(pos.z()).arg(before.length()).arg(eff.length())
+                  .arg(gl->objectPathTime(1)));
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        const bool resumed = gl->isObjectPathRunning(1) && gl->objectPathTime(1) > 0.0f;
+        m_mw->switchSceneSpace(Space::SpaceH3);
+        wait(100);
+        gl->setObjectPathRunning(1, false);   // un comando fuori da S3
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(300);
+        const bool commanded = !gl->isObjectPathRunning(1);
+        check(resumed && commanded,
+              QStringLiteral("tornando in S3 il path riparte (%1); fermato da un comando in H3, resta fermo (%2)")
+                  .arg(resumed).arg(commanded));
+        gl->setObjectPath(1, SurfaceEngine::ObjectPath3D, QString(), QString(), QString(), QString());
+        m_mw->switchSceneSpace(Space::Space3D);
+        wait(300);
+    }
     gl->grabFramebuffer().save(m_outDir + QStringLiteral("/scene-switch-s3-far-object-3d.png"));
     m_discardOnPrompt = true;
     m_mw->onNewSceneClicked();

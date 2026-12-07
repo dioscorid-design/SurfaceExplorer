@@ -280,6 +280,10 @@ struct SurfaceObject
     int pathSpeed[2] = { kPathSpeedDefault, kPathSpeedDefault };
     int pathKind = 0;
     bool pathRunning = true;
+    // Il path fermato uscendo da S3 (GLWidget::leaveSphericalObjects), che
+    // riparte quando la scena torna in S3 (resumeSphericalObjectPaths). Lo
+    // cancella ogni comando sul path (setObjectPathRunning: Departure, master).
+    bool pathStoppedLeavingS3 = false;
     // SCALA uniforme dell'oggetto (2.0): modello = traslazione * rotazione *
     // scala. 1 = come fino alla 1.4. La cambiano rotella, pinch, Back/Forward
     // con l'oggetto selezionato (GLWidget::zoomCamera) e il dock Objects.

@@ -6530,27 +6530,51 @@ QQuaternion GLWidget::placementRotation(const SurfaceObject &o) const
     return q;
 }
 
-// La traslazione di S3 (S3::translation) e' periodica di 2 pi lungo la sua
-// direzione: d u e (d - 2 pi R k) u danno lo stesso punto e lo stesso
-// orientamento. Si sceglie il k che porta entro pi R; la posizione propria
-// cambia della differenza (la parte del path resta la sua). Segnalato
-// dall'utente (2026-12-05): una scena S3 col raggio 4 e l'oggetto a (-98,
-// -0.4, -100), vicino in S3; passando a 3D spariva, a 140 unita'. Sua la
-// correzione: "resettare le coordinate nel passaggio da S3 a R3". (Il destro
-// in S3 scrive gia' la posizione entro pi raggi, logAtOrigin.)
-void GLWidget::wrapSphericalObjectPositions()
+// IL PATH TORNA A t = 0 E SI FERMA (decisione dell'utente, 2026-12-07): in S3
+// un path che va dritto (X = t, Z = t) gira su un cerchio massimo e l'oggetto
+// resta vicino anche dopo molti giri; in 3D e in H3 la stessa retta porta
+// lontano. Prima la posizione propria assorbiva la parte del path (-t nel
+// dock, circa -100 nella scena S3/1 dell'utente, anche con la posizione messa
+// a 0) e l'oggetto, che continuava a correre, se ne andava in H3. Ora
+// l'oggetto torna alla sua posizione e il path, se correva, si ferma: lo
+// riavviano Departure e il master, o il ritorno in S3
+// (resumeSphericalObjectPaths).
+// POI LA POSIZIONE ENTRO PI RAGGI: la traslazione di S3 (S3::translation) e'
+// periodica di 2 pi lungo la sua direzione, d u e (d - 2 pi R k) u danno lo
+// stesso punto e lo stesso orientamento. Si sceglie il k che porta entro pi
+// R; la posizione propria cambia della differenza. Segnalato dall'utente
+// (2026-12-05): una scena S3 col raggio 4 e l'oggetto a (-98, -0.4, -100),
+// vicino in S3; passando a 3D spariva, a 140 unita'. Sua la correzione:
+// "resettare le coordinate nel passaggio da S3 a R3". (Il destro in S3 scrive
+// gia' la posizione entro pi raggi, logAtOrigin.)
+void GLWidget::leaveSphericalObjects()
 {
     if (!m_spherical) return;
     const double R = curvatureRadius();
     const double period = 2.0 * M_PI * R;
     for (size_t k = 1; k < m_objects.size(); ++k) {
         SurfaceObject &o = *m_objects[k];
+        o.pathStoppedLeavingS3 = isObjectPathRunning(int(k));
+        if (o.pathStoppedLeavingS3) o.pathRunning = false;
+        o.pathTime[0] = o.pathTime[1] = 0.0f;
         const QVector3D eff = effectivePosition(o);
         const double d = double(eff.length());
         if (d <= M_PI * R) continue;
         const double w = d - period * std::round(d / period);
         o.position += eff * float(w / d) - eff;
     }
+    update();
+}
+
+void GLWidget::resumeSphericalObjectPaths()
+{
+    for (size_t k = 1; k < m_objects.size(); ++k) {
+        SurfaceObject &o = *m_objects[k];
+        if (!o.pathStoppedLeavingS3) continue;
+        o.pathStoppedLeavingS3 = false;
+        if (objectPathCanRun(int(k))) o.pathRunning = true;
+    }
+    if (anyObjectPathRunning()) startAnimationTimer();
     update();
 }
 
@@ -9170,6 +9194,7 @@ void GLWidget::setObjectPathRunning(int index, bool on)
     if (index <= 0 || index >= int(m_objects.size())) return;
     if (m_objects[index]->fixed) on = false;   // un oggetto fisso non ha moti propri
     m_objects[index]->pathRunning = on;
+    m_objects[index]->pathStoppedLeavingS3 = false;   // un comando: il ritorno in S3 non lo riavvia
     if (on && anyObjectPathRunning()) startAnimationTimer();
 }
 

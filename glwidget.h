@@ -373,11 +373,16 @@ public:
     // scena, posizione (path compreso), rotazione propria. Euclidea e in H3.
     QMatrix4x4 objectPlacement(int index);
     Space4::Matrix curvedObjectPlacement(int index);
-    // USCENDO DA S3: ogni oggetto torna alla posizione equivalente piu' vicina
-    // al centro (entro pi raggi). In S3 la posizione si legge lungo la
-    // geodetica dal centro, che si richiude dopo 2 pi raggi: numeri grandi (da
-    // un file) sono un punto vicino in S3, e uno lontanissimo in 3D e in H3.
-    void wrapSphericalObjectPositions();
+    // USCENDO DA S3: il path di ogni oggetto torna a t = 0 e si ferma, poi
+    // l'oggetto va alla posizione equivalente piu' vicina al centro (entro pi
+    // raggi). In S3 la posizione si legge lungo la geodetica dal centro, che si
+    // richiude dopo 2 pi raggi: numeri grandi (da un file) sono un punto vicino
+    // in S3, e uno lontanissimo in 3D e in H3; e un path che in S3 gira su un
+    // cerchio massimo, in 3D e in H3 porta lontano.
+    void leaveSphericalObjects();
+    // TORNANDO IN S3: ripartono i path fermati uscendo, se nessun comando li
+    // ha toccati nel frattempo (SurfaceObject::pathStoppedLeavingS3).
+    void resumeSphericalObjectPaths();
     H3::Matrix hyperbolicObjectPlacement(int index) { return curvedObjectPlacement(index); }   // il nome di H3
     // IL RIFERIMENTO DI UN OGGETTO (SurfaceObject::frame): un altro oggetto,
     // fisso o mobile, anche con un riferimento suo (catene: la luna attorno alla
