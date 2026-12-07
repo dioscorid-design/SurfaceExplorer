@@ -483,8 +483,9 @@ void LibraryFileOperations::deleteSelected()
         if (result.isValid) {
             m_mainWindow->m_undoStack.append(result);
             deletedCount++;
-        } else if (!m_mainWindow->m_libraryManager.listOf(it.type).value(it.index).filePath.startsWith(QLatin1Char(':'))) {
-            failed << QFileInfo(m_mainWindow->m_libraryManager.listOf(it.type).value(it.index).filePath).fileName();
+        } else if (!result.originalPath.isEmpty()) {
+            // Provato e non riuscito (le voci delle risorse, ":", non si provano).
+            failed << QFileInfo(result.originalPath).fileName();
         }
     }
 
