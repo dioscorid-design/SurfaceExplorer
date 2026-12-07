@@ -162,6 +162,34 @@ int main(int argc, char *argv[])
             }
         }
     }
+#elif (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_WIN)
+    {
+        // LINUX E WINDOWS: UN NOME PER LA 2.0 (segnalato dall'utente,
+        // 2026-12-07). Col nome storico la 2.0 e la 1.5.1 scrivevano le stesse
+        // impostazioni (~/.config/Dioscorid/SurfaceExplorer.conf, la stessa
+        // chiave nel registro): la cartella della libreria scelta in una
+        // diventava quella dell'altra. Come per le app DMG del Mac: al primo
+        // avvio la 2.0 parte dalle impostazioni della 1.x, una volta sola, poi
+        // ognuna ha le sue. (iPhone e Android: un'app sola per dispositivo,
+        // resta il nome storico.)
+        QCoreApplication::setApplicationName(QStringLiteral("SurfaceExplorer2"));
+        bool testRun = false;
+#ifdef SE_SELF_TESTS
+        for (const char *flag : { "--scenario-test", "--image-test", "--roundtrip-test", "--clock-test" })
+            testRun = testRun || app.arguments().contains(QLatin1String(flag));
+#endif
+        QSettings mine;
+        if (!testRun && !mine.value(QStringLiteral("settings1xImportDone")).toBool()) {
+            if (!mine.contains(QStringLiteral("libraryRootPath"))) {
+                QSettings old(QStringLiteral("Dioscorid"), QStringLiteral("SurfaceExplorer"));
+                old.setFallbacksEnabled(false);   // solo le sue chiavi, non quelle dell'organizzazione
+                for (const QString &key : old.allKeys())
+                    mine.setValue(key, old.value(key));
+            }
+            mine.setValue(QStringLiteral("settings1xImportDone"), true);
+            mine.sync();
+        }
+    }
 #else
     QCoreApplication::setApplicationName("SurfaceExplorer");
 #endif
