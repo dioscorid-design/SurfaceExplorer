@@ -13214,12 +13214,11 @@ void ScenarioTest::runSceneS3Scenarios()
                   QStringLiteral("riga Fog accesa solo da dentro, col tooltip che lo dice da fuori (%1), la densita' "
                                  "resta %2").arg(seen.join(QStringLiteral(", "))).arg(gl->sphericalFogDensity()));
         }
-        // LO SFONDO IN S3 (decisione dell'utente, 2026-12-03): la texture si
-        // dipinge solo in Orthogonal, dietro le due palle, con la forma
-        // scelta come in R3 (non la palla di Poincare'); da dentro
-        // (Perspective) e in Stereographic no, e la casella Texture e' spenta
-        // e senza spunta, ma la texture resta e torna in Orthogonal. Col tasto
-        // Projection vero e l'ambiente selezionato (bersaglio Background).
+        // LO SFONDO IN S3 (decisione dell'utente, 2026-12-07; prima si
+        // dipingeva in Orthogonal): la texture non si dipinge in nessuna vista,
+        // come la vista da fuori di H3; la casella Texture e' spenta e senza
+        // spunta, la forma non si sceglie, ma la texture accesa resta. Col
+        // tasto Projection vero e l'ambiente selezionato (bersaglio Background).
         {
             m_mw->selectSceneObjectFromUi(0);
             wait(200);
@@ -13233,54 +13232,34 @@ void ScenarioTest::runSceneS3Scenarios()
             const auto bare = [&](const std::pair<QRgb, QRgb> &c) {
                 return c.first == background && c.second == background;
             };
-            // Spenta e senza spunta, col tooltip che dice dove si vede.
+            // Spenta e senza spunta, col tooltip che lo dice.
             const auto boxHidden = [&]() {
-                return !box->isEnabled() && !box->isChecked() && box->toolTip().contains(QLatin1String("only in Orthogonal"))
+                return !box->isEnabled() && !box->isChecked()
+                       && box->toolTip().contains(QLatin1String("no background texture"))
                        && !m_mw->ui->panelBgLock->isEnabled();
             };
             const auto projection = [&]() { return m_mw->m_btnProjection->text(); };
             const bool target = m_mw->editingBackground() && gl->projectionMode == GLWidget::Perspective4D;
-            const bool offInside = boxHidden();
-            m_mw->m_btnProjection->click();   // Stereographic
-            const bool offStereo = projection() == QLatin1String("Stereographic") && boxHidden();
-            m_mw->m_btnProjection->click();   // Orthogonal
-            const bool onChart = projection() == QLatin1String("Orthogonal") && box->isEnabled() && !box->isChecked()
-                                 && box->toolTip().isEmpty();
-            box->click();
+            // Una texture gia' scelta (fuori da S3, o da un file): accesa nel motore.
             gl->loadBackgroundScript(QStringLiteral("return vec3(uv.x, uv.y, 0.5);"));
-            const auto chart = corners(QStringLiteral("scene-s3-background-chart.png"));
-            const bool painted = box->isChecked() && gl->isBackgroundTextureEnabled() && m_mw->ui->panelBgLock->isEnabled()
-                                 && !m_mw->ui->radioBgPoincare->isEnabled() && !bare(chart);
-            check(target && offInside && offStereo && onChart && painted,
-                  QStringLiteral("sfondo in S3: in Perspective e in Stereographic la casella Texture e' spenta e senza "
-                                 "spunta (%1, %2); in Orthogonal si accende (%3) e la texture si dipinge dietro le palle, "
-                                 "la forma si sceglie, non la palla di Poincare' (%4; scene-s3-background-chart.png)")
-                      .arg(offInside).arg(offStereo).arg(onChart).arg(painted));
-            // Sphere: un cielo, che gira con la carta.
-            m_mw->ui->radioBgSphere->click();
-            const S3::Matrix camera = gl->m_s3Camera;
-            const auto sky0 = corners(QStringLiteral("scene-s3-background-chart-sphere.png"));
-            gl->orbitCurvedCamera(40.0f, 0.0f);
-            const auto sky1 = corners(QStringLiteral("scene-s3-background-chart-sphere-turned.png"));
-            gl->m_s3Camera = camera;
-            check(gl->backgroundSkyMode() == GLWidget::BgSphere && !bare(sky0) && sky0 != sky1,
-                  QStringLiteral("Orthogonal, Sphere: il cielo dietro le palle gira con la carta "
-                                 "(scene-s3-background-chart-sphere*.png)"));
-            // Di nuovo da dentro e stereografica: la texture resta, non si vede.
+            gl->setBackgroundTextureEnabled(true);
+            m_mw->refreshTextureCheckbox();
+            m_mw->updateBackgroundControlsGate();
+            QStringList seen;
+            bool allBare = true;
+            for (const QString &view : { QStringLiteral("Perspective"), QStringLiteral("Stereographic"),
+                                         QStringLiteral("Orthogonal") }) {
+                if (view != QLatin1String("Perspective")) m_mw->m_btnProjection->click();
+                const auto c = corners(QStringLiteral("scene-s3-background-%1.png").arg(view.toLower()));
+                const bool ok = projection() == view && boxHidden() && gl->isBackgroundTextureEnabled() && bare(c);
+                allBare = allBare && ok;
+                seen << QStringLiteral("%1 %2").arg(view, ok ? QStringLiteral("ok") : QStringLiteral("NO"));
+            }
             m_mw->m_btnProjection->click();   // Perspective
-            const auto inside = corners(QStringLiteral("scene-s3-background-inside.png"));
-            const bool keptInside = boxHidden() && gl->isBackgroundTextureEnabled() && bare(inside);
-            m_mw->m_btnProjection->click();   // Stereographic
-            const auto stereo = corners(QStringLiteral("scene-s3-background-stereographic.png"));
-            const bool keptStereo = boxHidden() && gl->isBackgroundTextureEnabled() && bare(stereo);
-            m_mw->m_btnProjection->click();   // Orthogonal
-            const auto back = corners(QStringLiteral("scene-s3-background-chart-again.png"));
-            const bool again = box->isEnabled() && box->isChecked() && !bare(back);
-            m_mw->m_btnProjection->click();   // Perspective
-            check(keptInside && keptStereo && again && gl->projectionMode == GLWidget::Perspective4D,
-                  QStringLiteral("la texture accesa resta: da dentro (%1) e in Stereographic (%2) non si dipinge e la "
-                                 "casella e' spenta, in Orthogonal torna (%3)")
-                      .arg(keptInside).arg(keptStereo).arg(again));
+            check(target && allBare && gl->projectionMode == GLWidget::Perspective4D,
+                  QStringLiteral("sfondo in S3: con la texture accesa nessuna vista la dipinge, la casella Texture e' "
+                                 "spenta e senza spunta, la forma non si sceglie, la texture resta (%1; "
+                                 "scene-s3-background-*.png)").arg(seen.join(QStringLiteral(", "))));
             m_mw->applyBackgroundSkyMode(GLWidget::BgFixed);
             gl->setBackgroundTextureEnabled(false);
             m_mw->refreshTextureCheckbox();

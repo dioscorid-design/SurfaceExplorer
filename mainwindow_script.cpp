@@ -959,7 +959,7 @@ void MainWindow::onApplyTextureScriptClicked()
         refreshTextureCheckbox();
 
         // I picker Colore servono solo se lo script di sfondo usa quel colore
-        // (indipendenti) e lo sfondo si vede (in S3 solo in Orthogonal).
+        // (indipendenti) e lo sfondo si vede (in S3 no).
         const bool bgShown = targetTextureOn();
         bool bgCol1 = bgShown && code.contains("u_col1");
         bool bgCol2 = bgShown && code.contains("u_col2");

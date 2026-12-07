@@ -1141,7 +1141,7 @@ void MainWindow::applyLibraryTextureToBackground(const LibraryItem &data)
     refreshTextureCheckbox();
 
     // Picker Colore solo se lo sfondo usa quel colore (un'immagine no; indipendenti)
-    // e si vede (in S3 solo in Orthogonal: targetTextureOn).
+    // e si vede (in S3 no: targetTextureOn).
     const bool bgShown = targetTextureOn();
     bool bgCol1 = bgShown && m_scene.bgTextureCode.contains("u_col1");
     bool bgCol2 = bgShown && m_scene.bgTextureCode.contains("u_col2");
@@ -1920,11 +1920,10 @@ bool MainWindow::targetTextureOn() const
     if (editingBorder())
         return ui->glWidget && ui->glWidget->borderTextureEnabled()
                && !ui->glWidget->borderTextureCode().trimmed().isEmpty();
-    // Lo sfondo: acceso E dipinto nella vista di adesso. In S3 da dentro e
-    // nella stereografica la texture resta accesa ma non si vede
-    // (GLWidget::backgroundTextureDrawable): il dock la mostra spenta, e
-    // Background vale per il solo colore di fondo (decisione dell'utente,
-    // 2026-12-03).
+    // Lo sfondo: acceso E dipinto nello spazio di adesso. In S3 la texture
+    // resta accesa ma non si vede (GLWidget::backgroundTextureDrawable): il
+    // dock la mostra spenta, e Background vale per il solo colore di fondo
+    // (decisioni dell'utente, 2026-12-03 e 2026-12-07).
     if (editingBackground())
         return ui->glWidget && ui->glWidget->isBackgroundTextureEnabled()
                && ui->glWidget->backgroundTextureDrawable();
@@ -1956,28 +1955,26 @@ void MainWindow::refreshTextureCheckbox()
     const bool wire = editingBorder()
                       ? (ui->glWidget && ui->glWidget->borderRenderMode() == 2)
                       : textureTargetInWireframe();
-    // Lo sfondo che nella vista di adesso non si dipinge (S3 da dentro e
-    // stereografica): la casella spenta e senza spunta, la texture no. Va
-    // solo a vista: spegnerla davvero la cancellerebbe (forgetBackgroundTexture),
-    // e in Orthogonal torna.
+    // Lo sfondo che nello spazio di adesso non si dipinge (S3): la casella
+    // spenta e senza spunta, la texture no. Va solo a vista: spegnerla davvero
+    // la cancellerebbe (forgetBackgroundTexture), e fuori da S3 torna.
     const bool bgHidden = onBackground && ui->glWidget && !ui->glWidget->backgroundTextureDrawable();
     ui->chkBoxTexture->setEnabled(editingVolume() ? true
                                   : onBackground ? !bgHidden : (!wire && !isSceneEmpty()));
     ui->chkBoxTexture->setChecked(targetTextureOn());
     ui->chkBoxTexture->setToolTip(bgHidden ? QStringLiteral(
-        "In a spherical scene the background texture is drawn only in Orthogonal, behind the two balls. From "
-        "inside (Perspective) every ray of light comes back to the camera and ends in the fog, and Stereographic "
-        "spreads the sphere over the whole of space: no backdrop is left. Here Background sets only the "
+        "A spherical scene has no background texture. From inside (Perspective) every ray of light comes back "
+        "to the camera and ends in the fog, Stereographic spreads the sphere over the whole of space, and "
+        "Orthogonal stays bare, like the view from outside of a hyperbolic scene. Here Background sets only the "
         "background colour, which is also the colour of the fog. A texture already chosen is kept, and shows "
-        "again in Orthogonal.") : QString());
+        "again when the scene goes to R³ or H³.") : QString());
 }
 
-// LA TEXTURE DELLO SFONDO NELLA VISTA DI ADESSO (GLWidget::
-// backgroundTextureDrawable): in S3 si dipinge solo in Orthogonal. Quando la
-// vista passa dall'una all'altra condizione (cambio di proiezione o di
-// spazio) il dock, col bersaglio Background, la segue: la casella, Color 1/2,
-// i cursori RGB (il colore di fondo, se la texture non si vede) e la forma.
-// Solo al cambio: le altre proiezioni e gli altri spazi restano come prima.
+// LA TEXTURE DELLO SFONDO NELLO SPAZIO DI ADESSO (GLWidget::
+// backgroundTextureDrawable): in S3 non si dipinge. Quando la scena entra o
+// esce da S3 il dock, col bersaglio Background, la segue: la casella, Color
+// 1/2, i cursori RGB (il colore di fondo, se la texture non si vede) e la
+// forma. Solo al cambio: gli altri spazi restano come prima.
 void MainWindow::refreshBackgroundTextureControls()
 {
     GLWidget *gl = ui->glWidget;
@@ -2489,17 +2486,11 @@ void MainWindow::updateBackgroundControlsGate()
             for (int i = 0; i < radios.size(); ++i) radios[i]->blockSignals(old[i]);
         }
     }
-    // SCENA S3: lo sfondo si dipinge solo in Orthogonal, dietro le due palle
-    // (GLWidget::backgroundTextureDrawable): li' la forma si sceglie come in
-    // R3, tranne la palla di Poincare', che e' il cielo di H3 (al suo posto si
-    // dipinge Sphere, GLWidget::effectiveBackgroundSkyMode). Da dentro e nella
-    // stereografica niente forma: ogni raggio finisce nella nebbia, o S3 copre
-    // tutto lo spazio.
-    const bool spherical = m_sceneSpace == SceneSpace::SpaceS3;
+    // SCENA S3: lo sfondo a texture non si dipinge
+    // (GLWidget::backgroundTextureDrawable), e la forma non si sceglie.
     const bool hidden = ui->glWidget && !ui->glWidget->backgroundTextureDrawable();
     const bool usable = onBackground && bgTexture && !hyperbolic && !hidden;
     ui->panelBgLock->setEnabled(usable);
-    ui->radioBgPoincare->setEnabled(!spherical);
 
     // Stesso ordine di bgSkyRadios / GLWidget::BgSkyMode.
     const QStringList what = {
@@ -2511,18 +2502,15 @@ void MainWindow::updateBackgroundControlsGate()
     };
     const QString why = hyperbolic    ? tr("In a hyperbolic scene the background is the sky of H³: the boundary at "
                                          "infinity, seen from the camera.")
-                      : hidden        ? tr("In a spherical scene the background is drawn only in Orthogonal, behind "
-                                         "the two balls. From inside there is no sky: every ray of light comes "
-                                         "back to the camera, and what is far away fades into the fog, in the "
-                                         "background colour (Fog, in the Objects dock); Stereographic spreads the "
-                                         "sphere over the whole of space.")
+                      : hidden        ? tr("A spherical scene has no background texture. From inside there is no "
+                                         "sky: every ray of light comes back to the camera, and what is far away "
+                                         "fades into the fog, in the background colour (Fog, in the Objects dock); "
+                                         "Stereographic spreads the sphere over the whole of space, and Orthogonal "
+                                         "stays bare, like the view from outside of a hyperbolic scene.")
                       : !onBackground ? tr("Select Background to change it.")
                                       : tr("Turn on the Background Texture to choose its shape.");
     for (int i = 0; i < radios.size(); ++i)
         radios[i]->setToolTip(usable ? what.value(i) : why);
-    if (usable && spherical)
-        ui->radioBgPoincare->setToolTip(tr("The sky of hyperbolic space: not in a spherical scene, where Sphere "
-                                           "is drawn in its place."));
 }
 
 bool MainWindow::applyBackgroundTextureIfNeeded() {

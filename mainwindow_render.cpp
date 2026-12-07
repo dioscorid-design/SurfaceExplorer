@@ -165,7 +165,7 @@ void MainWindow::setupRendererDock()
                 updateScriptButtonText();
             }
 
-            // Accesa e dipinta nella vista di adesso (in S3 solo in Orthogonal).
+            // Accesa e dipinta nella vista di adesso (in S3 no).
             bool bgTexActive = targetTextureOn();
             refreshTextureCheckbox();   // etichetta, abilitazione e spunta dello sfondo
 

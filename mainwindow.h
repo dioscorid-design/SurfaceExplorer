@@ -2230,8 +2230,8 @@ private:
     // La riga: visibile in S3, accesa solo da dentro (Perspective), col
     // valore della scena e il tooltip della vista.
     void refreshFogControls();
-    // La texture dello sfondo nel dock Render quando la vista passa fra
-    // "si dipinge" e "non si dipinge" (in S3 solo in Orthogonal,
+    // La texture dello sfondo nel dock Render quando la scena passa fra
+    // "si dipinge" e "non si dipinge" (in S3 no,
     // GLWidget::backgroundTextureDrawable); m_bgTextureDrawableShown e' la
     // condizione che il dock mostra.
     void refreshBackgroundTextureControls();
