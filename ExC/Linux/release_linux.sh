@@ -495,7 +495,8 @@ bash install-linux.sh
 
 It copies the AppImage to `~/Applications`, makes it executable and adds it to your
 applications menu with its icon, so from then on you launch it like any other app.
-Re-run it to update, `bash install-linux.sh --uninstall` to remove. No root needed.
+Re-run it to update. Different series (1.5, 2.0) install side by side, each with its
+own menu entry; `bash install-linux.sh --uninstall <series>` removes one. No root needed.
 
 **To run the AppImage directly instead**, make it executable first. A downloaded file
 carries no permissions, and without this your desktop may hand it to a disk-image

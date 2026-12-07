@@ -4,36 +4,82 @@
 #
 # Uso:
 #   ./install-linux.sh [percorso/Surface...AppImage]   installa o aggiorna
-#   ./install-linux.sh --uninstall                      rimuove l'integrazione
+#   ./install-linux.sh --uninstall [serie]             rimuove (es. 1.5, 2.0, old)
 #   ./install-linux.sh --help                           mostra questo aiuto
 #
-# Senza argomenti cerca automaticamente un file SurfaceExplorer*.AppImage
-# nella cartella dello script (o nella cartella corrente).
-#
+# Le serie (1.5, 2.0, ...) convivono, ognuna con la sua voce di menu: la serie
+# si legge dal nome del file (SurfaceExplorer-vX.Y[.Z]-...AppImage) e una
+# correttiva (1.5.1) aggiorna la sua serie (1.5).
+# Senza argomenti installa il file SurfaceExplorer*.AppImage piu' recente della
+# cartella dello script (o della cartella corrente, o di ~/Downloads).
 # Non richiede root: installa solo nella home dell'utente.
 
 set -euo pipefail
 
 # --- Configurazione ---------------------------------------------------------
-APP_ID="surface-explorer"                       # basename di .desktop e icona
-APP_NAME="Surface Explorer"
-WM_CLASS="SurfaceExplorer"                       # deve combaciare con StartupWMClass dell'app
-INSTALL_DIR="${HOME}/Applications"              # dove vive l'AppImage
-TARGET_APPIMAGE="${INSTALL_DIR}/${WM_CLASS}.AppImage"   # nome fisso => Exec stabile tra le versioni
+BASE_ID="surface-explorer"
+BASE_NAME="Surface Explorer"
+INSTALL_DIR="${HOME}/Applications"              # dove vivono le AppImage
 DESKTOP_DIR="${HOME}/.local/share/applications"
 # Radice del tema icone: ogni PNG va nella cartella della PROPRIA dimensione.
 # Prima qui c'era una cartella sola, cablata a 256x256, e ci finiva dentro
 # un'icona da 64px: il desktop la ingrandiva 4 volte e appariva sfocata.
 ICON_BASE="${HOME}/.local/share/icons/hicolor"
-DESKTOP_FILE="${DESKTOP_DIR}/${APP_ID}.desktop"
+
+# Imposta i nomi di una serie ("1.5", "2.0"); "old" e' l'installazione senza
+# serie fatta dalle versioni precedenti di questo script.
+set_series() {
+  if [ "$1" = "old" ]; then
+    APP_ID="$BASE_ID"; APP_NAME="$BASE_NAME"
+    TARGET_APPIMAGE="${INSTALL_DIR}/SurfaceExplorer.AppImage"
+  else
+    APP_ID="${BASE_ID}-$1"; APP_NAME="${BASE_NAME} $1"
+    TARGET_APPIMAGE="${INSTALL_DIR}/SurfaceExplorer-$1.AppImage"
+  fi
+  DESKTOP_FILE="${DESKTOP_DIR}/${APP_ID}.desktop"
+}
+
+# La versione completa dal nome del file: SurfaceExplorer-v1.5.1-linux-... ->
+# 1.5.1. La serie (nomi di file, menu e icone) sono le prime due cifre; la
+# versione completa e' il nome che si legge nel menu.
+version_of() {
+  basename "$1" | sed -nE 's/^[Ss]urface[Ee]xplorer-v?([0-9]+\.[0-9]+(\.[0-9]+)?)[^0-9].*/\1/p'
+}
+
+# Le serie installate, una per riga.
+installed_series() {
+  local f
+  for f in "$DESKTOP_DIR/${BASE_ID}.desktop" "$DESKTOP_DIR/${BASE_ID}"-[0-9]*.desktop; do
+    [ -f "$f" ] || continue
+    f="$(basename "$f" .desktop)"
+    if [ "$f" = "$BASE_ID" ]; then echo old; else echo "${f#"${BASE_ID}"-}"; fi
+  done
+}
 
 msg()  { printf '>>> %s\n' "$*"; }
 err()  { printf 'ERRORE: %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 # --- Disinstallazione -------------------------------------------------------
 uninstall() {
+  local want="${1:-}" found
+  found="$(installed_series | tr '\n' ' ')"
+  [ -n "$found" ] || err "Nessuna installazione trovata."
+  if [ -z "$want" ]; then
+    [ "$(installed_series | wc -l)" -eq 1 ] \
+      || err "Installate: ${found}-- indica quale: ./install-linux.sh --uninstall <serie>"
+    want="$(installed_series)"
+  fi
+  # Niente pipe in grep -q: con pipefail grep che esce presto la fa fallire.
+  case " $found" in
+    *" $want "*) ;;
+    *) err "Serie '$want' non installata. Installate: $found" ;;
+  esac
+  set_series "$want"
+  local shown
+  shown="$(sed -n 's/^Name=//p' "$DESKTOP_FILE" | head -1)"
+  [ -z "$shown" ] || APP_NAME="$shown"
   msg "Rimuovo l'integrazione desktop di ${APP_NAME}..."
   rm -f "$DESKTOP_FILE"
   # Le icone stanno in piu' cartelle, una per dimensione: vanno rimosse tutte,
@@ -133,13 +179,19 @@ extract_icon() {
 
 # --- Main -------------------------------------------------------------------
 [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] && usage
-[ "${1:-}" = "--uninstall" ] && uninstall
+[ "${1:-}" = "--uninstall" ] && uninstall "${2:-}"
 
 SOURCE="${1:-}"
 if [ -z "$SOURCE" ]; then
   SOURCE="$(find_source)" || err "Nessun file SurfaceExplorer*.AppImage trovato. Passalo come argomento."
 fi
 [ -f "$SOURCE" ] || err "File non trovato: $SOURCE"
+VERSION="$(version_of "$SOURCE")"
+[ -n "$VERSION" ] || err "Non riconosco la versione dal nome '$(basename "$SOURCE")'.
+Serve il nome originale, es. SurfaceExplorer-v2.0-linux-x86_64.AppImage"
+SERIES="$(printf '%s' "$VERSION" | cut -d. -f1,2)"
+set_series "$SERIES"
+APP_NAME="${BASE_NAME} ${VERSION}"
 
 msg "Sorgente:      $SOURCE"
 msg "Installo in:   $TARGET_APPIMAGE"
@@ -167,17 +219,35 @@ cat > "$DESKTOP_FILE" <<EOF
 Type=Application
 Name=${APP_NAME}
 Comment=Real-time parametric surface explorer
-Exec=${TARGET_APPIMAGE} %F
+Exec=env RESOURCE_NAME=${APP_ID} ${TARGET_APPIMAGE} %F
 Icon=${ICON_VALUE}
 Terminal=false
 Categories=Education;Science;Math;Graphics;
 StartupNotify=true
-StartupWMClass=${WM_CLASS}
+StartupWMClass=${APP_ID}
 EOF
 chmod +x "$DESKTOP_FILE"
 msg "Voce di menu creata: $DESKTOP_FILE"
 
-# 4. Aggiorna le cache
+# 4. La vecchia installazione senza serie. Si toglie solo se e' la STESSA
+#    AppImage appena installata; se e' diversa potrebbe essere l'unica copia
+#    dell'altra serie, e resta dov'e'.
+OLD_NOTE=""
+OLD_DESKTOP="${DESKTOP_DIR}/${BASE_ID}.desktop"
+OLD_APPIMAGE="${INSTALL_DIR}/SurfaceExplorer.AppImage"
+if [ -f "$OLD_DESKTOP" ] && grep -q -- "$OLD_APPIMAGE" "$OLD_DESKTOP"; then
+  if [ -f "$OLD_APPIMAGE" ] && cmp -s "$OLD_APPIMAGE" "$TARGET_APPIMAGE"; then
+    rm -f "$OLD_DESKTOP" "$OLD_APPIMAGE" "$ICON_BASE"/*/apps/"${BASE_ID}.png"
+    msg "Rimossa la vecchia voce senza numero (era questa stessa AppImage)."
+  else
+    OLD_NOTE="
+C'e' ancora la vecchia voce \"${BASE_NAME}\", senza numero, con un'AppImage
+diversa. Quando le serie che ti servono sono installate, toglila con:
+  ./install-linux.sh --uninstall old"
+  fi
+fi
+
+# 5. Aggiorna le cache
 refresh_caches
 
 cat <<EOF
@@ -189,5 +259,6 @@ ${APP_NAME} e' ora nel menu applicazioni.
 
 Se non compare subito, esci e rientra dalla sessione (o riavvia la shell grafica).
 Per aggiornare a una nuova versione: rilancia questo script con la nuova AppImage.
-Per disinstallare:                    ./install-linux.sh --uninstall
+Per disinstallare:                    ./install-linux.sh --uninstall ${SERIES}
+${OLD_NOTE}
 EOF
