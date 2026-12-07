@@ -199,6 +199,16 @@ bool MainWindow::confirmLibraryClick(QTreeWidget *src, QTreeWidgetItem *item)
         // che sta per essere sostituita. Annullando il bersaglio torna com'era.
         const EditTarget targetBefore = m_editTarget;
         const bool retargeted = texIdx.isValid() && retargetForTexture(m_libraryManager.getTexture(texIdx.toInt()));
+        // Il clic sul radio ha riallineato l'albero al bersaglio nuovo, ancora
+        // senza questa texture (o spento): la voce cliccata perdeva
+        // l'evidenza, da Background a Volume e ritorno (segnalato dall'utente,
+        // 2026-12-07). Torna su di lei, come dopo ogni clic nella Library;
+        // annullando, piu' sotto, il focus va a quella in vigore.
+        if (retargeted) {
+            const QSignalBlocker blocker(src);
+            src->clearSelection();
+            LibraryTreeFocus::focus(src, item);
+        }
         const bool incompatible = texIdx.isValid()
             && textureIncompatible(m_libraryManager.getTexture(texIdx.toInt()));
         if (!incompatible && !confirmDiscardUnsaved(ScopeTexture)) {

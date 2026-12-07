@@ -62,11 +62,12 @@ void ScenarioTest::runSceneVolumeScenarios()
 
     // I file di Nebula e di una texture procedurale della Library, per il
     // clic vero sulla voce (selectTexture).
-    QString nebulaFile, procFile, procCode;
+    QString nebulaFile, procFile, procCode, procName;
     for (const LibraryItem &it : m_mw->m_libraryManager.m_textures) {
         if (it.isVolume && it.name == QLatin1String("Nebula")) nebulaFile = it.filePath;
         if (procFile.isEmpty() && !it.isVolume && !it.isImage && !it.isImplicitMode) {
             procFile = it.filePath;
+            procName = it.name;
             procCode = it.textureCode.isEmpty() ? it.scriptCode : it.textureCode;
         }
     }
@@ -298,6 +299,13 @@ void ScenarioTest::runSceneVolumeScenarios()
             // col bersaglio Background il clic su Nebula nella Library passa al
             // Volume e la mette li', senza avvisi; lo sfondo resta. Una texture
             // procedurale riporta il bersaglio sullo sfondo, e va li'.
+            // La voce che la Library evidenzia (selezionata e corrente).
+            const auto focused = [&]() {
+                const QTreeWidgetItem *item = ui->treeTextures->currentItem();
+                const QVariant v = item ? item->data(0, Qt::UserRole + 1) : QVariant();
+                return v.isValid() && item->isSelected() ? m_mw->m_libraryManager.getTexture(v.toInt()).name
+                                                         : QString();
+            };
             ui->radioBackground->click();
             wait(200);
             m_lastPopup.clear();
@@ -308,18 +316,50 @@ void ScenarioTest::runSceneVolumeScenarios()
                       && m_mw->m_scene.volumeEnabled && gl->volumeShown(),
                   QStringLiteral("Nebula dalla Library col bersaglio Background: il bersaglio passa al Volume e Nebula ci "
                                  "va, lo sfondo resta (%1)").arg(m_lastPopup));
+            // IL FOCUS (segnalazione dell'utente, 2026-12-07): la voce cliccata
+            // resta evidenziata anche se il bersaglio cambia sotto di lei.
+            check(focused() == QLatin1String("Nebula"),
+                  QStringLiteral("e la Library evidenzia Nebula (%1)").arg(focused()));
             if (!procFile.isEmpty()) {
                 selectTexture(procFile);
                 check(m_mw->editingBackground() && ui->radioBackground->isChecked() && !radio->isChecked()
                           && m_mw->m_scene.bgTextureCode == procCode && m_mw->m_scene.volumeLibName == QLatin1String("Nebula"),
                       QStringLiteral("poi una procedurale dalla Library: il bersaglio torna Background e la texture va "
                                      "sullo sfondo, il volume resta Nebula"));
+                check(focused() == procName,
+                      QStringLiteral("e la Library evidenzia la procedurale, %1 (%2)").arg(procName, focused()));
                 // Lo sfondo di nuovo spento: le immagini che seguono lo vogliono vuoto.
                 if (ui->chkBoxTexture->isChecked()) ui->chkBoxTexture->click();
                 wait(200);
             }
             radio->click();
             wait(200);
+            // IL FOCUS DELLA LIBRARY (segnalazione dell'utente, 2026-12-07): col
+            // bersaglio Volume la voce evidenziata e' la texture del volume, come
+            // con Background quella dello sfondo.
+            {
+                const QString fromRadio = focused();
+                ui->radioBackground->click();
+                wait(200);
+                radio->click();
+                wait(200);
+                const QString again = focused();
+                check(fromRadio == QLatin1String("Nebula") && again == QLatin1String("Nebula"),
+                      QStringLiteral("clic su Volume col volume Nebula: la Library evidenzia Nebula (%1; da Background: %2)")
+                          .arg(fromRadio, again));
+                const int previous = nebula;
+                m_mw->handleTextureSelection(corona);
+                wait(600);
+                ui->radioBackground->click();
+                wait(200);
+                radio->click();
+                wait(200);
+                check(focused() == QLatin1String("Corona Glow and Stars"),
+                      QStringLiteral("dopo Corona Glow and Stars, Background e di nuovo Volume: la Library la evidenzia (%1)")
+                          .arg(focused()));
+                m_mw->handleTextureSelection(previous);
+                wait(600);
+            }
             for (int idx : { nebula, corona }) {
                 const LibraryItem item = m_mw->m_libraryManager.getTexture(idx);
                 m_mw->handleTextureSelection(idx);
