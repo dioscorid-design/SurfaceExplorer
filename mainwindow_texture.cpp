@@ -1167,6 +1167,7 @@ bool MainWindow::textureIncompatible(const LibraryItem &data) const
 {
     // Le texture Volumes vanno solo sul volume, e il volume prende solo quelle.
     if (data.isVolume != editingVolume()) return true;
+    if (backgroundTextureRefusedHere()) return true;
     if (data.isImage) return false;
     if (editingBackground() || editingBorder()) return data.isImplicitMode;
     return data.isImplicitMode != implicitMode();
@@ -1179,9 +1180,33 @@ bool MainWindow::textureIncompatible(const LibraryItem &data) const
 // compariva qualcosa che l'utente non aveva chiesto, mentre il bordo si
 // limitava ad avvisare. Uniformati a quest'ultimo, deciso con l'utente il
 // 2026-10-08 (superava la regola del 2026-09-24 sul cambio di modalita').
+bool MainWindow::backgroundTextureRefusedHere() const
+{
+    return editingBackground() && ui->glWidget && !ui->glWidget->backgroundTextureDrawable();
+}
+
+bool MainWindow::refuseBackgroundTextureHere()
+{
+    if (!backgroundTextureRefusedHere()) return false;
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(QStringLiteral("No Background Texture"));
+    box.setText(QStringLiteral("A spherical scene has no background texture."));
+    box.setInformativeText(QStringLiteral(
+        "From inside every ray of light comes back to the camera and ends in the fog, Stereographic spreads the "
+        "sphere over the whole of space, and Orthogonal stays bare. Here Background sets only the background "
+        "colour, which is also the colour of the fog. Background textures go in R³ and H³ scenes."));
+    box.exec();
+    syncTextureTreeSelection();
+    return true;
+}
+
 bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
 {
     if (!textureIncompatible(data)) return false;
+    // Lo sfondo di S3: il suo avviso (una Volumes la porta gia' sul Volume
+    // retargetForTexture, e qui non arriva).
+    if (!data.isVolume && refuseBackgroundTextureHere()) return true;
     QString text;
     QString hint = QStringLiteral("Pick a texture made for this kind of surface, or an image.");
     if (editingVolume()) {

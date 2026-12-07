@@ -943,6 +943,8 @@ void MainWindow::onApplyTextureScriptClicked()
         applyVolumeScript(code);
         return;
     }
+    // Lo sfondo di S3 non ha texture: l'avviso, e niente cambia.
+    if (refuseBackgroundTextureHere()) return;
 
     QString imgPath = TextureCode::resolveImagePath(code);
     if (imgPath.startsWith("NOT_FOUND|")) {

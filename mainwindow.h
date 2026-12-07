@@ -174,6 +174,14 @@ private slots:
     // Se incompatibile: un avviso, il focus della Library torna sulla texture
     // in vigore, e true (la scena resta com'e').
     bool refuseIncompatibleTexture(const LibraryItem &data);
+    // LO SFONDO DI S3 NON HA TEXTURE (GLWidget::backgroundTextureDrawable;
+    // decisione dell'utente, 2026-12-07): col bersaglio Background in S3 ogni
+    // texture, dalla Library o dal dock Script, si rifiuta con un avviso, e
+    // Background resta per il colore di fondo, che e' la nebbia. Prima veniva
+    // applicata senza vedersi, e compariva cambiando spazio.
+    bool backgroundTextureRefusedHere() const;
+    // Se rifiutata: l'avviso, il focus della Library sulla texture in vigore, e true.
+    bool refuseBackgroundTextureHere();
     // Codice della superficie da cui si deducono le sue costanti A-F (equazioni
     // o script, secondo il modo). Unica sede, vedi la definizione.
     QString surfaceConstantSource() const;

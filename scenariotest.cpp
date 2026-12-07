@@ -13304,6 +13304,33 @@ void ScenarioTest::runSceneS3Scenarios()
                   QStringLiteral("sfondo in S3: con la texture accesa nessuna vista la dipinge, la casella Texture e' "
                                  "spenta e senza spunta, la forma non si sceglie, la texture resta (%1; "
                                  "scene-s3-background-*.png)").arg(seen.join(QStringLiteral(", "))));
+            // UNA TEXTURE PER LO SFONDO IN S3 SI RIFIUTA (decisione dell'utente,
+            // 2026-12-07): dalla Library e dal dock Script un avviso, e niente
+            // cambia. Prima veniva applicata senza vedersi.
+            {
+                QString procFile, procName;
+                for (const LibraryItem &it : m_mw->m_libraryManager.m_textures)
+                    if (!it.isVolume && !it.isImage && !it.isImplicitMode) { procFile = it.filePath; procName = it.name; break; }
+                const QString bgBefore = m_mw->m_scene.bgTextureCode;
+                const QString bgLibBefore = m_mw->m_scene.bgTextureLibName;
+                const QString notice = QStringLiteral("A spherical scene has no background texture");
+                m_lastPopup.clear();
+                const QString rel = procFile.mid(procFile.indexOf(QLatin1String("textures/")));
+                if (!procFile.isEmpty()) selectTexture(rel);
+                const bool library = m_lastPopup.contains(notice) && m_mw->editingBackground()
+                                     && m_mw->m_scene.bgTextureCode == bgBefore
+                                     && m_mw->m_scene.bgTextureLibName == bgLibBefore;
+                const QString libraryPopup = m_lastPopup;
+                m_lastPopup.clear();
+                m_mw->setScriptText(MainWindow::SlotBackgroundTexture, QStringLiteral("return vec3(uv.y, uv.x, 0.2);"));
+                m_mw->onApplyTextureScriptClicked();
+                wait(200);
+                const bool script = m_lastPopup.contains(notice) && m_mw->m_scene.bgTextureCode == bgBefore;
+                check(!procFile.isEmpty() && library && script,
+                      QStringLiteral("in S3 col bersaglio Background: %1 dalla Library si rifiuta con l'avviso, lo sfondo "
+                                     "resta (%2: %3); il Run del dock Script anche (%4)")
+                          .arg(procName).arg(library).arg(libraryPopup.simplified()).arg(script));
+            }
             m_mw->applyBackgroundSkyMode(GLWidget::BgFixed);
             gl->setBackgroundTextureEnabled(false);
             m_mw->refreshTextureCheckbox();
