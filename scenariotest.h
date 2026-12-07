@@ -442,6 +442,11 @@ private:
     // sole maiuscole permesse, cartella con record in scena e appunti di Copia
     // che la seguono. Da sola: --scenario-only library-rename.
     void runLibraryRenameScenarios();
+    // Library: Delete dal menu di una voce, su un file di prova scritto in
+    // Textures > Volumes (va nel Cestino). Segnalato dall'utente (2026-12-07):
+    // il Delete non cancellava. Da sola, su una COPIA della libreria
+    // (PRESETS=...): --scenario-only library-delete.
+    void runLibraryDeleteScenarios();
     // Library: una cartella e un file con lo stesso nome visualizzato nella
     // stessa cartella (la texture "Shadertoy Style.json" e la cartella
     // "Shadertoy Style"). La cartella resta una voce sua, col proprio

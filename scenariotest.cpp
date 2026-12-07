@@ -2079,6 +2079,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("library-delete")) {
+        runLibraryDeleteScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("library-clash")) {
         runLibraryNameClashScenarios();
         finish();
@@ -17296,6 +17301,97 @@ void ScenarioTest::runRendererAllScenarios()
     }
     check(ok == rels.size(), QStringLiteral("preset coi comandi del dock RENDERER a posto dopo il load: %1 su %2")
                                  .arg(ok).arg(rels.size()));
+}
+
+void ScenarioTest::runLibraryDeleteScenarios()
+{
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Library: Delete dal menu di una voce (un file di prova in Textures > Volumes) =="));
+    Ui::MainWindow *ui = m_mw->ui;
+    QString nebula;
+    for (const LibraryItem &it : m_mw->m_libraryManager.m_textures)
+        if (it.isVolume && it.name == QLatin1String("Nebula")) nebula = it.filePath;
+    if (nebula.isEmpty()) { check(false, QStringLiteral("Nebula non trovata in Volumes")); return; }
+    const QString path = QFileInfo(nebula).absolutePath() + QStringLiteral("/Delete Test.json");
+    if (!QFile::copy(nebula, path)) { check(false, QStringLiteral("file di prova non scritto: ") + path); return; }
+    m_mw->refreshRepositories();
+    wait(500);
+    const auto itemOf = [&]() -> QTreeWidgetItem * {
+        for (QTreeWidgetItemIterator it(ui->treeTextures); *it; ++it)
+            if (QDir::cleanPath(m_mw->m_libraryManager.itemFilePath(*it)) == QDir::cleanPath(path)) return *it;
+        return nullptr;
+    };
+    QTreeWidgetItem *leaf = itemOf();
+    check(leaf != nullptr, QStringLiteral("il file di prova e' nella Library"));
+    if (!leaf) { QFile::remove(path); return; }
+    ui->tabWidget->setCurrentWidget(ui->Texture);
+    for (QTreeWidgetItem *p = leaf->parent(); p; p = p->parent()) p->setExpanded(true);
+    ui->treeTextures->scrollToItem(leaf);
+    wait(200);
+    auto chosen = std::make_shared<QString>();
+    QTimer::singleShot(300, this, [chosen] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) return;
+        for (QAction *a : menu->actions())
+            if (a->text().startsWith(QLatin1String("Delete"))) { *chosen = a->text(); menu->close(); a->trigger(); return; }
+        menu->close();
+    });
+    emit ui->treeTextures->customContextMenuRequested(ui->treeTextures->visualItemRect(leaf).center());
+    wait(800);
+    const bool gone = !QFile::exists(path);
+    check(!chosen->isEmpty() && gone && !itemOf(),
+          QStringLiteral("menu della voce, %1: il file va nel Cestino e la voce sparisce (file %2)")
+              .arg(chosen->isEmpty() ? QStringLiteral("(nessun Delete nel menu)") : *chosen,
+                   gone ? QStringLiteral("cancellato") : QStringLiteral("ancora li'")));
+    if (!gone) QFile::remove(path);
+    m_mw->refreshRepositories();
+    wait(300);
+
+    // IL CASO DELL'UTENTE (2026-12-07): la texture appena salvata in Volumes,
+    // a schermo sul Volume di una scena, coi permessi che il Save le da'
+    // (rw-r-----), cancellata dal menu della sua voce.
+    {
+        if (!QFile::copy(nebula, path)) { check(false, QStringLiteral("file di prova non scritto")); return; }
+        QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup);
+        m_mw->refreshRepositories();
+        wait(500);
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+        m_mw->startScene(MainWindow::SceneSpace::Space3D);
+        wait(300);
+        m_mw->m_radioVolume->click();
+        wait(200);
+        int idx = -1;
+        for (int i = 0; i < m_mw->m_libraryManager.m_textures.size(); ++i)
+            if (QDir::cleanPath(m_mw->m_libraryManager.m_textures[i].filePath) == QDir::cleanPath(path)) idx = i;
+        if (idx < 0) { check(false, QStringLiteral("file di prova non nella Library")); QFile::remove(path); return; }
+        m_mw->handleTextureSelection(idx);
+        wait(600);
+        QTreeWidgetItem *active = itemOf();
+        ui->tabWidget->setCurrentWidget(ui->Texture);
+        if (active) ui->treeTextures->scrollToItem(active);
+        wait(200);
+        auto chosen2 = std::make_shared<QString>();
+        QTimer::singleShot(300, this, [chosen2] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            for (QAction *a : menu->actions())
+                if (a->text().startsWith(QLatin1String("Delete"))) { *chosen2 = a->text(); menu->close(); a->trigger(); return; }
+            menu->close();
+        });
+        if (active) emit ui->treeTextures->customContextMenuRequested(ui->treeTextures->visualItemRect(active).center());
+        wait(800);
+        const bool gone2 = !QFile::exists(path);
+        check(active && !chosen2->isEmpty() && gone2 && !itemOf(),
+              QStringLiteral("la texture a schermo sul Volume, rw-r-----: %1 la cancella (file %2)")
+                  .arg(chosen2->isEmpty() ? QStringLiteral("(nessun Delete nel menu)") : *chosen2,
+                       gone2 ? QStringLiteral("cancellato") : QStringLiteral("ancora li'")));
+        if (!gone2) QFile::remove(path);
+        m_mw->refreshRepositories();
+        wait(300);
+    }
 }
 
 void ScenarioTest::runLibraryRenameScenarios()
