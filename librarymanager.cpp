@@ -910,31 +910,35 @@ DeletionBackup LibraryManager::softDelete(int index, LibraryType type)
     backup.data = item;
     backup.originalPath = backup.data.filePath;
 
-#if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
-    // --- MOBILE LOGIC (iOS/Android): Spostamento nel cestino interno ---
-    QSettings settings;
-    QString trashDir = settings.value("libraryRootPath").toString() + "/.trash";
-    QDir().mkpath(trashDir);
-
-    QString fileName = QFileInfo(backup.originalPath).fileName();
-    QString internalTrashPath = trashDir + "/" + QString::number(QDateTime::currentMSecsSinceEpoch()) + "_del_" + fileName;
-
-    if (QFile::rename(backup.originalPath, internalTrashPath)) {
-        backup.isValid = true;
-        backup.backupPath = internalTrashPath;
-        targetList->removeAt(index);
-    }
-#else
-    // --- DESKTOP LOGIC: Cestino di sistema originale ---
     QString pathInTrash;
-    if (QFile::moveToTrash(backup.originalPath, &pathInTrash)) {
+    if (moveToTrash(backup.originalPath, false, &pathInTrash)) {
         backup.isValid = true;
         backup.backupPath = pathInTrash;
         targetList->removeAt(index);
     }
-#endif
 
     return backup;
+}
+
+bool LibraryManager::moveToTrash(const QString &path, bool folder, QString *where)
+{
+#if !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
+    // Il Cestino di sistema, da cui l'utente lo ritrova.
+    QString inTrash;
+    if (QFile::moveToTrash(path, &inTrash)) {
+        if (where) *where = inTrash;
+        return true;
+    }
+#endif
+    // Il cestino interno della libreria: un rename nello stesso disco.
+    QSettings settings;
+    const QString trashDir = settings.value("libraryRootPath").toString() + "/.trash";
+    QDir().mkpath(trashDir);
+    const QString target = trashDir + "/" + QString::number(QDateTime::currentMSecsSinceEpoch())
+                           + (folder ? "_delFolder_" : "_del_") + QFileInfo(path).fileName();
+    if (!QDir().rename(path, target)) return false;
+    if (where) *where = target;
+    return true;
 }
 
 bool LibraryManager::restore(const DeletionBackup &backup)

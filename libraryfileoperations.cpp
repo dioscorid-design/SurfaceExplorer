@@ -441,6 +441,9 @@ void LibraryFileOperations::deleteSelected()
     }
 
     bool needRefresh = false;
+    // Cio' che non e' andato nel cestino: lo si dice (prima il Delete non
+    // faceva nulla, in silenzio).
+    QStringList failed;
 
     if (!reposToUnmount.isEmpty()) {
         QString msg = QString("Do you want to remove %1 folder(s) from the library?\nFiles will NOT be deleted from the disk.").arg(reposToUnmount.count());
@@ -464,25 +467,8 @@ void LibraryFileOperations::deleteSelected()
         QString msg = QString("You are about to move %1 folder(s) to the Trash/Recycle Bin.\n\nAre you sure you want to proceed?").arg(physicalFoldersToDelete.count());
         if (QMessageBox::question(m_mainWindow, "Move Folders to Trash", msg, QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
             for (const QString &path : physicalFoldersToDelete) {
-#if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
-                // --- MOBILE LOGIC: Sposta la cartella nel cestino interno ---
-                QSettings settings;
-                QString trashDir = settings.value("libraryRootPath").toString() + "/.trash";
-                QDir().mkpath(trashDir);
-
-                QString folderName = QFileInfo(path).fileName();
-                QString internalTrashPath = trashDir + "/" + QString::number(QDateTime::currentMSecsSinceEpoch()) + "_delFolder_" + folderName;
-
-                // QDir().rename funziona perfettamente per spostare/rinominare intere cartelle
-                if (QDir().rename(path, internalTrashPath)) {
-                    needRefresh = true;
-                }
-#else
-                // --- DESKTOP LOGIC: Cestino di sistema originale ---
-                if (QFile::moveToTrash(path)) {
-                    needRefresh = true;
-                }
-#endif
+                if (LibraryManager::moveToTrash(path, true)) needRefresh = true;
+                else failed << QFileInfo(path).fileName();
             }
         }
     }
@@ -497,6 +483,8 @@ void LibraryFileOperations::deleteSelected()
         if (result.isValid) {
             m_mainWindow->m_undoStack.append(result);
             deletedCount++;
+        } else if (!m_mainWindow->m_libraryManager.listOf(it.type).value(it.index).filePath.startsWith(QLatin1Char(':'))) {
+            failed << QFileInfo(m_mainWindow->m_libraryManager.listOf(it.type).value(it.index).filePath).fileName();
         }
     }
 
@@ -504,6 +492,10 @@ void LibraryFileOperations::deleteSelected()
         m_mainWindow->refreshRepositories();
         m_mainWindow->ui->actionUndoDelete->setEnabled(!m_mainWindow->m_undoStack.isEmpty());
     }
+    if (!failed.isEmpty())
+        QMessageBox::warning(m_mainWindow, QStringLiteral("Delete"),
+                             QStringLiteral("Could not move to the Trash: %1.\n\nThe folder may be read-only, "
+                                            "or on a disk that does not allow it.").arg(failed.join(QStringLiteral(", "))));
 }
 
 void LibraryFileOperations::undoDelete()
