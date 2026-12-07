@@ -383,6 +383,14 @@ public:
     // FILE OPERATIONS & BACKUP
     // ==========================================================
     DeletionBackup softDelete(int index, LibraryType type);
+    // IL CESTINO DI UN FILE O DI UNA CARTELLA DELLA LIBRERIA: quello di sistema
+    // sul desktop, il cestino interno (radice della libreria/.trash) su iPhone
+    // e Android, e sul desktop quando il sistema rifiuta. Caso dell'utente
+    // (2026-12-07): su Fedora la cartella dei preset e' quella del Mac montata
+    // con sshfs, i file vi risultano dell'utente del Mac, e il cestino Linux in
+    // cima al disco (.Trash-1000) Qt lo crea e poi lo rifiuta: il Delete non
+    // faceva nulla, in silenzio. where: dove e' finito (per l'Undo Delete).
+    static bool moveToTrash(const QString &path, bool folder, QString *where = nullptr);
     bool restore(const DeletionBackup &backup);
     bool moveFile(const QString &oldPath, const QString &newFolder);
 
