@@ -59,8 +59,21 @@ layout(binding=1) uniform sampler2D tex;
 #define SHELL_THICKNESS ubuf.u_shellThickness
 
 // --- FUNZIONE PER INTERSEZIONI MORBIDE (SMOOTH MAX) ---
+// ESATTA FUORI DALLA FASCIA DI RACCORDO (2026-12-08). map() la usa per tagliare
+// il campo col cubo dei limiti, che di solito e' lontanissimo (+-1000: d_box
+// vale circa -996). Li' h = 1 e il risultato dev'essere a, il campo, intatto.
+// mix(b, a, 1) lo e' solo se il driver lo calcola come b*(1-h) + a*h; Mesa
+// (AMD del GEEKOM) lo calcola come b + h*(a - b), e a passa per -996 + 996 + a:
+// arrotondato a passi di 6e-5, quanto vale un ulp a 996. Il campo diventava a
+// gradini: superfici tagliate a piani, anelli concentrici, sabbia. Invisibile
+// col campo grande (fattore 1: |grad| ~ 4, gradini di 1.5e-5 in lunghezza),
+// grave col piccolo (T^3 a 0.001: 0.015, a 0.0001: 0.15): era la ragione per cui
+// il fattore 0.001 andava sul Mac (Metal lo calcola esatto) e non sul GEEKOM.
+// Fuori dalla fascia larga k si restituisce il valore stesso, senza conti.
 float smax(float a, float b, float k) {
     float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);
+    if (h >= 1.0) return a;
+    if (h <= 0.0) return b;
     return mix(b, a, h) + k * h * (1.0 - h);
 }
 
@@ -115,6 +128,8 @@ float rawField(vec3 pos) {
 // Gradiente del campo nel punto corrente del marcher, condiviso dalle map() di
 // uno stesso passo per non ricalcolarlo 4 volte su punti quasi coincidenti.
 // 0.0 = "non preparato": map() se lo calcola da se'. Vedi il ramo Shell in map().
+// Chi lo prepara lo tiene >= 1e-30 solo perche' resti diverso da quel segnale:
+// non e' una soglia di scala (la vecchia 1e-4 lo era, vedi il guscio in map()).
 float g_shellGradLen = 0.0;
 // Valore di rawField nel punto per cui g_shellGradLen e' stato preparato, e il
 // punto stesso. Il marcher calcola rawField(pModel) per il gradiente e map()
@@ -151,8 +166,15 @@ float map(vec3 pos) {
     // Dividendo per |grad| il campo diventa una stima di distanza al primo ordine
     // (passo di Newton), la stessa che il marcher usa gia' per dimensionare i passi
     // (vedi marchField): lo spessore torna a essere una lunghezza vera e uguale per
-    // tutte le equazioni. Il clamp del gradiente evita la divisione per ~0 nei punti
-    // critici (dove grad si annulla e la stima non ha senso).
+    // tutte le equazioni.
+    //
+    // SCRITTO SENZA DIVISIONE (2026-12-08). (|f| / |grad| - spessore) * |grad| e'
+    // |f| - spessore * |grad|: stessa superficie, e nessuna divisione da
+    // proteggere. Prima la si proteggeva con |grad| >= 1e-4, una soglia FISSA in
+    // unita' del campo, che dipende da come e' scritta l'equazione: con un fattore
+    // piccolo davanti (T^3 a 0.0001: |grad| fra 5e-5 e 1e-3 sulla superficie)
+    // scattava su parte del guscio e ne cambiava lo spessore. Cosi' il guscio di
+    // k * f e' k volte quello di f, qualunque sia k.
     if (ubuf.u_renderMode == 1) {
         // COSTO. Il gradiente qui e' la sola ragione per cui Shell costa piu' di
         // Solid: 3 rawField in piu' per ogni map(). Siccome marchField chiama
@@ -175,9 +197,9 @@ float map(vec3 pos) {
             vec3 grad = vec3(rawField(pos + e.xyy) - d_surf,
                              rawField(pos + e.yxy) - d_surf,
                              rawField(pos + e.yyx) - d_surf);
-            gradLen = max(length(grad) / e.x, 1e-4);
+            gradLen = length(grad) / e.x;
         }
-        d_surf = (abs(d_surf) / gradLen - SHELL_THICKNESS) * gradLen;
+        d_surf = abs(d_surf) - SHELL_THICKNESS * gradLen;
     }
 
     // 2. Bounding Box SDF (Il cubo di taglio)
@@ -348,7 +370,7 @@ bool marchField(vec3 rayPos, vec3 rayDir, bool useInner, float tStart, out vec3 
             vec3 gg = vec3(rawField(pModel + eg.xyy) - v0,
                            rawField(pModel + eg.yxy) - v0,
                            rawField(pModel + eg.yyx) - v0);
-            g_shellGradLen = max(length(gg) / eg.x, 1e-4);
+            g_shellGradLen = max(length(gg) / eg.x, 1e-30);
             g_shellBaseVal = v0;          // map(pModel) lo riusa: 7 -> 6 per passo
             g_shellBasePos = pModel;
         }
@@ -430,6 +452,57 @@ bool marchField(vec3 rayPos, vec3 rayDir, bool useInner, float tStart, out vec3 
     return hit;
 }
 
+// --- IL PAVIMENTO DEL GRADIENTE DI marchNextLayer (2026-12-08) ---
+// marchNextLayer stima la distanza come |map| / max(|grad|, pavimento). Il
+// pavimento era lo 0.05 fisso, un valore in unita' del CAMPO: dove |grad| gli
+// sta sotto, i passi si accorciano di |grad| / 0.05. Quanto agisce dipende quindi
+// da come e' scritta l'equazione, e il T^3 delle Cross Section (fattore 0.01
+// davanti) cambiava aspetto col fattore, con due difetti agli estremi:
+//  - fattore grande (0.1, 1): il pavimento non agisce mai, e vicino ai punti
+//    critici del campo (fra un tubo e l'altro |grad| tende a zero e la stima
+//    esplode) il passo pieno scavalca le due pareti del guscio, spesso 0.01,
+//    senza vedere un cambio di segno: striature nel trasparente;
+//  - fattore piccolo (0.0001): agisce sempre e taglia i passi a pochi
+//    centesimi della stima; i 2000 passi non bastano a raggiungere le facce
+//    lontane: buchi, dischi fantasma. (Il moire' del GEEKOM gia' a 0.001 era
+//    un'altra cosa: il campo a gradini di smax, vedi li'.)
+// Il 0.01 del preset funzionava perche' li' 0.05 sta vicino alla pendenza vera
+// del campo sulla superficie (|grad| del T^3 a 0.01: 0.0055-0.1, mediana 0.044):
+// prudente solo dove |grad| e' piccolo rispetto al tipico, cioe' proprio vicino
+// ai punti critici. Serve quindi un riferimento della scala del campo, e il raggio
+// ne ha uno: la pendenza del campo nel punto della superficie che ha gia' trovato
+// (fieldSlope). Il pavimento resta 0.05, ma stretto fra META' e il DOPPIO di quella
+// pendenza: dove 0.05 cade gia' nella fascia (le superfici scritte a una scala
+// qualunque ma ragionevole) non cambia nulla; fuori, il pavimento segue la scala
+// del campo e il disegno non dipende piu' dal fattore. Misurato sul T^3 dal
+// fattore 1 a 0.0001, Shell e Solid, trasparente e opaco: immagini identiche a
+// quella pulita del fattore 0.01 (0 pixel con piu' di 8 livelli di scarto), sul
+// Mac e, con smax esatta, sul GEEKOM; sui 89 preset impliciti della libreria
+// cambiano solo pochi pixel (una cucitura in meno nel Klein Bundle in R5), con
+// lo stesso costo (tempo totale per fotogramma invariato, mediana +0.6%).
+// La pendenza di riferimento, |grad map| in p: lo stesso gradiente forward che il
+// loop di marchNextLayer usa per il passo, nello stesso spazio del modello.
+float fieldSlope(vec3 p) {
+    vec2 e = vec2(0.001, 0.0);
+    float v0 = map(p);
+    return length(vec3(map(p + e.xyy) - v0,
+                       map(p + e.yxy) - v0,
+                       map(p + e.yyx) - v0)) / e.x;
+}
+const float LAYER_GRAD_FLOOR = 0.05;   // il pavimento storico
+// Nel ramo trasparente, la fascia intera: la meta' inferiore toglie le striature
+// del fattore grande (il passo scavalcava il guscio sottile), il doppio superiore
+// i buchi del fattore piccolo.
+float layerFloorThrough(float slope) {
+    return clamp(LAYER_GRAD_FLOOR, 0.5 * slope, 2.0 * slope);
+}
+// Nell'ibrido opaco, solo il tetto: dalla ripartenza la ricerca a cambio di segno
+// copre poca strada e a fattore grande era gia' pulita (T^3 opaco a 1 = a 0.01);
+// la meta' inferiore li' rallentava e basta (Klein Bundle in R5: 66 -> 111 ms).
+float layerFloorRestart(float slope) {
+    return min(LAYER_GRAD_FLOOR, 2.0 * slope);
+}
+
 // --- RICERCA STRATO SUCCESSIVO (per la trasparenza vera) ---
 // Trova la PROSSIMA superficie lungo il raggio partendo da tStart, basandosi sul
 // CAMBIO DI SEGNO del campo grezzo map() invece che sulla stima SDF d=val/gradLen.
@@ -442,7 +515,9 @@ bool marchField(vec3 rayPos, vec3 rayDir, bool useInner, float tStart, out vec3 
 // map() cambia segno (attraversamento di superficie), immune all'anisotropia, poi
 // raffiniamo con bisezione per un hit preciso. Robustezza > velocita': serve solo
 // per i pochi strati interni di una superficie trasparente.
-bool marchNextLayer(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit) {
+// gFloor = il pavimento del gradiente (layerFloorThrough / layerFloorRestart,
+// oppure LAYER_GRAD_FLOOR quando il raggio non ha ancora un riferimento).
+bool marchNextLayer(vec3 rayPos, vec3 rayDir, float tStart, float gFloor, out vec3 pHit) {
     // Passo ADATTIVO guidato dalla distanza stimata |map|/|grad|: si accorcia
     // automaticamente vicino alla superficie e non salta MAI un attraversamento.
     // Un passo fisso (STEP costante) aliasava: lungo i raggi quasi-tangenti
@@ -484,14 +559,14 @@ bool marchNextLayer(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit) {
             vec3 gg = vec3(rawField(pp + eg.xyy) - v0,
                            rawField(pp + eg.yxy) - v0,
                            rawField(pp + eg.yyx) - v0);
-            g_shellGradLen = max(length(gg) / eg.x, 1e-4);
+            g_shellGradLen = max(length(gg) / eg.x, 1e-30);
             g_shellBaseVal = v0;
             g_shellBasePos = pp;
         }
         vec3 grad = vec3(map(pp + e.xyy) - vPrev,
                          map(pp + e.yxy) - vPrev,
                          map(pp + e.yyx) - vPrev);
-        float gradLen = max(length(grad) / e.x, 0.05);
+        float gradLen = max(length(grad) / e.x, gFloor);
         float step = clamp(abs(vPrev) / gradLen, FLOOR, CAP);
 
         float tNextS = t + step;
@@ -896,7 +971,14 @@ void main() {
         float tRestart = tNear;
         if (approached)        tRestart = tApproach;
         else if (crossedSign)  tRestart = tBeforeCross;
-        hit = marchNextLayer(rayPos, rayDir, tRestart, pModel);
+        // Il pavimento del gradiente (vedi layerFloorRestart): la pendenza nel
+        // punto di ripartenza, che sta presso la superficie quando l'avvicinamento
+        // ha convergito o l'ha scavalcata. Ripartendo dal piano vicino no: li' la
+        // pendenza e' quella lontana dall'oggetto (in un polinomio di grado 8 a
+        // distanza 4, 10^4 volte quella sulla superficie) e si tiene lo 0.05.
+        float gRestart = (approached || crossedSign)
+            ? layerFloorRestart(fieldSlope(rayPos + rayDir * tRestart)) : LAYER_GRAD_FLOOR;
+        hit = marchNextLayer(rayPos, rayDir, tRestart, gRestart, pModel);
     }
 
     bool hasInner = (ubuf.u_dummyZero.y > 0.5);
@@ -954,7 +1036,11 @@ void main() {
         // Per la trasparenza ricostruiamo TUTTE le facce da zero con la ricerca a
         // cambio-segno (marchNextLayer), affidabile a prescindere dall'anisotropia.
         vec3  pEnter;
-        bool  more = marchNextLayer(rayPos, rayDir, tNear, pEnter);
+        // Il pavimento del gradiente per tutte le facce del raggio (vedi
+        // layerFloorThrough): la pendenza nel punto colpito dalla passata 1, la
+        // superficie che questo raggio ha gia' trovato.
+        float gThrough = layerFloorThrough(fieldSlope(pModel));
+        bool  more = marchNextLayer(rayPos, rayDir, tNear, gThrough, pEnter);
         for (int f = 0; f < MAX_FACES && more; f++) {
             // --- FACCIA DI ENTRATA: la sua riflessione (shading) si compone ---
             // withAO=false: l'AO e' invisibile sotto alpha<1 + Beer-Lambert.
@@ -968,7 +1054,7 @@ void main() {
             // --- USCITA: prossimo crossing = faccia posteriore di questo guscio.
             vec3 pExit;
             float tEnter = dot(pEnter - rayPos, rayDir);
-            bool gotExit = marchNextLayer(rayPos, rayDir, tEnter + 0.005, pExit);
+            bool gotExit = marchNextLayer(rayPos, rayDir, tEnter + 0.005, gThrough, pExit);
             if (!gotExit) { more = false; break; }
 
             // --- ASSORBIMENTO DEL VOLUME tra entrata e uscita (Beer-Lambert) ---
@@ -985,7 +1071,7 @@ void main() {
             // --- prossimo guscio (geometrie concave): cerca la prossima ENTRATA
             vec3 pNext;
             float tExit = dot(pExit - rayPos, rayDir);
-            more = marchNextLayer(rayPos, rayDir, tExit + 0.005, pNext);
+            more = marchNextLayer(rayPos, rayDir, tExit + 0.005, gThrough, pNext);
             pEnter = pNext;
             if (accumA > 0.995) break;     // gia' opaco: inutile proseguire
         }
