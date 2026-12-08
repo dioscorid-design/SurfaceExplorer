@@ -6,6 +6,8 @@
 #include <QRegularExpression>
 #include <QWindow>
 #include <QScreen>
+#include <QElapsedTimer>
+#include <QThread>
 #include <algorithm>
 #include "mainwindow.h"
 // Test interni: compilati solo nelle build Debug desktop e in build/Tests
@@ -276,6 +278,26 @@ int main(int argc, char *argv[])
 
     // 3. Mostriamo la finestra normalmente
     w.showNormal();
+#ifdef SE_SELF_TESTS
+    // A TUTTO SCHERMO: SE_TEST_FULLSCREEN=1 fa riempire alla finestra dei test lo
+    // spazio libero dello schermo scelto (SE_TEST_SCREEN, se no il principale;
+    // tutto tranne la barra dei menu), per far girare la suite alla misura di
+    // quello schermo. Non lo schermo intero di macOS: e' una transizione che
+    // corre nel ciclo degli eventi, e chiesta qui la finestra restava com'era.
+    // I test partono a misura raggiunta (al piu' 5 s).
+    if (qEnvironmentVariableIntValue("SE_TEST_FULLSCREEN") > 0 && w.screen()) {
+        const QMargins fm = w.windowHandle() ? w.windowHandle()->frameMargins() : QMargins();
+        const QRect area = w.screen()->availableGeometry().marginsRemoved(fm);
+        w.setGeometry(area);
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < 5000 && w.size() != area.size()) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            QThread::msleep(20);
+        }
+        qWarning().noquote() << "SE_TEST_FULLSCREEN:" << w.size() << "su" << w.screen()->name() << area;
+    }
+#endif
 
 #ifdef SE_SELF_TESTS
     // Un test qualsiasi: niente App Nap per tutta la sua durata (testactivity.h).
