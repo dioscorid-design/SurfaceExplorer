@@ -154,6 +154,31 @@ void ScenarioTest::runSceneVolumeScenarios()
     check(std::abs(gl->volumeReach() - 200.0f) < 0.01f, QStringLiteral("Reach al massimo: 200 (%1)").arg(gl->volumeReach()));
     shot(QStringLiteral("scene-volume-dense.png"));
     m_lines.append(QStringLiteral("   colonne di 2 px, Density 10: %1 ms").arg(frameMs(10), 0, 'f', 1));
+    // OLTRE IL LIMITE DELLE TEXTURE 3D (2026-12-08): a colonne di 2 pixel, una
+    // vista di 5120 (Studio Display a tutto schermo) chiedeva una griglia di
+    // 2560 e Metal fermava l'app. La griglia resta entro 2048 per lato, e una
+    // cattura a 6000 pixel col volume acceso si fa (prima: crash qui).
+    {
+        const QSize g5k = GLWidget::volumeGridFor(QSize(5120, 2880), 2);
+        const QSize g2 = GLWidget::volumeGridFor(QSize(1702, 880), 2);
+        check(g5k.width() <= GLWidget::kVolumeGridMax && g5k.height() <= GLWidget::kVolumeGridMax
+                  && g2 == QSize(851, 440),
+              QStringLiteral("griglia del gas entro %1 per lato: 5120x2880 a colonne di 2 -> %2x%3 (prima 2560x1440); "
+                             "1702x880 resta %4x%5")
+                  .arg(GLWidget::kVolumeGridMax).arg(g5k.width()).arg(g5k.height()).arg(g2.width()).arg(g2.height()));
+        // La cattura ad alta risoluzione disegna davvero a 6000 pixel (come
+        // l'Image capture): anche cosi' la griglia andava oltre il limite.
+        gl->beginHiResCapture(6000, 3376);
+        const QImage wide = gl->getFrameForVideo(6000, 3376, true);
+        const QSize used = gl->m_vol.gridSize;
+        gl->endHiResCapture();
+        wait(200);
+        check(!wide.isNull() && wide.width() == 6000 && wide.height() == 3376 && gl->volumeError().isEmpty()
+                  && used.width() <= GLWidget::kVolumeGridMax && used.height() <= GLWidget::kVolumeGridMax
+                  && used.width() > 0,
+              QStringLiteral("cattura a 6000x3376 col volume a colonne di 2 px: fatta (%1x%2), griglia %3x%4 %5")
+                  .arg(wide.width()).arg(wide.height()).arg(used.width()).arg(used.height()).arg(gl->volumeError()));
+    }
     m_mw->m_volumeDensitySlider->setValue(100);
     m_mw->m_volumeQualitySlider->setValue(GLWidget::defaultVolumeQuality());
     m_mw->m_volumeScaleSlider->setValue(100);

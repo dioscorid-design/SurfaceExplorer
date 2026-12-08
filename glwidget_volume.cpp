@@ -1179,11 +1179,30 @@ bool GLWidget::ensureVolumeTargets(const QSize &size)
     return true;
 }
 
-// LA GRIGLIA DEL GAS (texture 3D, una colonna ogni tilePx pixel) e i programmi.
+// LA GRIGLIA PER UNA VISTA: una colonna ogni tilePx pixel, ma mai oltre
+// kVolumeGridMax per lato. 2048 e' il lato massimo di una texture 3D su Metal
+// e Direct3D 11, e di solito su OpenGL e Vulkan; QRhi non lo dice (il suo
+// TextureSizeMax e' quello delle 2D, 16384). Senza il tetto, Quality al
+// massimo (colonne di 2 pixel) su una vista di 5120 (Studio Display a tutto
+// schermo, o una cattura grande) chiedeva una griglia di 2560 e Metal fermava
+// l'app (2026-12-08). Oltre il tetto le colonne si allargano quanto basta:
+// gli shader leggono le dimensioni della griglia dal blocco uniform e la
+// campionano in coordinate normalizzate, quindi il disegno e' lo stesso, a
+// celle un po' piu' grandi.
+QSize GLWidget::volumeGridFor(const QSize &outputSize, int tilePx)
+{
+    const int w = std::max(1, outputSize.width());
+    const int h = std::max(1, outputSize.height());
+    const int tile = std::max({ std::max(1, tilePx),
+                                (w + kVolumeGridMax - 1) / kVolumeGridMax,
+                                (h + kVolumeGridMax - 1) / kVolumeGridMax });
+    return QSize((w + tile - 1) / tile, (h + tile - 1) / tile);
+}
+
+// LA GRIGLIA DEL GAS (texture 3D, vedi volumeGridFor) e i programmi.
 bool GLWidget::ensureVolumeGrid(const QSize &outputSize)
 {
-    const QSize grid((outputSize.width() + m_vol.tilePx - 1) / m_vol.tilePx,
-                     (outputSize.height() + m_vol.tilePx - 1) / m_vol.tilePx);
+    const QSize grid = volumeGridFor(outputSize, m_vol.tilePx);
     if (!m_vol.ubo) {
         m_vol.ubo = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(VolumeUbo));
         if (!m_vol.ubo->create()) return false;

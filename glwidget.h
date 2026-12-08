@@ -1066,6 +1066,11 @@ public:
     // Il lato in pixel delle colonne della griglia del gas (qualita').
     void setVolumeTilePixels(int px);
     int volumeTilePixels() const { return m_vol.tilePx; }
+    // LA GRIGLIA DEL GAS per una vista di outputSize pixel a colonne di tilePx:
+    // mai oltre kVolumeGridMax per lato, il limite delle texture 3D (vedi la
+    // definizione).
+    static constexpr int kVolumeGridMax = 2048;
+    static QSize volumeGridFor(const QSize &outputSize, int tilePx);
     // LA QUALITA' del cursore Quality (1..kVolumeQualityMax): il lato delle
     // colonne, da 12 pixel a 2. Il default del dispositivo: 4 pixel sul
     // desktop, 8 sui telefoni.
