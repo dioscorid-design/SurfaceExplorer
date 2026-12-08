@@ -8141,7 +8141,7 @@ void ScenarioTest::runResetSceneScenarios()
     };
     const QString kParam = QString::fromLatin1(kParametricRecord);
     const QString kRM = QString::fromLatin1(kImplicitRecord);
-    const QString kCS = QStringLiteral("records/Paths/Implicit/Cross Sections/KxS1/Klein Bundle in R5.json");
+    const QString kCS = QStringLiteral("records/Paths/Implicit/Cross Sections/KxS1/KxS1 Projected from R5.json");
 
     if (loadRecord(kParam))
         checkReset(QStringLiteral("record parametrico, linguetta Ray Marching"), 1, true, false,
