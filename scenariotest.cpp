@@ -10505,6 +10505,20 @@ void ScenarioTest::runSceneFixedScenarios()
         // IL PATH DELLA CAMERA si scrive sull'ambiente, toro fisso o no: Departure
         // e View accesi, il path parte, e il blocco/sblocco del toro non lo ferma.
         check(gl->selectedObject() == 0, QStringLiteral("la scena si apre sull'ambiente"));
+        // I passi qui sotto vogliono il toro fisso, come nella copia di fabbrica.
+        // La copia della libreria e' dell'utente, che l'ha risalvata col toro
+        // sbloccato (15-11): se non e' fisso lo si blocca dalla casella, come
+        // farebbe lui, e si torna sull'ambiente.
+        if (!gl->objectFixed(1)) {
+            m_mw->selectSceneObject(1);
+            wait(200);
+            m_mw->m_objectFixed->setChecked(true);
+            wait(200);
+            m_mw->selectSceneObject(0);
+            wait(200);
+        }
+        check(gl->objectFixed(1) && gl->selectedObject() == 0,
+              QStringLiteral("toro fisso (bloccato qui se la copia l'aveva sbloccato), di nuovo sull'ambiente"));
         m_mw->ui->lineX_P3D->setText(QStringLiteral("2.4*cos(t)"));
         m_mw->ui->lineY_P3D->setText(QStringLiteral("2.4*sin(t)"));
         m_mw->ui->lineZ_P3D->setText(QStringLiteral("0"));
