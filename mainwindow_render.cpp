@@ -2265,16 +2265,30 @@ void MainWindow::updatePath4DControls()
     }
 }
 
+// LO SLIDER FOV, in ENTRAMBI i versi: nessun'altra regola lo riaccende
+// tornando su Surface (applyEmptySceneGating lo fa solo all'uscita dalla scena
+// vuota). Spento sullo sfondo, a scena vuota e nel PANORAMA delle implicite
+// (GLWidget::panoramaSelected): li' si vede sempre tutta la sfera delle
+// direzioni, e il campo non c'e'. Lo chiamano updateSurfaceControlsGate e,
+// a ogni cambio di proiezione, updateProjectionButtonText.
+void MainWindow::refreshFovControls()
+{
+    const bool panorama = ui->glWidget && ui->glWidget->panoramaSelected();
+    const bool fovOn = !editingSceneLayer() && !isSceneEmpty() && !panorama;
+    for (QWidget *w : { static_cast<QWidget*>(ui->lblFov), static_cast<QWidget*>(ui->lblValFov),
+                        static_cast<QWidget*>(ui->fovSliderMain) })
+        if (w) w->setEnabled(fovOn);
+    if (ui->fovSliderMain)
+        ui->fovSliderMain->setToolTip(panorama ? QStringLiteral("Panorama shows the whole sphere of directions: "
+                                                                "the field of view does not apply.")
+                                               : QString());
+}
+
 void MainWindow::updateSurfaceControlsGate()
 {
     const bool onBackground = editingSceneLayer();
     if (ui->panelSurfaceModes) ui->panelSurfaceModes->setEnabled(!onBackground);
-    // FOV in ENTRAMBI i versi: nessun'altra regola lo riaccende tornando su
-    // Surface (applyEmptySceneGating lo fa solo all'uscita dalla scena vuota).
-    const bool fovOn = !onBackground && !isSceneEmpty();
-    for (QWidget *w : { static_cast<QWidget*>(ui->lblFov), static_cast<QWidget*>(ui->lblValFov),
-                        static_cast<QWidget*>(ui->fovSliderMain) })
-        if (w) w->setEnabled(fovOn);
+    refreshFovControls();
     if (!onBackground) return;
     for (QWidget *w : { static_cast<QWidget*>(ui->lblTrans), static_cast<QWidget*>(ui->panelSliderTrans),
                         static_cast<QWidget*>(ui->lblLight), static_cast<QWidget*>(ui->widget_2),
@@ -2424,10 +2438,9 @@ void MainWindow::applyEmptySceneGating()
         // spenti di proposito).
         onColorTargetChanged();
 
-        // FOV di nuovo utile: c'e' qualcosa da inquadrare.
-        if (ui->fovSliderMain) ui->fovSliderMain->setEnabled(true);
-        if (ui->lblFov)        ui->lblFov->setEnabled(true);
-        if (ui->lblValFov)     ui->lblValFov->setEnabled(true);
+        // FOV di nuovo utile: c'e' qualcosa da inquadrare (tranne nel Panorama,
+        // vedi refreshFovControls).
+        refreshFovControls();
 
         // Trasparenza, luce, densita' e texture le rimette a posto
         // updateRenderState secondo le regole normali. NON la si chiama da qui:

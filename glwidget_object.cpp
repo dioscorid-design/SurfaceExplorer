@@ -156,7 +156,9 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // punti ruotati, prima della proiezione (rotate4D). Ultima componente
     // libera di dummyZero, stessa ragione della .z: nessun campo nuovo.
     m_uboData.dummyZero.setW(rigid ? 0.0f : pathOffset(o).w());
-    m_uboData.projMode = projectionMode;
+    // Il terzo posto di Projection e' il Panorama sulle implicite (panoramaView):
+    // gli shader ricevono il suo valore, che non e' una proiezione salvata.
+    m_uboData.projMode = panoramaView() ? PanoramaShaderMode : projectionMode;
     m_uboData.renderMode = o.renderMode;
     // In H3 e in S3 niente luce 4D: la luce e' quella dello spazio (MainWindow::selectedRotates4D).
     m_uboData.lightingMode = (is4DActive(o) && !hyperbolicObject(o) && !sphericalObject(o)) ? m_lightingMode4D : 0;

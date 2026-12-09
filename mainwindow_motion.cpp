@@ -1661,7 +1661,10 @@ void MainWindow::updateProjectionButtonText()
     } else if (mode == 1) {
         txt = "Perspective";
     } else if (mode == 2) {
-        txt = "Stereographic";
+        // Il terzo posto: la stereografica 4D sulle superfici a mesh, il
+        // Panorama 360 sulle implicite (GLWidget::panoramaContext, decisione
+        // dell'utente del 2026-12-09).
+        txt = ui->glWidget->panoramaContext() ? "Panorama" : "Stereographic";
     }
 
     // Aggiorna il NUOVO tasto sulla status bar
@@ -1669,7 +1672,14 @@ void MainWindow::updateProjectionButtonText()
     // IN UNA SCENA S3 le tre proiezioni sono tre viste dello spazio
     // (GLWidget::curvedOutsideView, sphericalChartView): il tooltip le dice.
     // Altrove nessun tooltip, come prima.
-    if (m_btnProjection) {
+    // SULLE IMPLICITE il terzo posto e' il Panorama: il tooltip dice cos'e'.
+    if (m_btnProjection && m_sceneSpace != SceneSpace::SpaceS3 && ui->glWidget->panoramaContext()) {
+        m_btnProjection->setToolTip(QStringLiteral(
+            "Projection of the surface. Perspective and Orthogonal: the camera's view. Panorama: the whole "
+            "sphere of directions around the camera, 360° across the width like a 360° photo: ahead in the "
+            "centre, behind at the left and right edges, up and down at the top and bottom. In Panorama the "
+            "field of view does not apply."));
+    } else if (m_btnProjection) {
         m_btnProjection->setToolTip(m_sceneSpace != SceneSpace::SpaceS3 ? QString() : QStringLiteral(
             "Projection of the spherical scene. Perspective: from inside S³, where light travels along great "
             "circles and each object is also seen the other way round, behind the fog. Stereographic: from "
@@ -1688,6 +1698,8 @@ void MainWindow::updateProjectionButtonText()
     refreshLatticeControls();
     refreshFogControls();
     refreshBackgroundTextureControls();
+    // Nel Panorama il campo visivo non vale: lo slider FOV si spegne.
+    refreshFovControls();
 }
 
 

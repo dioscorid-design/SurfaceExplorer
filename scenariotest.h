@@ -317,6 +317,9 @@ private:
     // vicini (surface.vert, calculateFinalNormal). Da sola: --scenario-only pole-normal.
     void runPoleNormalScenario();
     void runErgosphereInsideScenario();
+    // Il Panorama 360, terzo posto di Projection sulle implicite. Da sola:
+    // --scenario-only panorama.
+    void runPanoramaScenarios();
     // 2.0: il riferimento del path della camera su un oggetto fisso
     // (GLWidget::cameraPathFrame). Da sola: --scenario-only path-frame.
     void runPathFrameScenarios();

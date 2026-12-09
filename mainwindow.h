@@ -3080,6 +3080,7 @@ private:
     // Il contrario: comandi della SUPERFICIE spenti col bersaglio Background.
     // Ultima chiamata di updateRenderState (vedi la definizione).
     void updateSurfaceControlsGate();
+    void refreshFovControls();
     // Il bordo e' dei lati del dominio parametrico: in Ray Marching il radio
     // Border si spegne, e col bersaglio Border si torna su Surface.
     void updateBorderControlsGate();

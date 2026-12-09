@@ -254,6 +254,10 @@ public:
     static const int Ortho4D = 0;
     static const int Perspective4D = 1;
     static const int PerspectiveWide4D = 2;
+    // PANORAMA 360 (common.glsl): non e' un valore di projectionMode -- il terzo
+    // posto del tasto resta 2, e cosi' si salva -- ma quello che gli shader
+    // ricevono in u_projMode quando il terzo posto e' il Panorama (panoramaView).
+    static const int PanoramaShaderMode = 3;
 
     enum MoveDir {
         MoveForward, MoveBack, MoveLeft, MoveRight,
@@ -1755,6 +1759,25 @@ public:
     bool curvedOutsideView() const {
         return curvedView() == CurvedView::OutsideBall || curvedView() == CurvedView::TwoBalls;
     }
+    // IL TERZO POSTO DEL TASTO PROJECTION (decisione dell'utente, 2026-12-09):
+    // sulle superfici a mesh, che si possono sempre ruotare in 4D, la
+    // stereografica 4D; sulle IMPLICITE (3D e Cross Section), che restano in 3D
+    // e dove la stereografica 4D non avrebbe niente da proiettare, il PANORAMA
+    // 360 (common.glsl): tutta la sfera delle direzioni attorno alla camera. Le
+    // scene R3 e H3 il terzo posto non lo hanno ancora; S3 e 4D tengono la loro
+    // stereografica.
+    // panoramaContext: qui il terzo posto e' il Panorama (la superficie sola,
+    // in ray marching). panoramaSelected: ed e' scelto. panoramaView: e si
+    // disegna (non nella vista piatta 2D della texture).
+    bool panoramaContext() const;
+    bool panoramaSelected() const { return projectionMode == PerspectiveWide4D && panoramaContext(); }
+    bool panoramaView() const { return panoramaSelected() && !m_isFlatView; }
+    // Il campo verticale (gradi) della prospettiva FITTIZIA che porta la
+    // finestra del Panorama agli shader: 360 gradi sulla larghezza della vista,
+    // la stessa scala in altezza, e tan(campo / 2) = i radianti della mezza
+    // altezza (common.glsl). Una cattura la scala come la prospettiva vera
+    // (effectiveCameraFov) e la sposta (setCaptureShift).
+    float panoramaFov() const;
     // LA CARTA ORTOGONALE DI S3 (Projection Orthogonal): le due semisfere,
     // attorno al centro della scena (w >= 0) e attorno al suo antipodo
     // (w <= 0), proiettate sulla palla unitaria (le prime tre coordinate) e
