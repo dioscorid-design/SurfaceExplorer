@@ -1655,6 +1655,9 @@ void MainWindow::updateProjectionButtonText()
         ui->glWidget->setProjectionMode(GLWidget::Perspective4D);
     int mode = (int)ui->glWidget->projectionMode;
     QString txt;
+    // Il Panorama al terzo posto, dove il tasto ci arriva (nelle scene R3 lo
+    // salta ancora: sceneWithoutStereographic).
+    const bool panoramaHere = ui->glWidget->panoramaContext() && !sceneWithoutStereographic();
 
     if (mode == 0) {
         txt = "Orthogonal";
@@ -1664,7 +1667,7 @@ void MainWindow::updateProjectionButtonText()
         // Il terzo posto: la stereografica 4D sulle superfici a mesh, il
         // Panorama 360 sulle implicite (GLWidget::panoramaContext, decisione
         // dell'utente del 2026-12-09).
-        txt = ui->glWidget->panoramaContext() ? "Panorama" : "Stereographic";
+        txt = panoramaHere ? "Panorama" : "Stereographic";
     }
 
     // Aggiorna il NUOVO tasto sulla status bar
@@ -1673,7 +1676,7 @@ void MainWindow::updateProjectionButtonText()
     // (GLWidget::curvedOutsideView, sphericalChartView): il tooltip le dice.
     // Altrove nessun tooltip, come prima.
     // SULLE IMPLICITE il terzo posto e' il Panorama: il tooltip dice cos'e'.
-    if (m_btnProjection && m_sceneSpace != SceneSpace::SpaceS3 && ui->glWidget->panoramaContext()) {
+    if (m_btnProjection && panoramaHere) {
         m_btnProjection->setToolTip(QStringLiteral(
             "Projection of the surface. Perspective and Orthogonal: the camera's view. Panorama: the whole "
             "sphere of directions around the camera, 360° across the width like a 360° photo: ahead in the "

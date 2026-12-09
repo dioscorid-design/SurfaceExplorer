@@ -10946,6 +10946,103 @@ void ScenarioTest::runPanoramaScenarios()
                   .arg(m_mw->m_btnProjection->text()));
     }
     pressNew();
+
+    // UNA SCENA R3 NEL PANORAMA: il gas e le stelle del volume. Il tasto lo
+    // salta ancora (finche' mesh e reticolo non lo sanno disegnare): lo sceglie
+    // il test.
+    {
+        using Space = MainWindow::SceneSpace;
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+        m_mw->startScene(Space::Space3D);
+        wait(300);
+        gl->setBackgroundColor(Qt::black);
+        gl->setVolumeScale(1.0f);
+        gl->setVolumeReach(20.0f);
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        const QVector3D eye(0.3f, -0.2f, 0.4f);
+        const QVector3D ahead = eye + QVector3D(0.0f, 0.0f, -1.0f);
+        const QVector3D up(0.0f, 1.0f, 0.0f);
+
+        // UN GAS CHE SOLO EMETTE, uguale ovunque: nel Panorama le fette sono
+        // distanze, e ogni direzione raccoglie la stessa luce fino alla
+        // portata, davanti, dietro, sopra e sotto. (In prospettiva no: un
+        // raggio obliquo fa piu' strada fino alla stessa profondita'.)
+        gl->setVolumeCode(QStringLiteral("vec4 volume(vec3 p) { return vec4(0.008, 0.008, 0.008, 0.0); }"));
+        gl->setVolumeEnabled(true);
+        const QImage gas = look(eye, ahead, up, QStringLiteral("panorama-scene-gas"));
+        int lo = 255, hi = 0, samples = 0;
+        qint64 sum = 0;
+        for (int y = 8; y < gas.height() - 8; y += 16) {
+            for (int x = 8; x < gas.width() - 8; x += 16) {
+                const int g = qGreen(gas.pixel(x, y));
+                lo = std::min(lo, g);
+                hi = std::max(hi, g);
+                sum += g;
+                ++samples;
+            }
+        }
+        const double mean = samples > 0 ? double(sum) / samples : 0.0;
+        check(gl->panoramaView() && gl->volumeShown() && gl->volumeError().isEmpty() && mean > 15.0 && hi - lo <= 4,
+              QStringLiteral("scena R3, gas uniforme nel Panorama: la stessa luce in ogni direzione (verde medio %1, "
+                             "da %2 a %3 su %4 punti) %5")
+                  .arg(mean, 0, 'f', 1).arg(lo).arg(hi).arg(samples).arg(gl->volumeError()));
+
+        // UNA STELLA DIETRO LA CAMERA, a destra e in alto: nella cella (3, 1, 5),
+        // al centro, cioe' nel punto (3.5, 1.5, 5.5) della scena (Scale 1). Il
+        // suo pixel e' quello della sua longitudine e latitudine viste dalla
+        // camera.
+        gl->setVolumeCode(QStringLiteral(
+            "vec4 volume(vec3 p) { return vec4(0.0); }\n"
+            "float star(vec3 cell, out vec3 pos, out vec3 color) {\n"
+            "    pos = vec3(0.5); color = vec3(1.0);\n"
+            "    return all(equal(cell, vec3(3.0, 1.0, 5.0))) ? 3.0 : 0.0;\n"
+            "}\n"));
+        const QImage star = look(eye, ahead, up, QStringLiteral("panorama-scene-star"));
+        const int W = star.width(), H = star.height();
+        const QVector3D v = QVector3D(3.5f, 1.5f, 5.5f) - eye;
+        const double lon = std::atan2(double(v.x()), double(-v.z()));
+        const double lat = std::asin(double(v.y()) / double(v.length()));
+        const QPointF expected(W / 2.0 + lon * W / (2.0 * M_PI), H / 2.0 - lat * W / (2.0 * M_PI));
+        // Il nucleo e' saturo per qualche pixel: il suo centro e' il baricentro
+        // dei pixel quasi bianchi attorno al piu' luminoso (i raggi di
+        // diffrazione sono simmetrici e non lo spostano).
+        QPoint brightest;
+        int best = -1;
+        for (int y = 0; y < H; ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(star.constScanLine(y));
+            for (int x = 0; x < W; ++x) {
+                const int b = qRed(line[x]) + qGreen(line[x]) + qBlue(line[x]);
+                if (b > best) { best = b; brightest = QPoint(x, y); }
+            }
+        }
+        double cx = 0.0, cy = 0.0;
+        int n = 0;
+        for (int y = std::max(0, brightest.y() - 60); y < std::min(H, brightest.y() + 60); ++y) {
+            for (int x = std::max(0, brightest.x() - 60); x < std::min(W, brightest.x() + 60); ++x) {
+                const QRgb c = star.pixel(x, y);
+                if (qRed(c) + qGreen(c) + qBlue(c) < best - 30) continue;
+                cx += x + 0.5;
+                cy += y + 0.5;
+                ++n;
+            }
+        }
+        if (n > 0) { cx /= n; cy /= n; }
+        const double off = std::hypot(cx - expected.x(), cy - expected.y());
+        check(gl->volumeError().isEmpty() && best > 300 && n > 0 && off < 3.0,
+              QStringLiteral("scena R3, stella dietro la camera nel Panorama: il centro del nucleo (%1, %2, %3 pixel "
+                             "quasi bianchi) e' a %4 pixel da dove la mette la sua direzione (%5, %6)")
+                  .arg(cx, 0, 'f', 1).arg(cy, 0, 'f', 1).arg(n).arg(off, 0, 'f', 1)
+                  .arg(expected.x(), 0, 'f', 1).arg(expected.y(), 0, 'f', 1));
+        gl->setVolumeEnabled(false);
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+    }
 }
 
 void ScenarioTest::runPoleNormalScenario()

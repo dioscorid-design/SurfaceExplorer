@@ -133,36 +133,3 @@ vec4 hyperbolicPerspectiveClip(mat4 proj, vec4 P) {
     clip.z = (proj * vec4(P.xyz, s / d * (1.0 + d))).z;
     return clip;
 }
-
-// --- PANORAMA 360 (codice dell'app, non per gli script) ---
-// La terza proiezione delle superfici implicite (Projection, Panorama;
-// GLWidget::panoramaView, decisione dell'utente del 2026-12-09): tutta la sfera
-// delle direzioni attorno alla camera, equirettangolare come i panorami 360. Il
-// centro della vista e' la direzione in cui la camera guarda; la longitudine va
-// sulla larghezza, sempre 360 gradi, la latitudine in altezza con la stessa
-// scala angolare: una finestra piu' larga di 2:1 taglia un poco i poli, una
-// piu' stretta lascia il fondo sopra e sotto. Una sede sola per chi la disegna:
-// i raggi del ray marching (raymarch_template.txt) e il cielo dello sfondo
-// (GLWidget::createBackgroundFragmentShader).
-// IL PIXEL DIVENTA DUE ANGOLI linearmente: lon = ndc.x * kx, lat = ndc.y * ky,
-// ndc gia' riportato al centro della vista (meno lo spostamento di una
-// cattura). kx e ky, i radianti per unita' NDC, li porta la proiezione, una
-// prospettiva fittizia (GLWidget::panoramaFov): 1 / |P[0][0]| e 1 / |P[1][1]|.
-// Oltre il giro (|lon| > pi) o oltre i poli (|lat| > pi/2) non c'e' direzione:
-// li' il fondo.
-bool panoramaOutside(vec2 lonLat) {
-    return abs(lonLat.x) > PI || abs(lonLat.y) > 0.5 * PI;
-}
-// La direzione del pixel nel riferimento della camera (che guarda verso -Z,
-// con Y in alto).
-vec3 panoramaEyeDir(vec2 lonLat) {
-    float c = cos(lonLat.y);
-    return vec3(c * sin(lonLat.x), sin(lonLat.y), -c * cos(lonLat.x));
-}
-// La PROFONDITA' di un punto a distanza d dalla camera: quella che la
-// prospettiva proj da' al punto alla stessa distanza sull'asse, come la vista
-// da dentro di S3. Cresce con d in ogni direzione, anche dietro la camera, dove
-// la prospettiva vera non vale; se ne usa solo la z (con la w).
-vec4 panoramaDepthClip(mat4 proj, float d) {
-    return proj * vec4(0.0, 0.0, -max(d, 1.0e-6), 1.0);
-}

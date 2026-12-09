@@ -74,13 +74,14 @@ struct VolumeUbo {
     float params2[4];         // A, B, C, S
     float col1[4];            // i due colori del dock
     float col2[4];
-    float extra[4];           // densita' (Density), un pixel (angolo; in ortogonale lato), 1 in ortogonale,
+    float extra[4];           // densita' (Density), un pixel (angolo; in ortogonale lato), 1 in ortogonale (-1 nel Panorama),
                               // 1 = senza dissolvenza in fondo (S3: il giro intero)
     // LA SCENA CURVA (VOL_CURVED; zero in R3):
     float worldFromEye[16];   // la camera nel mondo girato dall'ambiente (curvedWorldCamera): occhio -> mondo
     float eyeFromWorld[16];   // la sua inversa
     float curved[4];          // p per raggio (raggio / Scale), nebbia di S3 per raggio, raggio (unita' della
-                              // scena), passo delle corde delle stelle (unita' della scena)
+                              // scena), passo delle corde delle stelle (unita' della scena). NEL PANORAMA
+                              // (R3, extra.z = -1): radianti per unita' NDC in x e y, spostamento di una cattura
 };
 static_assert(sizeof(VolumeUbo) == 400, "VolumeUbo: blocco std140 di 400 byte");
 
@@ -118,7 +119,17 @@ const char *kUboBlock =
 // tratto si accorcia come 2 / (1 + z^2): le fette sono uniformi nell'angolo,
 // z = tan, da range.x a range.y (meta' angoli), cosi' le fette fitte sono
 // vicino al centro e quelle larghe dove il modello allarga lo spazio.
+// NEL PANORAMA (extra.z = -1, GLWidget::panoramaView; scene R3) il raggio di
+// una colonna e' la direzione della sfera (panoramaEyeDir, GLWidget::
+// panoramaShaderCode) e parte dalla camera (a = 0, dir lunga 1): le fette
+// sono DISTANZE lungo il raggio, a passo esponenziale come le profondita' in
+// prospettiva, e la composizione le legge dalla profondita' della scena, che
+// nel Panorama e' la distanza (panoramaDepthClip: la profondita' dell'occhio
+// che l'inversa della proiezione ne ricava e' proprio la distanza). La
+// finestra della sfera in curved, che in R3 non serve: radianti per unita'
+// NDC in x e in y, e lo spostamento di una cattura.
 const char *kRayFunc =
+    "bool vol_panorama() { return vu.extra.z < -0.5; }\n"
     "bool vol_ortho() { return vu.extra.z > 0.5; }\n"
     "bool vol_tanSlices() { return vu.extra.z > 1.5; }\n"
     "float vol_depthAt(float s) {\n"
@@ -131,12 +142,29 @@ const char *kRayFunc =
     "    return vol_ortho() ? (z - vu.range.x) / (vu.range.y - vu.range.x) * vu.grid.z\n"
     "                       : log(max(z, 1e-30) / vu.range.x) / vu.range.z * vu.grid.z;\n"
     "}\n"
+    "vec2 vol_panoramaAngles(vec2 uv) {\n"
+    "    vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
+    "    return (ndc - vu.curved.zw) * vu.curved.xy;\n"
+    "}\n"
     "void vol_eyeRay(vec2 uv, out vec3 a, out vec3 dir) {\n"
     "    vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
+    "    if (vol_panorama()) {\n"
+    "        a = vec3(0.0);\n"
+    "        dir = panoramaEyeDir(vol_panoramaAngles(uv));\n"
+    "        return;\n"
+    "    }\n"
     "    vec4 n = vu.invProj * vec4(ndc, -1.0, 1.0);\n"
     "    vec4 f = vu.invProj * vec4(ndc, 1.0, 1.0);\n"
     "    a = n.xyz / n.w;\n"
     "    dir = f.xyz / f.w - a;\n"
+    "}\n"
+    // Il punto del raggio alla profondita' z (nel Panorama alla distanza z), e
+    // quanta strada fa il raggio per un'unita' di z.
+    "vec3 vol_rayPoint(vec3 a, vec3 dir, float z) {\n"
+    "    return vol_panorama() ? dir * z : a + dir * ((-z - a.z) / dir.z);\n"
+    "}\n"
+    "float vol_alongRay(vec3 dir) {\n"
+    "    return vol_panorama() ? 1.0 : length(dir) / max(-dir.z, 1e-6);\n"
     "}\n";
 
 // LA SCENA CURVA (VOL_CURVED; VOL_SPHERICAL in S3, altrimenti H3). I punti sono
@@ -418,14 +446,14 @@ const char *kComputeMain =
     "    vec2 uv = (vec2(xy) + 0.5) / vec2(g.xy);\n"
     "    vec3 a, dir;\n"
     "    vol_eyeRay(uv, a, dir);\n"
-    "    float alongRay = length(dir) / max(-dir.z, 1e-6);\n"
+    "    float alongRay = vol_alongRay(dir);\n"
     "    vec3 acc = vec3(0.0);\n"
     "    float T = 1.0;\n"
     "    float z0 = vu.range.x;\n"
     "    for (int k = 0; k < g.z; ++k) {\n"
     "        float z1 = vol_depthAt(float(k + 1));\n"
     "        float zm = 0.5 * (z0 + z1);\n"
-    "        vec3 eyeP = a + dir * ((-zm - a.z) / dir.z);\n"
+    "        vec3 eyeP = vol_rayPoint(a, dir, zm);\n"
     "        vec3 p = (vu.sceneFromEye * vec4(eyeP, 1.0)).xyz;\n"
     "        float len = (z1 - z0) * alongRay * vu.range.w;\n"
     "        footprint = max(len, (vol_ortho() ? 1.0 : zm) * vu.view.w * vu.range.w);\n"
@@ -591,10 +619,10 @@ const char *kCompositeMain =
     // bordo sulla linea in cui la superficie passa alla sua distanza. Calcolate per pixel, non
     // campionate a passi: nitide a ogni risoluzione, senza sfarfallio.
     "vec3 vol_stars(vec2 uv, vec3 a, vec3 dir, float zMax) {\n"
-    "    float alongRay = length(dir) / max(-dir.z, 1e-6);\n"
+    "    float alongRay = vol_alongRay(dir);\n"
     "    float pPerDepth = alongRay * vu.range.w;\n"
     "    float zNear = vol_ortho() ? vu.range.x : -a.z;\n"
-    "    vec3 ro = (vu.sceneFromEye * vec4(a + dir * ((-zNear - a.z) / dir.z), 1.0)).xyz;\n"
+    "    vec3 ro = (vu.sceneFromEye * vec4(vol_rayPoint(a, dir, zNear), 1.0)).xyz;\n"
     "    vec3 rd = normalize(mat3(vu.sceneFromEye) * dir);\n"
     "    float reach = vol_ortho() ? min((vu.range.y - vu.range.x) * vu.range.w, 150.0)\n"
     "                              : min(vu.range.y * vu.range.w, 100.0);\n"
@@ -602,8 +630,17 @@ const char *kCompositeMain =
     "    float sMax = min(sOpaque + 0.1, reach);\n"
     "    if (sMax <= 0.0) return vec3(0.0);\n"
     "    float pix = vu.extra.y;\n"
-    "    vec3 right = normalize(mat3(vu.sceneFromEye) * vec3(1.0, 0.0, 0.0));\n"
-    "    vec3 up = normalize(mat3(vu.sceneFromEye) * vec3(0.0, 1.0, 0.0));\n"
+    // I raggi di diffrazione lungo la destra e l'alto dello schermo; nel
+    // Panorama quelli del pixel: il verso in cui crescono longitudine e
+    // latitudine.
+    "    vec3 rightEye = vec3(1.0, 0.0, 0.0);\n"
+    "    vec3 upEye = vec3(0.0, 1.0, 0.0);\n"
+    "    if (vol_panorama()) {\n"
+    "        rightEye = normalize(vec3(-dir.z, 0.0, dir.x) + vec3(1e-9, 0.0, 0.0));\n"
+    "        upEye = cross(-dir, rightEye);\n"
+    "    }\n"
+    "    vec3 right = normalize(mat3(vu.sceneFromEye) * rightEye);\n"
+    "    vec3 up = normalize(mat3(vu.sceneFromEye) * upEye);\n"
     "    vec3 cell = floor(ro);\n"
     "    vec3 st = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);\n"
     "    vec3 tDelta = 1.0 / max(abs(rd), vec3(1e-6));\n"
@@ -889,6 +926,11 @@ const char *kCompositeMain =
     "#endif\n"
     "void main() {\n"
     "    vec2 uv = gl_FragCoord.xy / vu.view.xy;\n"
+    // Nel Panorama, oltre i poli o il giro, non c'e' direzione: niente gas.
+    "    if (vol_panorama() && panoramaOutside(vol_panoramaAngles(uv))) {\n"
+    "        fragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "        return;\n"
+    "    }\n"
     "    float d = texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r;\n"
     // Da dentro la distanza lungo il raggio; in R3 e da fuori la profondita'
     // dell'occhio (da fuori quella del modello, lineare nell'ortogonale).
@@ -1045,6 +1087,7 @@ QString GLWidget::volumeSource(bool compute, const QString &userCode) const
     }
     src += QString::fromLatin1(kUboBlock);
     if (compute) src += QStringLiteral("layout(binding = 1, rgba16f) uniform writeonly highp image3D froxels;\n");
+    src += panoramaShaderCode();
     src += QString::fromLatin1(kRayFunc);
     if (curved) src += QString::fromLatin1(kCurvedFunc);
     if (outside) {
@@ -1355,6 +1398,11 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     const bool outside = curved && curvedOutsideView();
     const bool stereographic = outside && m_spherical && !sphericalChartView();
     const bool ortho = outside || (!curved && projectionMode == Ortho4D);
+    // IL PANORAMA (scene R3): fette in distanza dalla camera, la finestra della
+    // sfera in curved (kRayFunc). tanHalf e' gia' la mezza altezza in radianti
+    // (effectiveCameraFov, panoramaFov): lato di una colonna e di un pixel come
+    // in prospettiva.
+    const bool panorama = panoramaView();
     const float orthoHalfH = std::abs(m_projection(1, 1)) > 1e-12f ? 1.0f / std::abs(m_projection(1, 1)) : 1.0f;
 
     VolumeUbo u;
@@ -1392,8 +1440,15 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.col2[0] = m_vol.col2.x(); u.col2[1] = m_vol.col2.y(); u.col2[2] = m_vol.col2.z();
     u.extra[0] = m_vol.density;
     u.extra[1] = 2.0f * (ortho ? orthoHalfH : tanHalf) / float(std::max(1, outputSize.height()));   // un pixel (stelle)
-    u.extra[2] = stereographic ? 2.0f : ortho ? 1.0f : 0.0f;
+    u.extra[2] = panorama ? -1.0f : stereographic ? 2.0f : ortho ? 1.0f : 0.0f;
     u.extra[3] = wholeTurn ? 1.0f : 0.0f;
+    if (panorama) {
+        const float aspect = float(outputSize.width()) / float(std::max(1, outputSize.height()));
+        u.curved[0] = tanHalf * aspect;
+        u.curved[1] = tanHalf;
+        u.curved[2] = m_captureShift.x();
+        u.curved[3] = m_captureShift.y();
+    }
     if (curved) {
         // La camera nel mondo girato dall'ambiente (come il reticolo) e la sua
         // inversa, colonna per colonna come le mat4 di GLSL. Da fuori chi

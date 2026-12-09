@@ -2402,7 +2402,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
                 }
                 skyRay = viewRotInv * eyeFromNdc;
                 // PANORAMA (panoramaView): la direzione non e' lineare nel
-                // pixel, la calcola lo shader (bgBaseUV, common.glsl), che qui
+                // pixel, la calcola lo shader (bgBaseUV, panoramaShaderCode), che qui
                 // riceve la sola rotazione; la finestra della sfera viaggia in
                 // u_cameraPos4D (qui sotto).
                 if (panoramaView()) skyRay = viewRotInv;
@@ -9565,10 +9565,14 @@ float GLWidget::effectiveCameraFov() const
 
 bool GLWidget::panoramaContext() const
 {
-    // La superficie sola in ray marching. In una scena l'ambiente e' sempre
-    // parametrico (MainWindow::startScene), e gli oggetti in ray marching non
-    // entrano nelle scene 4D; R3 e H3 il terzo posto non lo hanno ancora.
-    return !curvedSpace() && m_objects.size() == 1 && m_objects.front()->engineMode == ModeImplicit;
+    // La superficie sola in ray marching (in una scena l'ambiente e' sempre
+    // parametrico, MainWindow::startScene), o una scena R3 (m_scene3D fuori da
+    // H3 e S3). NELLE SCENE R3 il tasto Projection salta ancora il terzo
+    // posto (MainWindow::sceneWithoutStereographic) finche' mesh e reticolo
+    // non sanno disegnare il Panorama: per ora ci arrivano solo i test, che lo
+    // scelgono con setProjectionMode.
+    if (curvedSpace()) return false;
+    return m_scene3D || (m_objects.size() == 1 && m_objects.front()->engineMode == ModeImplicit);
 }
 
 float GLWidget::panoramaFov() const
@@ -9581,6 +9585,40 @@ float GLWidget::panoramaFov() const
     const double w = std::max(1, width());
     const double h = std::max(1, height());
     return float(2.0 * std::atan(M_PI * h / w) * 180.0 / M_PI);
+}
+
+const QString &GLWidget::panoramaShaderCode()
+{
+    // Tutta la sfera delle direzioni attorno alla camera, equirettangolare come
+    // i panorami 360: il centro della vista e' la direzione in cui la camera
+    // guarda, la longitudine va sulla larghezza (sempre 360 gradi), la
+    // latitudine in altezza con la stessa scala angolare. Una finestra piu'
+    // larga di 2:1 taglia un poco i poli, una piu' stretta lascia il fondo
+    // sopra e sotto.
+    // IL PIXEL DIVENTA DUE ANGOLI linearmente: lon = ndc.x * kx, lat = ndc.y *
+    // ky, ndc gia' riportato al centro della vista (meno lo spostamento di una
+    // cattura). kx e ky, i radianti per unita' NDC, li porta la proiezione
+    // fittizia (panoramaFov): 1 / |P[0][0]| e 1 / |P[1][1]|. Oltre il giro
+    // (|lon| > pi) o oltre i poli (|lat| > pi/2) non c'e' direzione: li' il
+    // fondo. La direzione e' nel riferimento della camera (che guarda verso
+    // -Z, con Y in alto).
+    // LA PROFONDITA' di un punto a distanza d dalla camera: quella che la
+    // prospettiva proj da' al punto alla stessa distanza sull'asse, come la
+    // vista da dentro di S3. Cresce con d in ogni direzione, anche dietro la
+    // camera, dove la prospettiva vera non vale; se ne usa solo la z (con la w).
+    // Le costanti scritte qui: chi include questo pezzo non ha sempre PI.
+    static const QString code = QStringLiteral(
+        "bool panoramaOutside(vec2 lonLat) {\n"
+        "    return abs(lonLat.x) > 3.14159265 || abs(lonLat.y) > 1.57079633;\n"
+        "}\n"
+        "vec3 panoramaEyeDir(vec2 lonLat) {\n"
+        "    float c = cos(lonLat.y);\n"
+        "    return vec3(c * sin(lonLat.x), sin(lonLat.y), -c * cos(lonLat.x));\n"
+        "}\n"
+        "vec4 panoramaDepthClip(mat4 proj, float d) {\n"
+        "    return proj * vec4(0.0, 0.0, -max(d, 1.0e-6), 1.0);\n"
+        "}\n");
+    return code;
 }
 
 QSize GLWidget::captureRenderSize(const QSize &out, float verticalScale) const
@@ -10208,7 +10246,7 @@ QString GLWidget::createImplicitFragmentShader(SurfaceObject &o, int splitPass)
                                : sphericalObject(o) ? QStringLiteral("#define SPHERICAL\n")
                                                     : QString();
     QString finalSource = "#version 450\n" + splitDefine + curvedDefine + "\n" + commonCode + "\n"
-                          + implicitLib + "\n" + templateSource;
+                          + panoramaShaderCode() + implicitLib + "\n" + templateSource;
 
     // Variabili iniettate, condivise tra superficie esterna e interna.
     QString injectedVars = "    float t = ubuf.u_time;\n"
@@ -10500,11 +10538,12 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
     // backend: se lo sfondo fisso e' dritto, lo e' anche il cielo.
     // PANORAMA (GLWidget::panoramaView, il terzo posto di Projection sulle
     // implicite): il pixel diventa una longitudine e una latitudine, e la
-    // direzione e' quella di panoramaEyeDir (common.glsl, la stessa dei raggi del
-    // ray marching), girata con la rotazione della vista. La finestra della
-    // sfera arriva in u_cameraPos4D (radianti per unita' NDC, spostamento di una
-    // cattura; vedi render()); oltre i poli o il giro il colore di fondo. Per
-    // questo common.glsl sta PRIMA di questa funzione in entrambi i rami.
+    // direzione e' quella di panoramaEyeDir (panoramaShaderCode, la stessa dei
+    // raggi del ray marching), girata con la rotazione della vista. La finestra
+    // della sfera arriva in u_cameraPos4D (radianti per unita' NDC, spostamento
+    // di una cattura; vedi render()); oltre i poli o il giro il colore di fondo.
+    // Per questo panoramaShaderCode sta PRIMA di questa funzione in entrambi i
+    // rami.
     // HYPERBOLIC_SKY (solo nelle scene H3): in ortogonale, la vista da
     // fuori, il cielo e' l'emisfero di fondo della palla di Poincare' (punto
     // della palla = pixel per la mezza altezza in [3][0], le proporzioni in
@@ -10570,7 +10609,7 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
                    + uboBlock +
                    "layout(location=0) in vec2 v_texCoord;\n"
                    "layout(location=0) out vec4 fragColor;\n"
-                   + loadShaderSource(":/shaders/common.glsl") + "\n"
+                   + panoramaShaderCode()
                    + bgBaseUVFunc +
                    "void main() {\n"
                    "  float rad = radians(ubuf.u_rotation);\n"
@@ -10751,7 +10790,7 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
                    "layout(location=0) in vec2 v_texCoord;\n"
                    "layout(location=0) out vec4 out_FragColor;\n"
                    "layout(binding=1) uniform sampler2D tex;\n"
-                   + uboBlock + "\n" + commonCode + "\n" + bgBaseUVFunc + "\n" + dynamicBody;
+                   + uboBlock + "\n" + panoramaShaderCode() + bgBaseUVFunc + "\n" + commonCode + "\n" + dynamicBody;
     }
     // Scena H3: il cielo dell'ortogonale (bgBaseUV). Fuori da H3 lo
     // sfondo compila esattamente come prima.
