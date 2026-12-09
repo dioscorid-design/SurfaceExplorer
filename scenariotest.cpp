@@ -12796,9 +12796,15 @@ void ScenarioTest::runSceneSwitchScenarios()
         {
             m_mw->toggleProjection();   // Orthogonal
             const QVector3D camera = gl->getCameraPos();
+            // L'angolo controllato e' un quadrato di un quarto dell'altezza: piu'
+            // di una cella a distanza 16 (circa 0.21 dell'altezza), che quindi
+            // ha sempre una riga dentro. Era un dodicesimo, e sul monitor 4K
+            // (vista 3840x1780, celle di 379 pixel) cadeva fra due righe con
+            // il reticolo fino ai bordi; una palla di cubi in mezzo alla vista
+            // lascia vuoti anche questi angoli.
             const auto cornersCovered = [&](const QImage &with, const QImage &without) {
                 if (with.size() != without.size() || with.isNull()) return 0;
-                const int w = with.width(), h = with.height(), box = std::max(8, h / 12);
+                const int w = with.width(), h = with.height(), box = std::max(8, h / 4);
                 int covered = 0;
                 for (const QPoint origin : { QPoint(0, 0), QPoint(w - box, 0), QPoint(0, h - box), QPoint(w - box, h - box) }) {
                     int n = 0;
