@@ -10847,7 +10847,7 @@ QString GLWidget::createVertexShaderSource(SurfaceObject &o, const QString &xEq,
 
     // safePow (pow sicura per basi negative) è definita in common.glsl, iniettato qui
     // sotto prima del template: il traduttore riscrive pow(->safePow( nelle equazioni.
-    QString source = header + "\n" + commonCode + "\n" + implicitCode + "\n" + vertexTemplate;
+    QString source = header + "\n" + commonCode + "\n" + panoramaShaderCode() + implicitCode + "\n" + vertexTemplate;
 
     auto sanitizeEq = [](const QString &s) {
         // 1. Traduce potenze e costanti (pi, e)

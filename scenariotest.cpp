@@ -10947,6 +10947,110 @@ void ScenarioTest::runPanoramaScenarios()
     }
     pressNew();
 
+    // LE MESH DI UNA SCENA R3 NEL PANORAMA (surface.vert, panoramaClip; il
+    // tasto lo salta ancora, lo sceglie il test). La sfera parametrica di
+    // raggio 1 come quella implicita sopra: davanti un disco al centro, dietro
+    // divisa fra i due bordi -- e qui i suoi triangoli attraversano la cucitura:
+    // le colonne del bordo sinistro e del destro sono piene per tutta l'altezza
+    // del disco, nessuna striscia attraverso la vista. Poi l'occlusione con un
+    // oggetto in ray marching: la profondita' e' la stessa (panoramaDepthClip).
+    if (buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json") })) {
+        gl->stopAllTimers();
+        m_mw->selectSceneObject(1);
+        gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+        gl->setColor(1.0f, 0.25f, 0.2f);
+        gl->setBackgroundColor(Qt::black);
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        wait(400);
+        const QVector3D up(0.0f, 1.0f, 0.0f);
+        const QImage meshAhead = look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(0.0f, 0.0f, 0.0f), up,
+                                      QStringLiteral("panorama-mesh-ahead"));
+        const int W = meshAhead.width(), H = meshAhead.height();
+        const double rPx = std::asin(0.25) * W / (2.0 * M_PI);
+        const double tol = 0.04 * 2.0 * rPx + 4.0;
+        {
+            const QRect a = blob(meshAhead, 0, W);
+            const double cx = (a.left() + a.right() + 1) / 2.0, cy = (a.top() + a.bottom() + 1) / 2.0;
+            check(gl->panoramaView() && gl->objectImageCount(*gl->m_objects[1]) == 3u && !a.isEmpty()
+                      && std::abs(cx - W / 2.0) < 4.0 && std::abs(cy - H / 2.0) < 4.0
+                      && std::abs(a.width() - 2.0 * rPx) < tol && std::abs(a.height() - 2.0 * rPx) < tol,
+                  QStringLiteral("scena R3, sfera parametrica davanti: un disco al centro largo e alto %1 pixel (%2), "
+                                 "tre copie per draw")
+                      .arg(2.0 * rPx, 0, 'f', 1).arg(rectText(a)));
+        }
+        {
+            const QImage behind = look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(0.0f, 0.0f, 8.0f), up,
+                                       QStringLiteral("panorama-mesh-behind"));
+            const QRect l = blob(behind, 0, W / 4), m = blob(behind, W / 4, W - W / 4), r = blob(behind, W - W / 4, W);
+            int edgeL = 0, edgeR = 0;
+            for (int y = 0; y < H; ++y) {
+                if (!isBg(behind.pixel(0, y))) ++edgeL;
+                if (!isBg(behind.pixel(W - 1, y))) ++edgeR;
+            }
+            check(!l.isEmpty() && !r.isEmpty() && m.isEmpty() && std::abs(l.width() - rPx) < tol
+                      && std::abs(r.width() - rPx) < tol && std::abs(edgeL - 2.0 * rPx) < tol
+                      && std::abs(edgeR - 2.0 * rPx) < tol,
+                  QStringLiteral("scena R3, sfera parametrica dietro la camera: i triangoli a cavallo della cucitura "
+                                 "ai due bordi (%1 e %2), colonne dei bordi piene per %3 e %4 righe su %5, niente in "
+                                 "mezzo (%6)")
+                      .arg(rectText(l), rectText(r)).arg(edgeL).arg(edgeR).arg(2.0 * rPx, 0, 'f', 1).arg(rectText(m)));
+        }
+        // IL WIREFRAME dietro la camera, a cavallo della cucitura: le linee
+        // native a schermo e, in una cattura con le linee spesse, le strisce di
+        // triangoli (la copia nella z degli estremi, GLWidget::prepareWireQuads).
+        // Ai due bordi, niente in mezzo.
+        {
+            m_mw->ui->radioWF->click();
+            wait(300);
+            const QImage wire = look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(0.0f, 0.0f, 8.0f), up,
+                                     QStringLiteral("panorama-wire-behind"));
+            const QRect wl = blob(wire, 0, W / 4), wm = blob(wire, W / 4, W - W / 4), wr = blob(wire, W - W / 4, W);
+            QString e;
+            const double viewRatio = double(gl->width()) / double(std::max(1, gl->height()));
+            const QImage thick = ImageCapture::render(gl, QSize(W, H), viewRatio, &e, 3.0)
+                                     .convertToFormat(QImage::Format_RGB32);
+            thick.save(m_outDir + QStringLiteral("/panorama-wire-behind-thick.png"));
+            const int TW = thick.width();
+            const QRect tl = thick.isNull() ? QRect() : blob(thick, 0, TW / 4);
+            const QRect tm = thick.isNull() ? QRect() : blob(thick, TW / 4, TW - TW / 4);
+            const QRect tr = thick.isNull() ? QRect() : blob(thick, TW - TW / 4, TW);
+            check(gl->m_obj->renderMode == 2 && !wl.isEmpty() && !wr.isEmpty() && wm.isEmpty() && !thick.isNull()
+                      && !tl.isEmpty() && !tr.isEmpty() && tm.isEmpty(),
+                  QStringLiteral("scena R3, wireframe dietro la camera: linee ai due bordi e niente in mezzo, a schermo "
+                                 "(%1, %2; in mezzo %3) e nella cattura a linee spesse (%4, %5; in mezzo %6) %7")
+                      .arg(rectText(wl), rectText(wr), rectText(wm), rectText(tl), rectText(tr), rectText(tm), e));
+            m_mw->ui->radioPhong->click();
+            wait(300);
+        }
+        // L'OCCLUSIONE con la sfera implicita (blu) nel centro: la parametrica
+        // (rossa) davanti la copre, dietro ne e' coperta.
+        const QString implicitPath = shapePath(QStringLiteral("surfaces/Implicit/3D/Sphere.json"));
+        if (!implicitPath.isEmpty()) m_mw->addShapeToScene(implicitPath);
+        wait(600);
+        if (gl->objectCount() == 3) {
+            gl->stopAllTimers();
+            m_mw->selectSceneObject(2);
+            gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+            gl->setColor(0.2f, 0.3f, 1.0f);
+            gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+            const auto centreColour = [&](float paramZ, const QString &file) {
+                m_mw->selectSceneObject(1);
+                gl->setObjectPosition(QVector3D(0.0f, 0.0f, paramZ));
+                const QImage img = look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(0.0f, 0.0f, 0.0f), up, file);
+                return img.pixelColor(img.width() / 2, img.height() / 2);
+            };
+            const QColor front = centreColour(2.5f, QStringLiteral("panorama-mesh-in-front"));
+            const QColor back = centreColour(-2.5f, QStringLiteral("panorama-mesh-behind-rm"));
+            check(front.red() > front.blue() && back.blue() > back.red(),
+                  QStringLiteral("scena R3, mesh e ray marching nel Panorama si coprono per distanza: al centro la "
+                                 "parametrica davanti (%1) e l'implicita quando la parametrica le passa dietro (%2)")
+                      .arg(front.name(), back.name()));
+        } else {
+            check(false, QStringLiteral("scena R3: la sfera implicita non entra (%1 oggetti)").arg(gl->objectCount()));
+        }
+        gl->setProjectionMode(GLWidget::Perspective4D);
+    }
+
     // UNA SCENA R3 NEL PANORAMA: il gas e le stelle del volume. Il tasto lo
     // salta ancora (finche' mesh e reticolo non lo sanno disegnare): lo sceglie
     // il test.
@@ -10973,9 +11077,13 @@ void ScenarioTest::runPanoramaScenarios()
         gl->setVolumeCode(QStringLiteral("vec4 volume(vec3 p) { return vec4(0.008, 0.008, 0.008, 0.0); }"));
         gl->setVolumeEnabled(true);
         const QImage gas = look(eye, ahead, up, QStringLiteral("panorama-scene-gas"));
+        // Solo dentro la sfera delle direzioni: in una finestra piu' stretta di
+        // 2:1 sopra e sotto i poli c'e' il fondo, senza gas.
+        const double poleRows = M_PI / 2.0 * gas.width() / (2.0 * M_PI) - 4.0;
         int lo = 255, hi = 0, samples = 0;
         qint64 sum = 0;
         for (int y = 8; y < gas.height() - 8; y += 16) {
+            if (std::abs(y + 0.5 - gas.height() / 2.0) > poleRows) continue;
             for (int x = 8; x < gas.width() - 8; x += 16) {
                 const int g = qGreen(gas.pixel(x, y));
                 lo = std::min(lo, g);

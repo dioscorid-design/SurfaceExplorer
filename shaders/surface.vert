@@ -50,6 +50,18 @@ layout(location = 10) out vec2 v_stereoChord;
 // parte giusta della palla (>= 0) o no; il fragment scarta la meta' di un
 // triangolo che passa nell'altra semisfera. 1 altrove.
 layout(location = 12) out vec2 v_spherical;
+// PANORAMA 360 (panoramaClip, scene R3): la longitudine del vertice in tre
+// tagli, x in (-pi, pi] (la cucitura dietro la camera), y in [0, 2 pi) (la
+// cucitura davanti) e z in (-pi/2, 3 pi/2] (una cucitura di lato), e w la copia
+// che lo disegna (0 la vista, 1 e 2 la stessa spostata di un giro a destra e a
+// sinistra). Il fragment ne ricava se il triangolo passa dietro la camera e
+// quale copia lo disegna giusto (surface.frag, panoramaWrongCopy). Zero fuori
+// dal Panorama.
+layout(location = 13) out vec4 v_panorama;
+// Cio' che panoramaClip ha calcolato per l'ultimo punto: chi ne prende la
+// posizione lo copia in v_panorama (il wireframe a strisce chiama sceneClip
+// anche per l'altro estremo del segmento, che non deve sovrascriverlo).
+vec4 g_panorama = vec4(0.0);
 #ifdef HAS_WIRE_QUAD
 // Posizione del pixel nel riferimento del segmento, in pixel: (distanza di lato
 // dall'asse, distanza lungo l'asse da A, lunghezza del segmento, meta' spessore).
@@ -508,7 +520,52 @@ void sceneTubeVertex(vec3 axis, vec3 tangent, vec3 dir, float radius,
 #else
 vec3 sceneViewPosition(vec3 p) { return vec3(ubuf.u_mvMatrix * vec4(p, 1.0)); }
 vec4 sceneViewNormal(vec3 p, vec3 n) { return ubuf.u_mvMatrix * vec4(n, 0.0); }
-vec4 sceneClip(vec3 p) { return ubuf.u_mvpMatrix * vec4(p, 1.0); }
+// PANORAMA 360 NELLE SCENE R3 (u_projMode 3, GLWidget::panoramaView; decisione
+// dell'utente del 2026-12-09): il punto va dove lo mette la sua direzione vista
+// dalla camera, longitudine sulla larghezza e latitudine in altezza, con la
+// finestra e la profondita' degli altri (GLWidget::panoramaShaderCode: la
+// proiezione fittizia porta i radianti per unita' NDC sulla diagonale e lo
+// spostamento di una cattura nella colonna 2, come in prospettiva). w = 1: la
+// mappa non e' proiettiva, e i varying si interpolano lineari sullo schermo.
+// Un punto piu' vicino del near ha la profondita' sotto lo zero e la GPU lo
+// taglia, come il piano vicino in prospettiva.
+// LA CUCITURA DIETRO LA CAMERA. Un triangolo che la attraversa ha vertici a
+// longitudine vicina a +pi e a -pi: nella vista andrebbe da un bordo all'altro.
+// Ogni mesh si disegna in TRE COPIE (GLWidget::objectImageCount, istanze come
+// le due immagini di S3): la 0 con la longitudine in (-pi, pi], la 1 e la 2
+// con quella in [0, 2 pi) spostata di un giro, una al bordo destro e una al
+// sinistro, dove quei triangoli sono interi. Quale copia tiene quale
+// triangolo lo decide il fragment (surface.frag, panoramaWrongCopy).
+// AI POLI (sopra e sotto la camera) un triangolo attorno al polo non e' un
+// triangolo nella vista: si disegna storto, ma su pochissimo angolo.
+float panoramaCopy() {
+#ifdef HAS_WIRE_QUAD
+    // Il wireframe delle catture usa le istanze per i segmenti: la copia la
+    // porta il segmento, nella z dei suoi estremi (GLWidget::prepareWireQuads).
+    return wireA.z;
+#else
+    return float(gl_InstanceIndex);
+#endif
+}
+vec4 panoramaClip(vec3 p) {
+    vec3 e = vec3(ubuf.u_mvMatrix * vec4(p, 1.0));
+    float d = length(e);
+    vec3 dir = (d > 1.0e-12) ? e / d : vec3(0.0, 0.0, -1.0);
+    float lon = (abs(dir.x) + abs(dir.z) > 1.0e-9) ? atan(dir.x, -dir.z) : 0.0;
+    float lat = asin(clamp(dir.y, -1.0, 1.0));
+    float lonB = (lon < 0.0) ? lon + 6.28318531 : lon;
+    float lonC = (lon <= -1.57079633) ? lon + 6.28318531 : lon;
+    float copy = panoramaCopy();
+    float lonDrawn = (copy < 0.5) ? lon : ((copy < 1.5) ? lonB : lonB - 6.28318531);
+    g_panorama = vec4(lon, lonB, lonC, copy);
+    mat4 proj = ubuf.u_mvpMatrix * inverse(ubuf.u_mvMatrix);
+    vec4 depth = panoramaDepthClip(proj, d);
+    return vec4(proj[0][0] * lonDrawn - proj[2][0], proj[1][1] * lat - proj[2][1], depth.z / depth.w, 1.0);
+}
+vec4 sceneClip(vec3 p) {
+    if (ubuf.u_projMode == 3) return panoramaClip(p);
+    return ubuf.u_mvpMatrix * vec4(p, 1.0);
+}
 #endif
 #ifdef CURVED
 // SPAREGGIO DI PROFONDITA' 4D NELLA SCENA CURVA, H3 e S3 (main, wireframe,
@@ -1081,6 +1138,7 @@ void emitTubeVertex() {
 
 #ifndef CURVED
     vec4 clip = sceneClip(pos);
+    v_panorama = g_panorama;
 #endif
     v_spherical = g_spherical;
     // Stesso spareggio di profondita' 4D di main().
@@ -1322,6 +1380,7 @@ vec4 borderClip(vec4 clip, vec2 uv) {
 #else
 vec4 borderClip(vec3 pos, vec2 uv) {
     vec4 clip = sceneClip(pos);
+    v_panorama = g_panorama;
     clip.z -= clamp(borderFigureW(uv.x, uv.y), -1.0, 1.0) * 0.0005 * clip.w;
 #endif
     clip += ubuf.u_dummyZero * 0.000001;
@@ -1571,6 +1630,7 @@ void main() {
     v_objNormal = vec3(0.0, 0.0, 1.0);
     v_stereoChord = vec2(0.0);
     v_spherical = vec2(0.0, 1.0);
+    v_panorama = vec4(0.0);
     // --- BYPASS PER FLAT VIEW (TEXTURE PREVIEW) ---
     if (ubuf.u_isFlat != 0) {
         gl_Position = ubuf.u_mvpMatrix * vec4(vertex.xyz, 1.0);
@@ -1710,6 +1770,7 @@ void main() {
 
     vec4 pos = sceneClip(finalPos3D);
     v_spherical = g_spherical;
+    v_panorama = g_panorama;
 
     // >>> FIX SFARFALLIO (Z-Fighting 4D Tie-Breaker) <<<
 #ifdef CURVED

@@ -1781,7 +1781,8 @@ public:
     // LA MAPPA DEL PANORAMA in GLSL (panoramaOutside, panoramaEyeDir,
     // panoramaDepthClip): una sede sola, che il C++ mette in ogni shader che
     // disegna il Panorama -- i raggi del ray marching, il cielo dello sfondo, il
-    // gas e le stelle del volume. Non in common.glsl: il volume non lo include.
+    // gas e le stelle del volume, le mesh delle scene R3. Non in common.glsl: il
+    // volume non lo include.
     static const QString &panoramaShaderCode();
     // LA CARTA ORTOGONALE DI S3 (Projection Orthogonal): le due semisfere,
     // attorno al centro della scena (w >= 0) e attorno al suo antipodo
@@ -1852,7 +1853,11 @@ public:
     // prospettiva (l'istanza 1 e' la luce che fa l'altro arco del cerchio
     // massimo, surface.vert, sphericalImage) e nella carta ortogonale (le due
     // palle), 1 altrove. Il ray marching una: il suo raggio fa il giro intero.
+    // NEL PANORAMA (scene R3) tre: la vista e le due copie spostate di un giro
+    // per i triangoli a cavallo della cucitura dietro la camera (surface.vert,
+    // panoramaClip).
     quint32 objectImageCount(const SurfaceObject &o) const {
+        if (panoramaView() && o.engineMode == ModeParametric) return 3u;
         return (sphericalObject(o) && o.engineMode == ModeParametric && !m_isFlatView
                 && curvedView() != CurvedView::OutsideBall) ? 2u : 1u;
     }
