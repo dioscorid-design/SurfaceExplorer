@@ -6236,10 +6236,9 @@ float GLWidget::sphericalChartHalfHeight(float aspect) const
     // contiene, col margine del 5% della stereografica, divisa per lo zoom.
     // Nelle catture piu' larghe della vista la fascia, come in
     // curvedOrthoHalfHeight.
-    constexpr double kMargin = 1.05;
     const double halfWidth = kS3ChartBallCentre + 1.0;
     const double a = aspect > 0.0f ? double(aspect) : 1.0;
-    return float(kMargin * std::max(1.0, halfWidth / a) / m_s3ChartZoom * double(m_captureVerticalScale));
+    return float(kS3ChartMargin * std::max(1.0, halfWidth / a) / m_s3ChartZoom * double(m_captureVerticalScale));
 }
 
 void GLWidget::zoomSphericalChart(double factor, std::optional<QPointF> anchor)
@@ -6268,11 +6267,21 @@ void GLWidget::panSphericalChart(double ndcX, double ndcY)
     // LA CARTA NON ESCE DALLA FINESTRA (segnalazione dell'utente, 2026-12-02:
     // il destro portava le palle fuori dallo schermo). Su ogni asse, finche'
     // le palle ci stanno intere la carta resta al centro; ingrandita, scorre
-    // finche' il bordo delle palle arriva al bordo della finestra.
+    // finche' il bordo delle palle arriva al bordo della finestra, a meno del
+    // margine della vista intera (kS3ChartMargin: il bordo puo' entrare di
+    // tanto quanto lo spazio che le palle intere lasciano attorno). Senza il
+    // margine (fino al 2026-12-09, decisione dell'utente) nelle finestre piu'
+    // larghe di 2.1:1 il primo scatto di rotella toccava gia' il limite, e lo
+    // zoom non restava sotto il puntatore: il toro della scena di prova
+    // scivolava di 8.5 pixel in tre scatti.
     const double aspect = height() > 0 ? double(width()) / double(height()) : 1.0;
     const double halfH = double(sphericalChartHalfHeight(float(aspect))) / double(m_captureVerticalScale);
-    const double roomX = std::max(0.0, kS3ChartBallCentre + 1.0 - halfH * aspect);
-    const double roomY = std::max(0.0, 1.0 - halfH);
+    // Sotto un milionesimo e' zero: a zoom 1 la mezza altezza arriva in float,
+    // e il margine meno lei lasciava un resto di 5e-8, che faceva scorrere di
+    // tanto la carta intera.
+    const auto room = [](double r) { return r > 1.0e-6 ? r : 0.0; };
+    const double roomX = room(kS3ChartMargin * (kS3ChartBallCentre + 1.0) - halfH * aspect);
+    const double roomY = room(kS3ChartMargin - halfH);
     m_s3ChartCentre = QVector2D(float(std::clamp(double(m_s3ChartCentre.x()), -roomX, roomX)),
                                 float(std::clamp(double(m_s3ChartCentre.y()), -roomY, roomY)));
     update();

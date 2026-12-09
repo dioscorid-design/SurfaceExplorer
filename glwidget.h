@@ -1809,6 +1809,10 @@ public:
     // Passa allo shader dal segnaposto %S3_CHART_BALL_CENTRE% di surface.vert
     // (createVertexShaderSource) e a quello del reticolo: un valore solo.
     static constexpr double kS3ChartBallCentre = 1.1;
+    // Il margine attorno alle due palle intere (5%), e quanto il loro bordo
+    // puo' entrare nella finestra quando la carta, ingrandita, scorre
+    // (panSphericalChart).
+    static constexpr double kS3ChartMargin = 1.05;
     float sphericalChartHalfHeight(float aspect) const;
     // ZOOM E PAN DELLA CARTA (decisione dell'utente, 2026-12-02): come una
     // mappa. La rotella e il pinch la ingrandiscono attorno al puntatore (o al
@@ -1816,7 +1820,8 @@ public:
     // spostano, i tasti del dock avanti e indietro la ingrandiscono e gli altri
     // la spostano. Da 1 (le due palle intere) a kS3ChartMaxZoom; la carta
     // non esce dalla finestra: intera resta ferma al centro, ingrandita scorre
-    // fino ai bordi delle palle. RESET View e ogni scena S3 nuova
+    // fino ai bordi delle palle, col margine della vista intera. RESET View e
+    // ogni scena S3 nuova
     // tornano alle due palle. La camera di S3 intanto non si muove (prima la
     // rotella la spostava senza che si vedesse niente); girare il mondo o la
     // camera gira ancora le palle.

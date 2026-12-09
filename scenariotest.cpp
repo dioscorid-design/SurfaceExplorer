@@ -14158,8 +14158,9 @@ void ScenarioTest::runSceneS3Scenarios()
             // LA CARTA NON ESCE DALLA FINESTRA (segnalazione dell'utente,
             // 2026-12-02: il destro portava le palle fuori dallo schermo).
             // Intera non scorre; ingrandita 4 volte e trascinata lontano in
-            // ogni verso, il bordo delle palle arriva al bordo della finestra
-            // e non oltre: si vede sempre carta in tutti e quattro gli angoli.
+            // ogni verso, il bordo delle palle arriva al bordo della finestra,
+            // a meno del margine della vista intera (5%, dal 2026-12-09), e
+            // non oltre.
             gl->dragSceneOnScreen(400.0f, 300.0f);
             const QVector2D still = gl->sphericalChartCentre();
             const int stillSeen = drawn(QStringLiteral("scene-s3-chart-pan-whole.png"));
@@ -14177,8 +14178,8 @@ void ScenarioTest::runSceneS3Scenarios()
                 const QVector2D c = gl->sphericalChartCentre();
                 const double aspect = double(gl->width()) / double(gl->height());
                 const double halfH = double(gl->sphericalChartHalfHeight(float(aspect)));
-                const double roomX = GLWidget::kS3ChartBallCentre + 1.0 - halfH * aspect;
-                const double roomY = 1.0 - halfH;
+                const double roomX = GLWidget::kS3ChartMargin * (GLWidget::kS3ChartBallCentre + 1.0) - halfH * aspect;
+                const double roomY = GLWidget::kS3ChartMargin - halfH;
                 const bool atEdge = std::abs(std::abs(c.x()) - roomX) < 1e-4 && std::abs(std::abs(c.y()) - roomY) < 1e-4;
                 corners = corners && atEdge && !img.isNull();
                 cornerText += QStringLiteral(" (%1, %2)").arg(c.x(), 0, 'f', 3).arg(c.y(), 0, 'f', 3);
