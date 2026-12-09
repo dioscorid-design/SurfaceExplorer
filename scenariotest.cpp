@@ -13457,9 +13457,23 @@ void ScenarioTest::runSceneS3Scenarios()
         const QImage centreImage = gl->grabFramebuffer();
         const bool centreHit = centreImage.pixel(centreImage.width() / 2, centreImage.height() / 2) != background;
         gl->m_s3Camera = before;
+        // DA FUORI col campo a 90 gradi: la finestra della carta e' cio' che la
+        // prospettiva vede alla distanza del centro (curvedOrthoHalfHeight), e
+        // col campo di 45 gradi, a un raggio dal centro, e' l'interno della
+        // cella centrale, i cui spigoli stanno a 1/3 nella stereografica: si
+        // vedevano solo ai bordi destro e sinistro, e con una vista meno larga
+        // di 2.02:1 (il monitor 4K, 1.96:1) per niente. A 90 gradi la mezza
+        // altezza e' 0.38 e la cella entra intera, per ogni proporzione.
+        const float fovBefore = gl->cameraFov();
+        m_mw->applyCameraFov(90.0f);
         gl->setProjectionMode(GLWidget::PerspectiveWide4D);
         const int outside = drawn(QStringLiteral("scene-s3-lattice-outside.png"));
         const bool outsideOnce = gl->m_latticeDrawn == 32 && gl->m_latticeVerticesDrawn == 16;
+        const QString outsideState = QStringLiteral("spigoli %1, vertici %2, vista %3, mezza altezza %4, vista %5x%6")
+                                         .arg(gl->m_latticeDrawn).arg(gl->m_latticeVerticesDrawn)
+                                         .arg(int(gl->curvedView())).arg(gl->curvedOrthoHalfHeight(), 0, 'g', 4)
+                                         .arg(gl->width()).arg(gl->height());
+        m_mw->applyCameraFov(fovBefore);
         // La carta ortogonale: le due palle, ognuna con la sua meta' del reticolo.
         gl->setProjectionMode(GLWidget::Ortho4D);
         const QPair<int, int> chart = halves(QStringLiteral("scene-s3-lattice-chart.png"));
@@ -13467,8 +13481,9 @@ void ScenarioTest::runSceneS3Scenarios()
         gl->setProjectionMode(GLWidget::Perspective4D);
         check(centre > 1000 && centreHit && outside > 1000 && outsideOnce,
               QStringLiteral("dal centro della cella centrale, verso il punto medio di uno spigolo, il tubo al centro "
-                             "dello schermo (%1 punti), da fuori (Stereographic) una volta sola (%2 punti; "
-                             "scene-s3-lattice-centre.png, scene-s3-lattice-outside.png)").arg(centre).arg(outside));
+                             "dello schermo (%1 punti), da fuori (Stereographic) una volta sola (%2 punti, %3; "
+                             "scene-s3-lattice-centre.png, scene-s3-lattice-outside.png)")
+                  .arg(centre).arg(outside).arg(outsideState));
         check(chartTwice && chart.first > 1000 && chart.second > 1000,
               QStringLiteral("carta ortogonale (Orthogonal): due palle, il reticolo in tutte e due (%1 e %2 punti, "
                              "scene-s3-lattice-chart.png)").arg(chart.first).arg(chart.second));
