@@ -6712,7 +6712,8 @@ static constexpr float kLatticeMinPixelRadius = 0.75f;
 // tubo sullo schermo in pixel (kLatticeMinPixelRadius); euclid = 1 per il
 // {4,3,4} di R3 (istanze affini, tubi cilindrici, raggio e lato in unita'
 // della scena), poi dove la sua dissolvenza comincia e finisce (distanza
-// dalla camera, in unita' della scena; uguali = nessuna); sphere = 1 per il
+// dalla camera, in unita' della scena; uguali = nessuna), e 1 nel Panorama
+// (GLWidget::panoramaView: le istanze in tre copie); sphere = 1 per il
 // {4,3,3} di S3, poi quante istanze ha ogni spigolo (2 in prospettiva, le
 // due immagini, e nella carta ortogonale, le due palle; 1 nella
 // stereografica), poi 1 nella carta ortogonale (GLWidget::sphericalChartView);
@@ -7023,7 +7024,8 @@ bool GLWidget::createLatticePipeline()
     // la stessa delle mesh e del ray marching), nella vista da fuori la palla
     // di Poincare' (come hyperbolicClip di surface.vert).
     const QString vs = QStringLiteral("#version 450\n")
-        + loadShaderSource(QStringLiteral(":/shaders/common.glsl")) + QStringLiteral("\n"
+        + loadShaderSource(QStringLiteral(":/shaders/common.glsl")) + QStringLiteral("\n")
+        + panoramaShaderCode() + QStringLiteral(
         "layout(location = 0) in vec3 tube;\n"
         "layout(location = 1) in vec4 m0;\n"
         "layout(location = 2) in vec4 m1;\n"
@@ -7038,6 +7040,12 @@ bool GLWidget::createLatticePipeline()
         // S3, la carta ortogonale: il lato della palla (< 0: l'altra
         // semisfera, il fragment scarta), come v_spherical.y delle mesh.
         "layout(location = 4) out float v_side;\n"
+        // IL PANORAMA delle scene R3 (ub.euclid.w = 1): le longitudini e la
+        // copia del punto (panoramaEyeClip), per lo scarto delle copie nel
+        // fragment (panoramaWrongCopy). Zero altrove.
+        "layout(location = 5) out vec4 v_panorama;\n"
+        "float g_copy = 0.0;\n"
+        "vec4 g_pano = vec4(0.0);\n"
         // S3: l'istanza dispari (ub.sphere.y = 2), come gl_InstanceIndex & 1
         // delle mesh: l'altra immagine in prospettiva, la palla di destra
         // nella carta ortogonale, specchiata lungo x come quella delle mesh
@@ -7056,6 +7064,8 @@ bool GLWidget::createLatticePipeline()
         // profondita' e' la distanza lungo il raggio, da pi in poi per
         // l'altra immagine (sphericalClip di surface.vert).
         "vec4 toClip(vec4 h) {\n"
+        // Il Panorama delle scene R3: le istanze sono gia' nell'occhio.
+        "    if (ub.euclid.w > 0.5) return panoramaEyeClip(h.xyz, ub.proj, g_copy, g_pano);\n"
         "    if (ub.euclid.x > 0.5) return ub.proj * h;\n"
         "    if (ub.sphere.z > 0.5) return ub.proj * vec4(chartPoint(h.xyz), 1.0);\n"
         "    if (ub.params.w > 0.5) return ub.proj * vec4(h.xyz, 1.0 + h.w);\n"
@@ -7083,6 +7093,10 @@ bool GLWidget::createLatticePipeline()
         "    vec4 c0 = m0;\n"
         "    float edge = ub.params.y;\n"
         "    if (spherical) { edge = length(m0); c0 = m0 / edge; }\n"
+        // NEL PANORAMA ogni istanza c'e' tre volte, una per copia (la cucitura
+        // dietro la camera, prepareFlatLattice): la copia nella w della prima
+        // colonna, che in una matrice affine vale 0.
+        "    if (ub.euclid.w > 0.5) { g_copy = m0.w; c0.w = 0.0; }\n"
         "    float s = tube.x * edge;\n"
         "    vec4 axis = (ub.euclid.x > 0.5) ? vec4(0.0, 0.0, s, 1.0)\n"
         "              : spherical ? vec4(0.0, 0.0, sin(s), cos(s)) : vec4(0.0, 0.0, sinh(s), cosh(s));\n"
@@ -7140,6 +7154,7 @@ bool GLWidget::createLatticePipeline()
         "    if (ub.slab.w > 0.0) cover *= ub.slab.w * (1.0 - smoothstep(ub.slab.y, ub.slab.z, abs(p.z - ub.slab.x)));\n"
         "    v_cover = cover;\n"
         "    gl_Position = toClip(p);\n"
+        "    v_panorama = g_pano;\n"
         "}\n");
     // La luce come gli oggetti in H3 (surface.frag, HYPERBOLIC): in prospettiva
     // il coseno fra la normale e il raggio che forma l'immagine,
@@ -7150,9 +7165,12 @@ bool GLWidget::createLatticePipeline()
         "layout(location = 2) in float v_cover;\n"
         "layout(location = 3) in float v_fogDepth;\n"
         "layout(location = 4) in float v_side;\n"
+        "layout(location = 5) in vec4 v_panorama;\n"
         "layout(location = 0) out vec4 fragColor;\n")
-        + QString::fromLatin1(kLatticeUboBlock) + QStringLiteral(
+        + QString::fromLatin1(kLatticeUboBlock) + panoramaFragmentShaderCode() + QStringLiteral(
         "void main() {\n"
+        // Il Panorama: la copia giusta per la cucitura dietro la camera.
+        "    if (ub.euclid.w > 0.5 && panoramaWrongCopy(v_panorama)) discard;\n"
         // S3, la carta ortogonale: la parte nell'altra semisfera la disegna l'altra palla.
         "    if (v_side < 0.0) discard;\n"
         "    float c;\n"
@@ -7365,6 +7383,16 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
                                      - piece.vertexReach.begin());
     m_latticeVerticesFine = m_latticeVerticesDrawn;
     m_latticeWholeDraw = false;
+    // IL PANORAMA: ogni spigolo e ogni vertice in tre copie consecutive, la
+    // copia nella w della prima colonna (il vertex shader, panoramaEyeClip),
+    // per la cucitura dietro la camera come le mesh. Gli spigoli entro due lati
+    // dalla camera, che nella vista coprono angoli grandi, col tubo di 32
+    // anelli (si curvano), gli altri con quello di 8 (drawSceneLattice).
+    const int copies = flatLatticeCopies();
+    m_flatPanoramaNear = 0;
+    if (copies > 1)
+        m_flatPanoramaNear = std::min(m_latticeDrawn, int(std::upper_bound(piece.reach.begin(), piece.reach.end(), 2.0)
+                                                          - piece.reach.begin()));
 
     // Il pezzo si sposta nella cella della camera, letta nel reticolo girato:
     // il centro di cella piu' vicino (i centri stanno sui multipli del lato).
@@ -7375,7 +7403,8 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
     QMatrix4x4 turn[3];
     turn[0].rotate(90.0f, 0.0f, 1.0f, 0.0f);    // z -> x
     turn[1].rotate(-90.0f, 1.0f, 0.0f, 0.0f);   // z -> y
-    const quint32 bytes = quint32(std::max<size_t>(1, piece.edges.size() + piece.vertices.size()) * 16 * sizeof(float));
+    const quint32 bytes = quint32(std::max<size_t>(1, piece.edges.size() + piece.vertices.size()) * 16 * sizeof(float)
+                                  * size_t(copies));
     if (!m_latticeInstances || m_latticeInstances->size() < bytes) {
         delete m_latticeInstances;
         m_latticeInstances = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, bytes);
@@ -7385,20 +7414,27 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
             return;
         }
     }
-    std::vector<float> instances(size_t(m_latticeDrawn + m_latticeVerticesDrawn) * 16);
+    std::vector<float> instances(size_t(m_latticeDrawn + m_latticeVerticesDrawn) * 16 * size_t(copies));
+    const auto put = [&](size_t at, const QMatrix4x4 &m) {
+        for (int k = 0; k < copies; ++k) {
+            float *f = &instances[(at * size_t(copies) + size_t(k)) * 16];
+            memcpy(f, m.constData(), 16 * sizeof(float));
+            if (copies > 1) f[3] = float(k);   // la w della prima colonna: la copia
+        }
+    };
     for (size_t e = 0; e < size_t(m_latticeDrawn); ++e) {
         const QVector4D &edge = piece.edges[e];
         QMatrix4x4 m = toCamera;
         m.translate((cell + edge.toVector3D()) * side);
         m *= turn[int(edge.w())];
-        memcpy(&instances[e * 16], m.constData(), 16 * sizeof(float));
+        put(e, m);
     }
     for (size_t v = 0; v < size_t(m_latticeVerticesDrawn); ++v) {
         QMatrix4x4 m = toCamera;
         m.translate((cell + piece.vertices[v]) * side);
-        memcpy(&instances[(size_t(m_latticeDrawn) + v) * 16], m.constData(), 16 * sizeof(float));
+        put(size_t(m_latticeDrawn) + v, m);
     }
-    m_latticeVertexInstance = m_latticeDrawn;
+    m_latticeVertexInstance = m_latticeDrawn * copies;
     if (!instances.empty())
         updates->updateDynamicBuffer(m_latticeInstances, 0, quint32(instances.size() * sizeof(float)), instances.data());
 
@@ -7429,6 +7465,7 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
     u.euclid[0] = 1.0f;
     u.euclid[1] = float((end - width) * double(side));
     u.euclid[2] = width > 0.0 ? float(end * double(side)) : u.euclid[1];
+    u.euclid[3] = copies > 1 ? 1.0f : 0.0f;
     updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
 }
 
@@ -7816,6 +7853,13 @@ void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
             drawMesh(LatticeMeshKind(LatticeTubeArc0 + tier), begin, m_latticeTierEnd[tier] - begin);
             begin = m_latticeTierEnd[tier];
         }
+    } else if (const int copies = flatLatticeCopies(); copies > 1) {
+        // IL PANORAMA (prepareFlatLattice): le istanze in tre copie; i vicini
+        // col tubo di 32 anelli, che si curva, gli altri con quello di 8.
+        drawMesh(LatticeTubeArc0, 0, m_flatPanoramaNear * copies);
+        drawMesh(LatticeTubePerspective, m_flatPanoramaNear * copies, (m_latticeDrawn - m_flatPanoramaNear) * copies);
+        drawMesh(LatticeSphereFine, m_latticeVertexInstance, m_latticeVerticesFine * copies);
+        return;
     } else {
         // Il {4,3,4} in ortogonale con molti spigoli: il tubo corto (le sfere
         // semplici le sceglie m_latticeVerticesFine).
@@ -9617,6 +9661,63 @@ const QString &GLWidget::panoramaShaderCode()
         "}\n"
         "vec4 panoramaDepthClip(mat4 proj, float d) {\n"
         "    return proj * vec4(0.0, 0.0, -max(d, 1.0e-6), 1.0);\n"
+        "}\n"
+        // UN PUNTO DELL'OCCHIO sullo schermo (le mesh, surface.vert, e il
+        // reticolo, createLatticePipeline): dove lo porta la sua direzione,
+        // con la profondita' della distanza e w = 1 (la mappa non e'
+        // proiettiva: i varying si interpolano lineari sullo schermo; un punto
+        // piu' vicino del near ha la profondita' sotto lo zero, e la GPU lo
+        // taglia come il piano vicino). copy: quale delle tre copie lo
+        // disegna, per la cucitura dietro la camera (0 la vista, 1 e 2 la
+        // stessa spostata di un giro a destra e a sinistra). In pano le
+        // longitudini nei tre tagli e la copia, per panoramaWrongCopy
+        // (panoramaFragmentShaderCode).
+        "vec4 panoramaEyeClip(vec3 e, mat4 proj, float copy, out vec4 pano) {\n"
+        "    float d = length(e);\n"
+        "    vec3 dir = (d > 1.0e-12) ? e / d : vec3(0.0, 0.0, -1.0);\n"
+        "    float lon = (abs(dir.x) + abs(dir.z) > 1.0e-9) ? atan(dir.x, -dir.z) : 0.0;\n"
+        "    float lat = asin(clamp(dir.y, -1.0, 1.0));\n"
+        "    float lonB = (lon < 0.0) ? lon + 6.28318531 : lon;\n"
+        "    float lonC = (lon <= -1.57079633) ? lon + 6.28318531 : lon;\n"
+        "    float lonDrawn = (copy < 0.5) ? lon : ((copy < 1.5) ? lonB : lonB - 6.28318531);\n"
+        "    pano = vec4(lon, lonB, lonC, copy);\n"
+        "    vec4 depth = panoramaDepthClip(proj, d);\n"
+        "    return vec4(proj[0][0] * lonDrawn - proj[2][0], proj[1][1] * lat - proj[2][1],\n"
+        "                depth.z / depth.w, 1.0);\n"
+        "}\n");
+    return code;
+}
+
+const QString &GLWidget::panoramaFragmentShaderCode()
+{
+    // QUALE COPIA TIENE IL TRIANGOLO (panoramaEyeClip: le tre copie per la
+    // cucitura dietro la camera). Le longitudini del vertice variano sul
+    // triangolo in modo lineare sullo schermo, coi gradienti costanti sul
+    // triangolo. Quella che mette il triangolo al suo posto in questa copia (x
+    // nella copia 0, y nelle copie 1 e 2) ha il gradiente della vista; l'altra
+    // delle due ha lo STESSO gradiente se nessuna delle due salta di un giro fra
+    // i vertici, cioe' se il triangolo non passa per una delle due cuciture,
+    // dietro o davanti alla camera. Quale delle due lo dice la terza
+    // longitudine, tagliata di lato e continua su tutte e due: vicino a pi,
+    // dietro. (Confrontare solo le grandezze dei gradienti non basta: nelle
+    // copie spostate un triangolo che passa davanti diventa una scheggia lunga
+    // mezza vista, e il salto del giro finisce tutto nel gradiente verticale.)
+    // Il triangolo che passa DIETRO lo tengono le copie 1 e 2, che lo disegnano
+    // intero ai due bordi; la copia 0 lo disegnerebbe da un bordo all'altro.
+    // Tutti gli altri li tiene la sola copia 0 (le copie 1 e 2 li disegnerebbero
+    // due volte, o fuori dalla vista). Solo nei fragment (le derivate); da
+    // chiamare in cima a main, in flusso uniforme: le derivate non si possono
+    // prendere dopo un discard.
+    static const QString code = QStringLiteral(
+        "bool panoramaWrongCopy(vec4 pano) {\n"
+        "    vec2 gLon = vec2(dFdx(pano.x), dFdy(pano.x));\n"
+        "    vec2 gLonB = vec2(dFdx(pano.y), dFdy(pano.y));\n"
+        "    bool copy0 = pano.w < 0.5;\n"
+        "    vec2 gPlaced = copy0 ? gLon : gLonB;\n"
+        "    vec2 gOther = gLonB - gLon;\n"
+        "    bool seam = dot(gOther, gOther) > 0.25 * dot(gPlaced, gPlaced);\n"
+        "    bool behind = seam && pano.z > 1.57079633;\n"
+        "    return copy0 ? behind : !behind;\n"
         "}\n");
     return code;
 }
@@ -11321,7 +11422,9 @@ QString GLWidget::createFragmentShaderSource(SurfaceObject &o, const QString &cu
     QString header = "#version 450\n";
 
     // safePow (pow sicura per basi negative) è in common.glsl, iniettato qui sotto.
-    QString fullSource = header + "\n" + commonCode + "\n" + fragmentTemplate;
+    // Il test delle copie del Panorama PRIMA di common.glsl: le sue macro
+    // dFdx/dFdy leggono ubuf, che qui si dichiara dopo, nel template.
+    QString fullSource = header + "\n" + panoramaFragmentShaderCode() + commonCode + "\n" + fragmentTemplate;
 
     // DICHIARAZIONE FONDAMENTALE DELLA TEXTURE PER RHI. Emessa QUI, una volta
     // sola, prima di tutte le funzioni texture: e' una uniform di modulo e

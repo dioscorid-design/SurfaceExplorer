@@ -11051,6 +11051,58 @@ void ScenarioTest::runPanoramaScenarios()
         gl->setProjectionMode(GLWidget::Perspective4D);
     }
 
+    // IL RETICOLO {4,3,4} NEL PANORAMA (prepareFlatLattice, createLatticePipeline):
+    // la camera nel centro di una cella (l'origine), rivolta lungo -z. Il
+    // reticolo e' simmetrico per i quarti di giro attorno alla verticale e per
+    // lo specchio destra-sinistra: nel Panorama la sua maschera (cio' che non e'
+    // fondo) resta la stessa spostata di un quarto di larghezza e riflessa. Gli
+    // spigoli a cavallo della cucitura, o una copia di troppo, la romperebbero.
+    // Al centro la direzione passa per il centro delle facce, lontano da ogni
+    // spigolo: fondo.
+    {
+        using Space = MainWindow::SceneSpace;
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+        m_mw->startScene(Space::Space3D);
+        wait(300);
+        gl->setBackgroundColor(Qt::black);
+        m_mw->m_latticeCheck->setChecked(true);
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        const QImage lat = look(QVector3D(0.0f, 0.0f, 0.0f), QVector3D(0.0f, 0.0f, -1.0f), QVector3D(0.0f, 1.0f, 0.0f),
+                                QStringLiteral("panorama-lattice"));
+        const int W = lat.width(), H = lat.height();
+        const double poleRows = M_PI / 2.0 * W / (2.0 * M_PI) - 4.0;
+        const auto on = [&](int x, int y) { return !isBg(lat.pixel(((x % W) + W) % W, y)); };
+        int samples = 0, lit = 0, sameQuarter = 0, sameMirror = 0;
+        for (int y = 4; y < H - 4; y += 3) {
+            if (std::abs(y + 0.5 - H / 2.0) > poleRows) continue;
+            for (int x = 0; x < W; x += 3) {
+                const bool here = on(x, y);
+                ++samples;
+                if (here) ++lit;
+                // Lo spostamento di un quarto e lo specchio, a un pixel di tolleranza.
+                const auto near = [&](int cx) { return on(cx - 1, y) == here || on(cx, y) == here || on(cx + 1, y) == here; };
+                if (near(x + W / 4)) ++sameQuarter;
+                if (near(W - 1 - x)) ++sameMirror;
+            }
+        }
+        const double litShare = samples > 0 ? double(lit) / samples : 0.0;
+        const double quarter = samples > 0 ? double(sameQuarter) / samples : 0.0;
+        const double mirror = samples > 0 ? double(sameMirror) / samples : 0.0;
+        const bool centreEmpty = isBg(lat.pixel(W / 2, H / 2)) && isBg(lat.pixel(W / 2 + 2, H / 2 + 2));
+        check(gl->panoramaView() && gl->sceneLatticeShown() && gl->m_latticeDrawn > 0 && litShare > 0.05
+                  && quarter > 0.97 && mirror > 0.97 && centreEmpty,
+              QStringLiteral("scena R3, reticolo nel Panorama dal centro di una cella: tutto attorno (%1% dei punti), "
+                             "uguale spostato di un quarto (%2%) e allo specchio (%3%), al centro il fondo (%4); %5 "
+                             "spigoli, %6 vicini col tubo fitto")
+                  .arg(100.0 * litShare, 0, 'f', 1).arg(100.0 * quarter, 0, 'f', 1).arg(100.0 * mirror, 0, 'f', 1)
+                  .arg(centreEmpty).arg(gl->m_latticeDrawn).arg(gl->m_flatPanoramaNear));
+        m_mw->m_latticeCheck->setChecked(false);
+        gl->setProjectionMode(GLWidget::Perspective4D);
+    }
+
     // UNA SCENA R3 NEL PANORAMA: il gas e le stelle del volume. Il tasto lo
     // salta ancora (finche' mesh e reticolo non lo sanno disegnare): lo sceglie
     // il test.

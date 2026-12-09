@@ -1779,11 +1779,15 @@ public:
     // (effectiveCameraFov) e la sposta (setCaptureShift).
     float panoramaFov() const;
     // LA MAPPA DEL PANORAMA in GLSL (panoramaOutside, panoramaEyeDir,
-    // panoramaDepthClip): una sede sola, che il C++ mette in ogni shader che
+    // panoramaDepthClip, panoramaEyeClip): una sede sola, che il C++ mette in ogni shader che
     // disegna il Panorama -- i raggi del ray marching, il cielo dello sfondo, il
     // gas e le stelle del volume, le mesh delle scene R3. Non in common.glsl: il
     // volume non lo include.
     static const QString &panoramaShaderCode();
+    // Il test delle tre copie per la cucitura dietro la camera
+    // (panoramaWrongCopy): solo nei fragment, perche' usa le derivate (mesh e
+    // reticolo delle scene R3).
+    static const QString &panoramaFragmentShaderCode();
     // LA CARTA ORTOGONALE DI S3 (Projection Orthogonal): le due semisfere,
     // attorno al centro della scena (w >= 0) e attorno al suo antipodo
     // (w <= 0), proiettate sulla palla unitaria (le prime tre coordinate) e
@@ -2822,6 +2826,12 @@ private:
     };
     FlatLatticePiece m_flatLatticePiece;
     const FlatLatticePiece &flatLatticePiece();
+    // IL {4,3,4} NEL PANORAMA (prepareFlatLattice, drawSceneLattice): ogni
+    // istanza in tre copie per la cucitura dietro la camera, come le mesh;
+    // gli spigoli entro due lati dalla camera (i primi m_flatPanoramaNear, in
+    // ordine di distanza) col tubo fitto, che si curva.
+    int flatLatticeCopies() const { return panoramaView() ? 3 : 1; }
+    int m_flatPanoramaNear = 0;
     // IL RETICOLO DI S3, tutto (e' finito): gli spigoli come riferimenti
     // (S3::frameTowards) con la loro lunghezza, i vertici come traslazioni
     // dall'origine, lo spigolo piu' corto; generati quando cambiano reticolo

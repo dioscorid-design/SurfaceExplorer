@@ -55,7 +55,8 @@ layout(location = 12) out vec2 v_spherical;
 // cucitura davanti) e z in (-pi/2, 3 pi/2] (una cucitura di lato), e w la copia
 // che lo disegna (0 la vista, 1 e 2 la stessa spostata di un giro a destra e a
 // sinistra). Il fragment ne ricava se il triangolo passa dietro la camera e
-// quale copia lo disegna giusto (surface.frag, panoramaWrongCopy). Zero fuori
+// quale copia lo disegna giusto (panoramaWrongCopy, GLWidget::
+// panoramaFragmentShaderCode). Zero fuori
 // dal Panorama.
 layout(location = 13) out vec4 v_panorama;
 // Cio' che panoramaClip ha calcolato per l'ultimo punto: chi ne prende la
@@ -535,7 +536,8 @@ vec4 sceneViewNormal(vec3 p, vec3 n) { return ubuf.u_mvMatrix * vec4(n, 0.0); }
 // le due immagini di S3): la 0 con la longitudine in (-pi, pi], la 1 e la 2
 // con quella in [0, 2 pi) spostata di un giro, una al bordo destro e una al
 // sinistro, dove quei triangoli sono interi. Quale copia tiene quale
-// triangolo lo decide il fragment (surface.frag, panoramaWrongCopy).
+// triangolo lo decide il fragment (panoramaWrongCopy, GLWidget::
+// panoramaFragmentShaderCode).
 // AI POLI (sopra e sotto la camera) un triangolo attorno al polo non e' un
 // triangolo nella vista: si disegna storto, ma su pochissimo angolo.
 float panoramaCopy() {
@@ -548,19 +550,11 @@ float panoramaCopy() {
 #endif
 }
 vec4 panoramaClip(vec3 p) {
-    vec3 e = vec3(ubuf.u_mvMatrix * vec4(p, 1.0));
-    float d = length(e);
-    vec3 dir = (d > 1.0e-12) ? e / d : vec3(0.0, 0.0, -1.0);
-    float lon = (abs(dir.x) + abs(dir.z) > 1.0e-9) ? atan(dir.x, -dir.z) : 0.0;
-    float lat = asin(clamp(dir.y, -1.0, 1.0));
-    float lonB = (lon < 0.0) ? lon + 6.28318531 : lon;
-    float lonC = (lon <= -1.57079633) ? lon + 6.28318531 : lon;
-    float copy = panoramaCopy();
-    float lonDrawn = (copy < 0.5) ? lon : ((copy < 1.5) ? lonB : lonB - 6.28318531);
-    g_panorama = vec4(lon, lonB, lonC, copy);
-    mat4 proj = ubuf.u_mvpMatrix * inverse(ubuf.u_mvMatrix);
-    vec4 depth = panoramaDepthClip(proj, d);
-    return vec4(proj[0][0] * lonDrawn - proj[2][0], proj[1][1] * lat - proj[2][1], depth.z / depth.w, 1.0);
+    // La mappa e' quella del reticolo (GLWidget::panoramaShaderCode,
+    // panoramaEyeClip), dal punto nel riferimento dell'occhio; la proiezione
+    // fittizia e' u_mvpMatrix per l'inversa della ModelView.
+    return panoramaEyeClip(vec3(ubuf.u_mvMatrix * vec4(p, 1.0)), ubuf.u_mvpMatrix * inverse(ubuf.u_mvMatrix),
+                           panoramaCopy(), g_panorama);
 }
 vec4 sceneClip(vec3 p) {
     if (ubuf.u_projMode == 3) return panoramaClip(p);

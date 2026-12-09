@@ -21,7 +21,7 @@ layout(location = 10) in vec2 v_stereoChord;
 // ortogonale, il lato della palla (< 0: l'altra semisfera, si scarta).
 layout(location = 12) in vec2 v_spherical;
 // PANORAMA 360 (surface.vert, panoramaClip): la longitudine nei tre tagli e la
-// copia; vedi panoramaWrongCopy.
+// copia; vedi panoramaWrongCopy (GLWidget::panoramaFragmentShaderCode).
 layout(location = 13) in vec4 v_panorama;
 #ifdef HAS_WIRE_QUAD
 // Posizione del pixel nel riferimento del segmento e meta' spessore, moltiplicati
@@ -235,36 +235,11 @@ vec3 sphericalFog(vec3 c) {
 #endif
 }
 
-// PANORAMA 360, QUALE COPIA TIENE IL TRIANGOLO (surface.vert, panoramaClip).
-// Le longitudini del vertice variano sul triangolo in modo lineare sullo
-// schermo, coi gradienti costanti sul triangolo. Quella che mette il triangolo
-// al suo posto in questa copia (x nella copia 0, y nelle copie 1 e 2) ha il
-// gradiente della vista; l'altra delle due ha lo STESSO gradiente se nessuna
-// delle due salta di un giro fra i vertici, cioe' se il triangolo non passa per
-// una delle due cuciture, dietro o davanti alla camera. Quale delle due lo
-// dice la terza longitudine, tagliata di lato e continua su tutte e due: vicino
-// a pi, dietro. (Confrontare solo le grandezze dei gradienti non basta: nelle
-// copie spostate un triangolo che passa davanti diventa una scheggia lunga
-// mezza vista, e il salto del giro finisce tutto nel gradiente verticale.)
-// Il triangolo che passa DIETRO lo tengono le copie 1 e 2, che lo disegnano
-// intero ai due bordi; la copia 0 lo disegnerebbe da un bordo all'altro. Tutti
-// gli altri li tiene la sola copia 0 (le copie 1 e 2 li disegnerebbero due
-// volte, o fuori dalla vista). Calcolato in cima a main, in flusso uniforme: le
-// derivate non si possono prendere dopo un discard.
-bool panoramaWrongCopy() {
-    vec2 gLon = vec2(dFdx(v_panorama.x), dFdy(v_panorama.x));
-    vec2 gLonB = vec2(dFdx(v_panorama.y), dFdy(v_panorama.y));
-    bool copy0 = v_panorama.w < 0.5;
-    vec2 gPlaced = copy0 ? gLon : gLonB;
-    vec2 gOther = gLonB - gLon;
-    bool seam = dot(gOther, gOther) > 0.25 * dot(gPlaced, gPlaced);
-    bool behind = seam && v_panorama.z > 1.57079633;
-    return copy0 ? behind : !behind;
-}
-
 // --- MAIN (LOGICA DI ILLUMINAZIONE CALIBRATA) ---
 void main() {
-    if (ubuf.u_projMode == 3 && panoramaWrongCopy()) discard;
+    // PANORAMA 360: le copie per la cucitura dietro la camera (surface.vert,
+    // panoramaClip; il test e' GLWidget::panoramaFragmentShaderCode).
+    if (ubuf.u_projMode == 3 && panoramaWrongCopy(v_panorama)) discard;
     // STEREOGRAFICA, LE CORDE OLTRE IL TETTO (surface.vert, stereoS3). In un
     // triangolo che tocca la zona oltre il tetto, un frammento che sta sulla
     // sfera del tetto ha la distanza dall'origine dei suoi vertici; quello di
