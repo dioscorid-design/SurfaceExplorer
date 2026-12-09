@@ -7,8 +7,10 @@
 #     i timer dell'app, cioe' le attese dei test. Campione di 52 preset: 99 s
 #     contro 62. Rimedio nell'app: beginTestActivity (testactivity.h);
 #  2. la macchina che va in STOP durante un giro lungo: keep_machine_awake
-#     tiene un'asserzione di caffeinate finche' lo script e' vivo (lo schermo
-#     invece si spegne comunque, se il Mac e' bloccato);
+#     tiene un'asserzione di caffeinate finche' lo script e' vivo. Anche lo
+#     SCHERMO resta acceso e il salvaschermo non parte (-d; richiesta
+#     dell'utente, 2026-12-09: dopo 5 minuti partiva e copriva la finestra dei
+#     test sul monitor scelto); se il Mac e' bloccato si spegne comunque;
 #  3. la macchina CARICA (compilazioni in Xcode o Qt Creator, clangd che
 #     reindicizza dopo un cambio a un header incluso ovunque): il carico si
 #     stampa all'inizio e alla fine del giro.
@@ -46,7 +48,8 @@ wait_machine_load() {
     done
 }
 
-# Niente stop del sistema finche' lo script che la chiama e' vivo.
+# Niente stop del sistema, ne' schermo spento o salvaschermo, finche' lo
+# script che la chiama e' vivo.
 keep_machine_awake() {
-    caffeinate -i -w $$ >/dev/null 2>&1 &
+    caffeinate -d -i -w $$ >/dev/null 2>&1 &
 }
