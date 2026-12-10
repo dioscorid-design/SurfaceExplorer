@@ -11266,6 +11266,27 @@ void ScenarioTest::runPanoramaScenarios()
                   QStringLiteral("scena R3, mesh e ray marching nel Panorama si coprono per distanza: al centro la "
                                  "parametrica davanti (%1) e l'implicita quando la parametrica le passa dietro (%2)")
                       .arg(front.name(), back.name()));
+            // LA PARETE VICINA (segnalazione dell'utente, 2026-12-10): la
+            // camera a 0.2 dalla sfera implicita, dentro la vecchia partenza
+            // dei raggi (0.3), e una sferetta parametrica rossa DENTRO la
+            // sfera, sulla linea di vista. La parete davanti la copre: al
+            // centro il blu. Con la partenza a 0.3 la parete spariva e la
+            // sferetta si vedeva attraverso il buco.
+            {
+                m_mw->selectSceneObject(2);
+                gl->setObjectPosition(QVector3D());
+                m_mw->selectSceneObject(1);
+                gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.5f));
+                gl->setObjectScale(0.1f);
+                const QImage img = look(QVector3D(0.0f, 0.0f, 1.2f), QVector3D(), up, QStringLiteral("panorama-near-wall"));
+                const QColor c = img.pixelColor(img.width() / 2, img.height() / 2);
+                check(c.blue() > c.red() && gl->m_uboData.u_rayNear < 0.05f,
+                      QStringLiteral("Panorama, la parete dell'implicita a 0.2 dalla camera si vede e copre cio' che "
+                                     "sta dentro: al centro %1 (blu = la parete), partenza dei raggi %2")
+                          .arg(c.name()).arg(gl->m_uboData.u_rayNear));
+                gl->setObjectScale(1.0f);
+                gl->setObjectPosition(QVector3D());
+            }
         } else {
             check(false, QStringLiteral("scena R3: la sfera implicita non entra (%1 oggetti)").arg(gl->objectCount()));
         }

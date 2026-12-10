@@ -234,6 +234,11 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // Dove comincia la marcia (UboData::u_rayNear).
     m_uboData.u_rayNear = kRayMarchNear;
     if (m_driveCamera) m_uboData.u_rayNear = CameraDrive::kMarcherNear;   // la guida libera
+    // NEL PANORAMA lo stesso (segnalato dall'utente, 2026-12-10): con 0.3 la
+    // parete vicina spariva e attraverso il buco si vedeva il suo lato di
+    // dentro, dall'altra parte; il Panorama mostra tutto l'oggetto insieme, e
+    // sembravano due superfici una dentro l'altra.
+    if (panoramaView()) m_uboData.u_rayNear = CameraDrive::kMarcherNear;
     // La nebbia di S3 (sphericalFog): il colore di fondo e la densita'. La
     // legge solo lo shader compilato con SPHERICAL; altrove resta spenta.
     m_uboData.u_fog = sphericalObject(o) ? QVector4D(m_bgColor, float(m_s3FogDensity)) : QVector4D();

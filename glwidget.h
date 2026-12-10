@@ -215,7 +215,7 @@ struct UboData {
     // raggio: piu' vicino alla camera la superficie non si cerca e non si
     // disegna. Fuori dalla guida libera e' il valore storico 0.3
     // (GLWidget::kRayMarchNear); la guida libera, che porta la camera
-    // vicino alle superfici, lo accorcia. Uniform, cosi' il cambio non
+    // vicino alle superfici, e il Panorama lo accorciano. Uniform, cosi' il cambio non
     // ricompila. Secondo posto di _pad4: il blocco resta di 512 byte.
     // Dichiarato in ENTRAMBI gli shader parametrici (regola Adreno, vedi
     // CLAUDE.md), che non lo usano.
