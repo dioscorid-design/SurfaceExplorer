@@ -1648,16 +1648,13 @@ void MainWindow::setupSpeedControl(QPushButton* btnPlus, QPushButton* btnMinus,
 void MainWindow::updateProjectionButtonText()
 {
     // Chiamata dopo ogni cambio di proiezione e di spazio (toggle, load,
-    // setSceneSpace): qui, in un posto solo, la Stereographic che le scene H3
-    // non hanno (sceneWithoutStereographic) diventa Perspective, la stessa
-    // immagine.
-    if (sceneWithoutStereographic() && ui->glWidget->projectionMode == GLWidget::PerspectiveWide4D)
-        ui->glWidget->setProjectionMode(GLWidget::Perspective4D);
+    // setSceneSpace).
     int mode = (int)ui->glWidget->projectionMode;
     QString txt;
-    // Il Panorama al terzo posto, dove il tasto ci arriva (superficie in ray
-    // marching, scene R3).
-    const bool panoramaHere = ui->glWidget->panoramaContext() && !sceneWithoutStereographic();
+    // Il terzo posto: il Panorama sulla superficie in ray marching e nelle
+    // scene R3, il semispazio nelle scene H3.
+    const bool panoramaHere = ui->glWidget->panoramaContext();
+    const bool halfSpaceHere = m_sceneSpace == SceneSpace::SpaceH3;
 
     if (mode == 0) {
         txt = "Orthogonal";
@@ -1667,7 +1664,7 @@ void MainWindow::updateProjectionButtonText()
         // Il terzo posto: la stereografica 4D sulle superfici a mesh, il
         // Panorama 360 sulle implicite (GLWidget::panoramaContext, decisione
         // dell'utente del 2026-12-09).
-        txt = panoramaHere ? "Panorama" : "Stereographic";
+        txt = panoramaHere ? "Panorama" : halfSpaceHere ? "Half-space" : "Stereographic";
     }
 
     // Aggiorna il NUOVO tasto sulla status bar
@@ -1683,6 +1680,13 @@ void MainWindow::updateProjectionButtonText()
             "centre, behind at the left and right edges, up and down at the top and bottom. In Panorama the "
             "field of view does not apply.")
             .arg(m_sceneSpace == SceneSpace::Space3D ? QStringLiteral("scene") : QStringLiteral("surface")));
+    } else if (m_btnProjection && halfSpaceHere) {
+        // IN UNA SCENA H3 le tre viste dello spazio iperbolico.
+        m_btnProjection->setToolTip(QStringLiteral(
+            "Projection of the hyperbolic scene. Perspective: from inside H³. Half-space: from outside, the "
+            "upper half-space model, seen from above at a slant: the boundary at infinity is the floor, with the "
+            "sky painted on it, and the top of the Orthogonal view goes up to infinity; objects shrink towards "
+            "the floor. Orthogonal: from outside, the Poincaré ball."));
     } else if (m_btnProjection) {
         m_btnProjection->setToolTip(m_sceneSpace != SceneSpace::SpaceS3 ? QString() : QStringLiteral(
             "Projection of the spherical scene. Perspective: from inside S³, where light travels along great "
@@ -1745,10 +1749,8 @@ void MainWindow::toggleProjection()
     // Leggi modo attuale forzandolo a intero (0=Ortho, 1=Persp, 2=Wide)
     int current = (int)ui->glWidget->projectionMode;
 
-    // Calcola il prossimo (aggiunge 1 e torna a 0 quando arriva a 3); nelle
-    // scene H3 il terzo posto si salta (sceneWithoutStereographic).
+    // Calcola il prossimo (aggiunge 1 e torna a 0 quando arriva a 3).
     int nextMode = (current + 1) % 3;
-    if (sceneWithoutStereographic() && nextMode == GLWidget::PerspectiveWide4D) nextMode = GLWidget::Ortho4D;
 
     // Applica
     ui->glWidget->setProjectionMode(nextMode);

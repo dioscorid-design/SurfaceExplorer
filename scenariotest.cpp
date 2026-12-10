@@ -15464,8 +15464,10 @@ void ScenarioTest::runSceneH3Scenarios()
             m_mw->m_btnProjection->click();
             wait(400);
             const bool changed = int(gl->projectionMode) != projection && m_lastPopup.isEmpty();
-            // In H3 due modi soli, Perspective e Orthogonal (niente
-            // Stereographic, decisione dell'utente del 2026-12-06): due clic.
+            // In H3 tre modi, Perspective, Half-space e Orthogonal (niente
+            // Stereographic, decisione dell'utente del 2026-12-06; il
+            // semispazio dal 2026-12-10): tre clic.
+            m_mw->m_btnProjection->click();
             m_mw->m_btnProjection->click();
             wait(300);
             const bool back = int(gl->projectionMode) == projection;
@@ -15477,7 +15479,7 @@ void ScenarioTest::runSceneH3Scenarios()
                                  && int(gl->projectionMode) == projection;
             m_mw->m_latticeCheck->setChecked(true);
             check(changed && back && refused,
-                  QStringLiteral("scena H3 col solo reticolo: Projection cambia il modo senza popup (%1), due clic "
+                  QStringLiteral("scena H3 col solo reticolo: Projection cambia il modo senza popup (%1), tre clic "
                                  "tornano al modo di partenza (%2); senza reticolo il popup (%3)")
                       .arg(changed).arg(back).arg(refused));
         }
@@ -16289,12 +16291,19 @@ void ScenarioTest::runSceneH3Scenarios()
         gl->setObjectScale(scale);
         m_mw->selectSceneObject(0);
         m_mw->refreshObjectsUi();
-        // In H3 niente Stereographic (decisione dell'utente, 2026-12-06): da
-        // Perspective Projection passa a Orthogonal.
+        // In H3 niente Stereographic (decisione dell'utente, 2026-12-06): al
+        // terzo posto il semispazio (2026-12-10). Da Perspective Projection
+        // passa a Half-space, poi a Orthogonal.
+        m_mw->toggleProjection();   // Half-space
+        const QString third = m_mw->m_btnProjection->text();
+        const bool halfSpace = gl->hyperbolicHalfSpaceView()
+                               && m_mw->m_btnProjection->toolTip().contains(QLatin1String("half-space"));
         m_mw->toggleProjection();   // Orthogonal
-        check(gl->projectionMode == GLWidget::Ortho4D && m_mw->m_btnProjection->text() == QStringLiteral("Orthogonal"),
-              QStringLiteral("scena H3: da Perspective Projection passa a Orthogonal, niente Stereographic (%1)")
-                  .arg(gl->projectionMode));
+        check(halfSpace && third == QStringLiteral("Half-space") && gl->projectionMode == GLWidget::Ortho4D
+                  && m_mw->m_btnProjection->text() == QStringLiteral("Orthogonal"),
+              QStringLiteral("scena H3: da Perspective Projection passa a Half-space (\"%1\", tooltip %2), poi a "
+                             "Orthogonal (%3), niente Stereographic")
+                  .arg(third).arg(halfSpace).arg(gl->projectionMode));
         const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
         const auto isNear = [](QColor a, QColor b) {
             return std::abs(a.red() - b.red()) <= 2 && std::abs(a.green() - b.green()) <= 2 && std::abs(a.blue() - b.blue()) <= 2;
