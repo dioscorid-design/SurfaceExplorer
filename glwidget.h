@@ -1734,7 +1734,13 @@ public:
     // centro della scena, con una camera euclidea ortogonale che guarda dalla
     // parte della camera iperbolica (drag, zoom e path la muovono come in
     // prospettiva). La luce e' euclidea, sul modello.
-    bool hyperbolicOutsideView() const { return m_hyperbolic && projectionMode == Ortho4D; }
+    // IL SEMISPAZIO (Projection, il terzo posto in H3; decisione dell'utente,
+    // 2026-12-10): anche lui una vista da fuori, del modello del semispazio
+    // superiore di Poincare' (curvedView HalfSpace, halfSpaceProjection).
+    bool hyperbolicOutsideView() const {
+        return m_hyperbolic && (projectionMode == Ortho4D || projectionMode == PerspectiveWide4D);
+    }
+    bool hyperbolicHalfSpaceView() const { return m_hyperbolic && projectionMode == PerspectiveWide4D; }
     // La vista da fuori di una scena curva: in H3 l'ortogonale. In S3 due
     // (decisioni dell'utente, 2026-11-30 e 2026-12-01): Stereographic, la
     // proiezione stereografica dall'antipodo del centro della scena
@@ -1748,17 +1754,47 @@ public:
     // Inside la prospettiva da dentro; OutsideBall il modello in una palla
     // (Poincare' in H3, la stereografica in S3); TwoBalls la carta ortogonale
     // di S3, le due semisfere su due palle.
-    enum class CurvedView { None, Inside, OutsideBall, TwoBalls };
+    // HalfSpace: in H3 il modello del semispazio superiore di Poincare', visto
+    // da sopra di sbieco (halfSpaceProjection).
+    enum class CurvedView { None, Inside, OutsideBall, TwoBalls, HalfSpace };
     CurvedView curvedView() const {
-        if (m_hyperbolic) return projectionMode == Ortho4D ? CurvedView::OutsideBall : CurvedView::Inside;
+        if (m_hyperbolic) return projectionMode == Ortho4D             ? CurvedView::OutsideBall
+                                 : projectionMode == PerspectiveWide4D ? CurvedView::HalfSpace
+                                                                       : CurvedView::Inside;
         if (!m_spherical) return CurvedView::None;
         return projectionMode == Ortho4D             ? CurvedView::TwoBalls
                : projectionMode == PerspectiveWide4D ? CurvedView::OutsideBall
                                                      : CurvedView::Inside;
     }
     bool curvedOutsideView() const {
-        return curvedView() == CurvedView::OutsideBall || curvedView() == CurvedView::TwoBalls;
+        return curvedView() == CurvedView::OutsideBall || curvedView() == CurvedView::TwoBalls
+               || curvedView() == CurvedView::HalfSpace;
     }
+    // LA VISTA DEL SEMISPAZIO DI H3 (CurvedView::HalfSpace; decisione
+    // dell'utente, 2026-12-10). Dal punto P dell'iperboloide nel riferimento
+    // della palla (quello della vista Orthogonal: x a destra, y in alto, z verso
+    // chi guarda) il semispazio superiore (u, t, v) = (x, 1, z) / (w - y): il
+    // punto all'infinito e' l'alto dello schermo della vista Orthogonal, il
+    // bordo dello spazio e' il pavimento t = 0, il centro della scena sta a
+    // t = 1, e le metriche sono |dH| / t. In coordinate omogenee il punto e'
+    // (x, 1, z, w - y), con w - y > 0 sempre: gli shader lo passano alla
+    // proiezione cosi', e la GPU taglia da se' cio' che va verso l'infinito.
+    // La camera e' parallela e guarda il pavimento dall'alto, di sbieco
+    // (kHalfSpaceTilt sotto l'orizzontale). LA FINESTRA viene da quella della
+    // vista Orthogonal (curvedOrthoHalfHeight, curvedOutsideOffset: la
+    // distanza e la posizione laterale della camera iperbolica): il punto
+    // della palla sotto il suo centro va nel semispazio e la finestra si scala
+    // col fattore conforme fra le due carte, 2 t / (1 - |b|^2); passando da
+    // una vista all'altra cio' che sta al centro resta al centro, grande
+    // uguale in larghezza (in altezza lo scorcio del pavimento).
+    static constexpr double kHalfSpaceTilt = 40.0;   // gradi sotto l'orizzontale
+    // La proiezione intera (ortogonale per la vista inclinata): agisce sul
+    // punto omogeneo (x, 1, z, w - y). Il punto della palla al centro della
+    // finestra (b) e il fattore conforme li', per i gesti.
+    QMatrix4x4 halfSpaceProjection(float aspect, QVector3D *lookAt = nullptr, double *scale = nullptr) const;
+    // LA MAPPA DEL SEMISPAZIO in GLSL, una sede sola (come panoramaShaderCode),
+    // per chi la disegna: mesh (la luce), reticolo, ray marching, volume, cielo.
+    static const QString &halfSpaceShaderCode();
     // IL TERZO POSTO DEL TASTO PROJECTION (decisione dell'utente, 2026-12-09):
     // sulle superfici a mesh, che si possono sempre ruotare in 4D, la
     // stereografica 4D; sulle IMPLICITE (3D e Cross Section), che restano in 3D
@@ -3171,7 +3207,9 @@ private:
     H3::Vec4 panoramaMoved(const H3::Vec4 &p, double ndcX, double ndcY) const;
     // I due casi della scena curva (H3, S3) di dragSceneOnScreen, con lo spostamento in NDC.
     bool panCurvedCamera(double ndcX, double ndcY);
-    bool panCurvedOutsideView(double ndcX, double ndcY);
+    // (sx, sy): lo spostamento del contenuto nella carta di fuori (palla di
+    // Poincare', stereografica), dalla NDC divisa per la scala della proiezione.
+    bool panCurvedOutsideView(double sx, double sy);
     // In H3 e in S3 la scena segue l'ambiente anche senza oggetti: la scena
     // e' il mondo, col reticolo e il cielo (curvedWorldCamera).
     bool sceneFollowsEnvironment(const SurfaceObject &o) const {

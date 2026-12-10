@@ -355,6 +355,9 @@ private:
     void runSceneSeekScenarios();
     // Il volume della scena (scenariotest_volume.cpp): --scenario-only scene-volume.
     void runSceneVolumeScenarios();
+    // Il semispazio di H3 (scenariotest_halfspace.cpp). Da sola:
+    // --scenario-only half-space.
+    void runHalfSpaceScenarios();
     // La guida libera (scenariotest_drive.cpp).
     void runDriveScenarios();
     void runDriveFlightFileScenarios();

@@ -286,7 +286,12 @@ vec4 sceneViewNormal(vec3 p, vec3 n) {
 // scena (hyperbolicObjectMatrices), e la carta e' quella di Poincare',
 // (x, y, z) / (1 + w): la divisione la fa la proiezione ortogonale, che lascia
 // w com'e'.
+// Il semispazio (u_projMode 2, GLWidget::hyperbolicHalfSpaceView): lo stesso
+// riferimento della palla, e la carta (x, 1, z) / (w - y) come punto omogeneo
+// (x, 1, z, w - y); w - y > 0 su tutto l'iperboloide, e la proiezione
+// (GLWidget::halfSpaceProjection) e' la camera inclinata sul pavimento.
 vec4 hyperbolicClip(vec4 P) {
+    if (ubuf.u_projMode == 2) return ubuf.u_mvpMatrix * vec4(P.x, 1.0, P.z, P.w - P.y);
     return (ubuf.u_projMode == 0) ? ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w)
                                   : hyperbolicPerspectiveClip(ubuf.u_mvpMatrix, P);
 }

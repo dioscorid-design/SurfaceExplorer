@@ -2333,6 +2333,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("half-space")) {
+        runHalfSpaceScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("drive-collision")) {
         runDriveCollisionScenarios();
         finish();
@@ -4214,6 +4219,7 @@ void ScenarioTest::run()
     runSceneH3Scenarios();
     runSceneS3Scenarios();
     runSceneVolumeScenarios();
+    runHalfSpaceScenarios();
     runSceneSwitchScenarios();
     runStatusBarScenarios();
     runDisabledLookScenarios();

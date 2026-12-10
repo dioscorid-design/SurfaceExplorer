@@ -362,7 +362,11 @@ void main() {
     // superficie: a meno di un fattore N.xyz - P.xyz N.w / (1 + P.w), con
     // P.w = sqrt(1 + |P.xyz|^2). Verificata con le differenze finite
     // (hyperbolic-test).
-    if (ubuf.u_projMode == 0) {
+    // Il semispazio (u_projMode 2): lo stesso, con la carta (x, 1, z) / (w - y)
+    // e l'asse di vista della camera inclinata (GLWidget::halfSpaceShaderCode).
+    if (ubuf.u_projMode == 2) {
+        nDotL = halfSpaceViewCosine(ubuf.u_mvpMatrix, v_pos, v_normal);
+    } else if (ubuf.u_projMode == 0) {
         vec3 nm = v_normal.xyz - v_pos * (v_normal.w / (1.0 + sqrt(1.0 + dot(v_pos, v_pos))));
         nDotL = nm.z / max(length(nm), 1.0e-12);
     } else {

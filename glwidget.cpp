@@ -2240,6 +2240,9 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             case CurvedView::TwoBalls:
                 outside(sphericalChartHalfHeight(aspect), m_s3ChartCentre, 1.001f);
                 break;
+            case CurvedView::HalfSpace:
+                m_projection = halfSpaceProjection(aspect);
+                break;
             }
         }
         // IL RIQUADRO SPOSTATO di una cattura d'immagine (setCaptureShift): la
@@ -6311,6 +6314,46 @@ QVector2D GLWidget::curvedOutsideOffset() const
     return QVector2D(float(qx), float(qy));
 }
 
+QMatrix4x4 GLWidget::halfSpaceProjection(float aspect, QVector3D *lookAt, double *scale) const
+{
+    // Il punto della palla sotto il centro della finestra della vista
+    // Orthogonal, sul piano dello schermo per il centro della palla (z = 0),
+    // dentro la palla.
+    const QVector2D q = curvedOutsideOffset();
+    double bx = q.x(), by = q.y();
+    const double b2 = bx * bx + by * by;
+    if (b2 > 0.998) {
+        const double k = std::sqrt(0.998 / b2);
+        bx *= k;
+        by *= k;
+    }
+    const double oneMinusB2 = 1.0 - (bx * bx + by * by);
+    // Sull'iperboloide (2 b, 1 + |b|^2) / (1 - |b|^2), poi nel semispazio.
+    const double x = 2.0 * bx / oneMinusB2, y = 2.0 * by / oneMinusB2;
+    const double w = (2.0 - oneMinusB2) / oneMinusB2;
+    const double sw = w - y;
+    const QVector3D centre(float(x / sw), float(1.0 / sw), 0.0f);
+    const double k = 2.0 * (1.0 / sw) / oneMinusB2;   // il fattore conforme
+    const double half = std::max(1e-6, double(curvedOrthoHalfHeight()) * k);
+    // La camera: guarda lungo d = (0, -sin a, -cos a), l'alto dello schermo e'
+    // (0, cos a, -sin a), la destra x. In profondita' tutto cio' che la
+    // finestra puo' mostrare: il pavimento sotto il bordo alto sta a
+    // (altezza / sin a) lungo il raggio.
+    const double a = kHalfSpaceTilt * M_PI / 180.0;
+    const float ca = float(std::cos(a)), sa = float(std::sin(a));
+    QMatrix4x4 view(1.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, ca, -sa, 0.0f,
+                    0.0f, sa, ca, 0.0f,
+                    0.0f, 0.0f, 0.0f, 1.0f);
+    view.translate(-centre);
+    const float farPlane = float((double(centre.y()) + 4.0 * half + 1.0) / std::sin(a));
+    QMatrix4x4 proj;
+    proj.ortho(float(-half * aspect), float(half * aspect), float(-half), float(half), -farPlane, farPlane);
+    if (lookAt) *lookAt = QVector3D(float(bx), float(by), 0.0f);
+    if (scale) *scale = k;
+    return proj * view;
+}
+
 Space4::Matrix GLWidget::curvedViewer(const Space4::Matrix &camera) const
 {
     switch (curvedView()) {
@@ -6318,6 +6361,7 @@ Space4::Matrix GLWidget::curvedViewer(const Space4::Matrix &camera) const
     case CurvedView::Inside:
         return camera;
     case CurvedView::OutsideBall:
+    case CurvedView::HalfSpace:
         return Curved::transportedToCentre(curvedGeometry(), camera);
     case CurvedView::TwoBalls: {
         // Nella vista P' = G P: chi guarda e' l'orientamento trasportato, poi G^-1.
@@ -7077,6 +7121,9 @@ bool GLWidget::createLatticePipeline()
         "    if (ub.euclid.w > 0.5) return panoramaEyeClip(h.xyz, ub.proj, g_copy, g_pano);\n"
         "    if (ub.euclid.x > 0.5) return ub.proj * h;\n"
         "    if (ub.sphere.z > 0.5) return ub.proj * vec4(chartPoint(h.xyz), 1.0);\n"
+        // Il semispazio di H3 (params.w = 2): il punto omogeneo (x, 1, z, w - y),
+        // come le mesh (surface.vert, hyperbolicClip).
+        "    if (ub.params.w > 1.5) return ub.proj * vec4(h.x, 1.0, h.z, h.w - h.y);\n"
         "    if (ub.params.w > 0.5) return ub.proj * vec4(h.xyz, 1.0 + h.w);\n"
         "    if (ub.sphere.x < 0.5) return hyperbolicPerspectiveClip(ub.proj, h);\n"
         "    vec4 clip = ub.proj * vec4(h.xyz, 1.0);\n"
@@ -7176,7 +7223,7 @@ bool GLWidget::createLatticePipeline()
         "layout(location = 4) in float v_side;\n"
         "layout(location = 5) in vec4 v_panorama;\n"
         "layout(location = 0) out vec4 fragColor;\n")
-        + QString::fromLatin1(kLatticeUboBlock) + panoramaFragmentShaderCode() + QStringLiteral(
+        + QString::fromLatin1(kLatticeUboBlock) + panoramaFragmentShaderCode() + halfSpaceShaderCode() + QStringLiteral(
         "void main() {\n"
         // Il Panorama: la copia giusta per la cucitura dietro la camera.
         "    if (ub.euclid.w > 0.5 && panoramaWrongCopy(v_panorama)) discard;\n"
@@ -7194,6 +7241,10 @@ bool GLWidget::createLatticePipeline()
         "    } else if (ub.sphere.x > 0.5) {\n"
         "        c = (ub.params.w > 0.5) ? v_normal.z / max(length(v_normal.xyz), 1.0e-12)\n"
         "                                : v_normal.w / max(length(v_pos), 1.0e-6);\n"
+        // Il semispazio: la normale del modello contro l'asse di vista
+        // (halfSpaceViewCosine, halfSpaceShaderCode).
+        "    } else if (ub.params.w > 1.5) {\n"
+        "        c = halfSpaceViewCosine(ub.proj, v_pos, v_normal);\n"
         "    } else if (ub.params.w > 0.5) {\n"
         "        vec3 nm = v_normal.xyz - v_pos * (v_normal.w / (1.0 + sqrt(1.0 + dot(v_pos, v_pos))));\n"
         "        c = nm.z / max(length(nm), 1.0e-12);\n"
@@ -7351,7 +7402,8 @@ void GLWidget::prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const 
     u.params[0] = float(hyperbolicLatticeTubeRadius());   // in raggi, dallo spessore in unita' della scena
     u.params[1] = float(H3::honeycomb435EdgeLength());
     u.params[2] = m_objects.front()->lightIntensity;   // la luce dell'ambiente
-    u.params[3] = (projectionMode == Ortho4D) ? 1.0f : 0.0f;
+    // La vista da fuori: 1 la palla di Poincare', 2 il semispazio.
+    u.params[3] = (projectionMode == Ortho4D) ? 1.0f : hyperbolicHalfSpaceView() ? 2.0f : 0.0f;
     u.screen[0] = 0.5f * float(outputSize.width());
     u.screen[1] = 0.5f * float(outputSize.height());
     u.screen[2] = kLatticeMinPixelRadius;
@@ -8685,6 +8737,14 @@ bool GLWidget::viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const
         q.x = q.w >= 0.0 ? q.x - kS3ChartBallCentre : kS3ChartBallCentre - q.x;
         d = 1.0;
         break;
+    case CurvedView::HalfSpace: {
+        // (u, t, v) = (x, 1, z) / (w - y), halfSpaceProjection.
+        const double s = q.w - q.y;
+        if (!(s > 1e-300)) return false;
+        q = { q.x / s, 1.0 / s, q.z / s, 1.0 };
+        d = 1.0;
+        break;
+    }
     }
     const QVector4D clip = m_projection * QVector4D(float(q.x / d), float(q.y / d), float(q.z / d), 1.0f);
     if (!(clip.w() > 1e-6f)) return false;
@@ -8825,6 +8885,22 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
         moved = space.fromOutsideChart(b2);
         break;
     }
+    case CurvedView::HalfSpace: {
+        // NEL SEMISPAZIO sul piano dello schermo per il centro, nella carta
+        // (u, t, v): la destra e' u, l'alto (0, cos a, -sin a) (halfSpaceProjection);
+        // le unita' per NDC dalla lunghezza delle due righe della proiezione.
+        // Non sotto il pavimento, il bordo dello spazio.
+        const double s = p.w - p.y;
+        if (!(s > 1e-300)) return false;
+        const double a = kHalfSpaceTilt * M_PI / 180.0;
+        const double sx = ndcX / double(proj.row(0).toVector3D().length());
+        const double sy = ndcY / double(proj.row(1).toVector3D().length());
+        const double u = p.x / s + sx, t = 1.0 / s + sy * std::cos(a), v = p.z / s - sy * std::sin(a);
+        if (!(t > 1e-6)) return false;
+        const double b = t + (u * u + v * v) / t;
+        moved = { u / t, 0.5 * (b - 1.0 / t), v / t, 0.5 * (b + 1.0 / t) };
+        break;
+    }
     case CurvedView::Inside: {
         // La direzione dalla camera: x/(-z), y/(-z) sono cio' che la
         // prospettiva moltiplica per P00 e P11. La distanza resta: sinh (sin in
@@ -8887,7 +8963,19 @@ bool GLWidget::dragSceneOnScreen(float dx, float dy)
     case CurvedView::Inside:
         return panCurvedCamera(ndcX, ndcY);
     case CurvedView::OutsideBall:
-        return panCurvedOutsideView(ndcX, ndcY);
+        return panCurvedOutsideView(ndcX / double(proj(0, 0)), ndcY / double(proj(1, 1)));
+    case CurvedView::HalfSpace: {
+        // Il semispazio scorre con la vista Orthogonal da cui nasce
+        // (halfSpaceProjection): lo spostamento sullo schermo nella carta, sul
+        // piano verticale per il centro della finestra (l'alto dello schermo
+        // vi sale di cos a), riportato nella palla col fattore conforme.
+        double k = 1.0;
+        halfSpaceProjection(float(width()) / float(height()), nullptr, &k);
+        const double a = kHalfSpaceTilt * M_PI / 180.0;
+        const double sx = ndcX / double(proj.row(0).toVector3D().length());
+        const double sy = ndcY / double(proj.row(1).toVector3D().length()) / std::cos(a);
+        return panCurvedOutsideView(sx / k, sy / k);
+    }
     case CurvedView::TwoBalls:
         // La carta ortogonale scorre come una mappa (la camera non si vede).
         panSphericalChart(ndcX, ndcY);
@@ -8995,15 +9083,13 @@ bool GLWidget::panCurvedCamera(double ndcX, double ndcY)
 // profondita' non si vede, e la camera vi torna alla sua distanza dal centro,
 // cosi' la finestra resta grande uguale. L'orientamento portato nel centro
 // resta: la vista non gira.
-bool GLWidget::panCurvedOutsideView(double ndcX, double ndcY)
+bool GLWidget::panCurvedOutsideView(double sx, double sy)
 {
-    const QMatrix4x4 &proj = m_projection;
     const Curved::Space space = curvedGeometry();
     const H3::Matrix rc = Curved::transportedToCentre(space, curvedCamera());
     const H3::Vec3 b = space.toOutsideChart(curvedCamera() * Curved::Space::origin());
     const auto axis = [&](int c) { return H3::Vec3{ rc.m[0][c], rc.m[1][c], rc.m[2][c] }; };
     const H3::Vec3 e0 = axis(0), e1 = axis(1), e2 = axis(2);
-    const double sx = ndcX / double(proj(0, 0)), sy = ndcY / double(proj(1, 1));
     H3::Vec3 p{ b.x - e0.x * sx - e1.x * sy, b.y - e0.y * sx - e1.y * sy, b.z - e0.z * sx - e1.z * sy };
     const double pb = p.x * e2.x + p.y * e2.y + p.z * e2.z;
     const double disc = pb * pb - (p.x * p.x + p.y * p.y + p.z * p.z) + (b.x * b.x + b.y * b.y + b.z * b.z);
@@ -9763,6 +9849,48 @@ const QString &GLWidget::panoramaShaderCode()
         "    vec4 depth = panoramaDepthClip(proj, d);\n"
         "    return vec4(proj[0][0] * lonDrawn - proj[2][0], proj[1][1] * lat - proj[2][1],\n"
         "                depth.z / depth.w, 1.0);\n"
+        "}\n");
+    return code;
+}
+
+const QString &GLWidget::halfSpaceShaderCode()
+{
+    // Il semispazio superiore di Poincare' (CurvedView::HalfSpace, vedi
+    // glwidget.h): dal punto P dell'iperboloide, nel riferimento della palla,
+    // (u, t, v) = (x, 1, z) / (w - y). La proiezione (halfSpaceProjection, piu'
+    // la correzione del backend) e' ortogonale: la sua prima riga va lungo la
+    // destra dello schermo, la terza contro l'asse di vista (lo z del clip cala
+    // verso chi guarda, con ogni backend), e la seconda puo' cambiare segno
+    // (Vulkan): l'alto si ricava dalle altre due.
+    static const QString code = QStringLiteral(
+        "vec3 halfSpaceRight(mat4 proj) { return normalize(vec3(proj[0][0], proj[1][0], proj[2][0])); }\n"
+        "vec3 halfSpaceBack(mat4 proj) { return -normalize(vec3(proj[0][2], proj[1][2], proj[2][2])); }\n"
+        "vec3 halfSpaceUp(mat4 proj) { return cross(halfSpaceBack(proj), halfSpaceRight(proj)); }\n"
+        "vec3 halfSpacePoint(vec4 P) { return vec3(P.x, 1.0, P.z) / (P.w - P.y); }\n"
+        // Il differenziale della carta: un vettore tangente X in P. Conforme:
+        // l'immagine di una normale e' normale all'immagine della superficie.
+        "vec3 halfSpaceVector(vec4 P, vec4 X) {\n"
+        "    float s = P.w - P.y;\n"
+        "    return (vec3(X.x, 0.0, X.z) - vec3(P.x, 1.0, P.z) * ((X.w - X.y) / s)) / s;\n"
+        "}\n"
+        // La luce frontale sul modello: il coseno fra la normale nella carta e
+        // l'asse di vista. pos = P.xyz (w si ricava), normal la normale 4D.
+        "float halfSpaceViewCosine(mat4 proj, vec3 pos, vec4 normal) {\n"
+        "    vec4 P = vec4(pos, sqrt(1.0 + dot(pos, pos)));\n"
+        "    vec3 n = halfSpaceVector(P, normal);\n"
+        "    return dot(n, halfSpaceBack(proj)) / max(length(n), 1.0e-30);\n"
+        "}\n"
+        // Il ritorno: (u, t, v) -> P, con w - y = 1 / t e w + y = t + (u^2 + v^2) / t.
+        "vec4 halfSpaceToHyperboloid(vec3 h) {\n"
+        "    float a = 1.0 / h.y;\n"
+        "    float b = h.y + (h.x * h.x + h.z * h.z) / h.y;\n"
+        "    return vec4(h.x * a, 0.5 * (b - a), h.z * a, 0.5 * (a + b));\n"
+        "}\n"
+        // Un punto del pavimento (t = 0, il bordo dello spazio) e' una direzione
+        // del bordo della palla: la stereografica inversa.
+        "vec3 halfSpaceBoundaryDirection(vec2 uv) {\n"
+        "    float r2 = dot(uv, uv);\n"
+        "    return vec3(2.0 * uv.x, r2 - 1.0, 2.0 * uv.y) / (r2 + 1.0);\n"
         "}\n");
     return code;
 }
@@ -11503,7 +11631,8 @@ QString GLWidget::createFragmentShaderSource(SurfaceObject &o, const QString &cu
     // safePow (pow sicura per basi negative) è in common.glsl, iniettato qui sotto.
     // Il test delle copie del Panorama PRIMA di common.glsl: le sue macro
     // dFdx/dFdy leggono ubuf, che qui si dichiara dopo, nel template.
-    QString fullSource = header + "\n" + panoramaFragmentShaderCode() + commonCode + "\n" + fragmentTemplate;
+    QString fullSource = header + "\n" + panoramaFragmentShaderCode() + halfSpaceShaderCode() + commonCode + "\n"
+                         + fragmentTemplate;
 
     // DICHIARAZIONE FONDAMENTALE DELLA TEXTURE PER RHI. Emessa QUI, una volta
     // sola, prima di tutte le funzioni texture: e' una uniform di modulo e
