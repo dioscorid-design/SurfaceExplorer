@@ -1998,6 +1998,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("panorama")) {
+        runPanoramaScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("path-up")) {
         runPathUpScenarios();
         finish();
@@ -3877,6 +3882,7 @@ void ScenarioTest::run()
     runRollScenarios();
     runPoleNormalScenario();
     runErgosphereInsideScenario();
+    runPanoramaScenarios();
     runPathUpScenarios();
     runFlatPanScenarios();
     runDisabledLookScenarios();
@@ -6701,27 +6707,29 @@ void ScenarioTest::runImageCaptureScenarios()
         pressNew();
     }
 
-    // RAY MARCHING IN STEREOGRAFICA (raymarch_template.txt): i raggi li
-    // costruisce lo shader, con un angolo fisso di 45 gradi fino al
-    // 2026-11-20. Lo slider Fov non faceva niente, e un'immagine piu' larga
-    // della vista mostrava la vista intera invece della fascia del riquadro.
-    // Una sfera al centro: in stereografica il suo raggio a schermo e'
-    // tan(alfa/2) / tan(campo/4), quindi da 45 a 63 gradi la larghezza scala di
-    // tan(11.25) / tan(15.75) = 0.705, qualunque sia la sfera.
+    // RAY MARCHING NEL TERZO POSTO DI PROJECTION (raymarch_template.txt): i
+    // raggi li costruisce lo shader. Fino al 2026-12-09 era una lente
+    // stereografica (col campo dello slider dal 2026-11-20: prima fisso a 45
+    // gradi, e un'immagine piu' larga della vista mostrava la vista intera
+    // invece della fascia del riquadro); ora e' il PANORAMA 360 (decisione
+    // dell'utente), dove il campo e' sempre tutta la sfera: lo slider non
+    // cambia niente, e la sfera di raggio 1 a distanza 4 occupa 2 asin(1/4)
+    // radianti su 2 pi, cioe' asin(1/4) / pi della larghezza.
     if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) {
         gl->stopAllTimers();
         const float fov0 = gl->cameraFov();
-        gl->setProjectionMode(2);   // stereografica
+        gl->setProjectionMode(2);   // il terzo posto: sulle implicite il Panorama
         m_mw->applyCameraFov(45.0f);
         wait(300);
         const double w45 = spanFraction(gl->grabFramebuffer());
         m_mw->applyCameraFov(63.0f);
         wait(300);
         const double w63 = spanFraction(gl->grabFramebuffer());
-        const double expected = std::tan(qDegreesToRadians(45.0 / 4.0)) / std::tan(qDegreesToRadians(63.0 / 4.0));
-        check(w45 > 0.1 && std::abs(w63 / w45 - expected) < 0.03,
-              QStringLiteral("Ray Marching in stereografica: il Fov cambia l'inquadratura (larghezza della sfera da "
-                             "45 a 63 gradi: x%1, attesa x%2)").arg(w63 / w45, 0, 'f', 3).arg(expected, 0, 'f', 3));
+        const double expected = std::asin(0.25) / M_PI;
+        check(gl->panoramaView() && std::abs(w45 - expected) < 0.03 * expected + 0.002 && std::abs(w63 / w45 - 1.0) < 0.01,
+              QStringLiteral("Ray Marching nel Panorama: il Fov non cambia l'inquadratura (larghezza della sfera da "
+                             "45 a 63 gradi: x%1), la sfera occupa %2 della larghezza (attesa %3)")
+                  .arg(w63 / w45, 0, 'f', 3).arg(w45, 0, 'f', 4).arg(expected, 0, 'f', 4));
 
         // L'immagine 4:1 e' la fascia del riquadro: lo schermo ritagliato e
         // portato alla sua dimensione. La sfera, tagliata sopra e sotto dalla
@@ -6748,11 +6756,11 @@ void ScenarioTest::runImageCaptureScenarios()
                 }
             diff = double(sum) / (3.0 * double(c.width()) * double(c.height()));
         }
-        cap.save(m_outDir + QStringLiteral("/rm-stereo-capture.png"));
-        crop.save(m_outDir + QStringLiteral("/rm-stereo-band.png"));
+        cap.save(m_outDir + QStringLiteral("/rm-panorama-capture.png"));
+        crop.save(m_outDir + QStringLiteral("/rm-panorama-band.png"));
         const double fCap = cap.isNull() ? 0.0 : spanFraction(cap), fBand = spanFraction(crop);
         check(!cap.isNull() && diff < 6.0 && fBand > 0.05 && std::abs(fCap - fBand) < 0.03 * fBand + 0.004,
-              QStringLiteral("Ray Marching in stereografica, immagine 4:1: e' la fascia del riquadro (differenza media "
+              QStringLiteral("Ray Marching nel Panorama, immagine 4:1: e' la fascia del riquadro (differenza media "
                              "%1 per canale; larghezza della sfera %2 contro %3 nella fascia) %4")
                   .arg(diff, 0, 'f', 2).arg(fCap, 0, 'f', 3).arg(fBand, 0, 'f', 3).arg(e));
         m_mw->applyCameraFov(fov0);
@@ -7327,6 +7335,173 @@ void ScenarioTest::runErgosphereInsideScenario()
                              "(colonne con l'orizzonte %1 su 9, interrotte %2)").arg(columns).arg(gaps));
     }
 }
+
+// IL PANORAMA 360 (decisione dell'utente del 2026-12-09): sulle implicite il
+// terzo posto di Projection e' tutta la sfera delle direzioni attorno alla
+// camera, equirettangolare (GLWidget::panoramaShaderCode, panoramaView), al
+// posto della lente stereografica; sulle mesh resta la stereografica 4D. Una
+// sfera di raggio 1 a distanza 4 copre asin(1/4) radianti attorno alla sua
+// direzione, cioe' asin(1/4) * W / 2 pi pixel in ogni verso: davanti e' un
+// disco al centro, dietro si divide fra i bordi destro e sinistro, sotto e' una
+// fascia su tutta la larghezza in fondo. Il cielo (Sphere) segue: girando la
+// camera di 90 gradi sul posto tutto il panorama scorre di un quarto di
+// larghezza. Porting della sezione della 2.0 (dove l'alto della camera e' y):
+// qui la camera la mette setCameraPosAndDirection3D, che tiene l'alto su z, e
+// le viste sono quelle della 2.0 girate di 90 gradi attorno a x.
+void ScenarioTest::runPanoramaScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    Ui::MainWindow *ui = m_mw->ui;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Panorama 360: il terzo posto di Projection sulle implicite (tutta la sfera delle direzioni) =="));
+    if (!loadSurface(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) return;
+    gl->stopAllTimers();
+    // Sfera chiara su fondo nero: anche il lato in ombra (luce ambiente) si
+    // stacca dal fondo, e il contorno misurato e' quello vero.
+    gl->setColor(1.0f, 0.25f, 0.2f);
+    gl->setBackgroundColor(Qt::black);
+    wait(600);
+    const auto isBg = [](QRgb c) { return qRed(c) + qGreen(c) + qBlue(c) < 12; };
+    const auto look = [&](const QVector3D &pos, const QVector3D &target, const QString &file) {
+        gl->setCameraPosAndDirection3D(pos, target, 0.0f);
+        gl->update();
+        wait(500);
+        const QImage img = gl->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+        img.save(m_outDir + QStringLiteral("/%1.png").arg(file));
+        return img;
+    };
+    // Il riquadro dei pixel non di fondo fra le colonne x0 e x1 (esclusa).
+    const auto blob = [&](const QImage &img, int x0, int x1) {
+        QRect r;
+        for (int y = 0; y < img.height(); ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+            for (int x = x0; x < x1; ++x)
+                if (!isBg(line[x])) r = r.united(QRect(x, y, 1, 1));
+        }
+        return r;
+    };
+    const auto rectText = [](const QRect &r) {
+        return r.isEmpty() ? QStringLiteral("vuoto")
+                           : QStringLiteral("x %1..%2, y %3..%4").arg(r.left()).arg(r.right()).arg(r.top()).arg(r.bottom());
+    };
+
+    // IL TASTO: dopo Perspective viene il Panorama, lo slider FOV si spegne.
+    for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Perspective4D; ++k) m_mw->toggleProjection();
+    m_mw->toggleProjection();
+    wait(300);
+    {
+        const QString label = m_mw->m_btnProjection->text();
+        check(gl->projectionMode == GLWidget::PerspectiveWide4D && gl->panoramaView() && label == QLatin1String("Panorama")
+                  && !ui->fovSliderMain->isEnabled() && m_mw->m_btnProjection->toolTip().contains(QLatin1String("360")),
+              QStringLiteral("implicita: dopo Perspective il tasto dice Panorama (\"%1\"), lo slider FOV e' spento "
+                             "(acceso: %2), il tooltip lo spiega")
+                  .arg(label).arg(ui->fovSliderMain->isEnabled()));
+    }
+
+    // DAVANTI: un disco al centro, alto quanto largo.
+    const QImage ahead = look(QVector3D(0.0f, -4.0f, 0.0f), QVector3D(0.0f, 0.0f, 0.0f), QStringLiteral("panorama-ahead"));
+    const int W = ahead.width(), H = ahead.height();
+    const double rPx = std::asin(0.25) * W / (2.0 * M_PI);
+    const double tol = 0.04 * 2.0 * rPx + 4.0;
+    {
+        const QRect a = blob(ahead, 0, W);
+        const double cx = (a.left() + a.right() + 1) / 2.0, cy = (a.top() + a.bottom() + 1) / 2.0;
+        check(!a.isEmpty() && std::abs(cx - W / 2.0) < 4.0 && std::abs(cy - H / 2.0) < 4.0
+                  && std::abs(a.width() - 2.0 * rPx) < tol && std::abs(a.height() - 2.0 * rPx) < tol,
+              QStringLiteral("sfera davanti: un disco al centro largo e alto %1 pixel (%2 nella vista %3x%4)")
+                  .arg(2.0 * rPx, 0, 'f', 1).arg(rectText(a)).arg(W).arg(H));
+    }
+
+    // DIETRO: meta' disco al bordo sinistro e meta' al destro, niente in mezzo.
+    {
+        const QImage behind = look(QVector3D(0.0f, -4.0f, 0.0f), QVector3D(0.0f, -8.0f, 0.0f), QStringLiteral("panorama-behind"));
+        const QRect l = blob(behind, 0, W / 4), m = blob(behind, W / 4, W - W / 4), r = blob(behind, W - W / 4, W);
+        check(!l.isEmpty() && !r.isEmpty() && m.isEmpty() && l.left() == 0 && r.right() == W - 1
+                  && std::abs(l.width() - rPx) < tol && std::abs(r.width() - rPx) < tol
+                  && std::abs(l.height() - 2.0 * rPx) < tol && std::abs(r.height() - 2.0 * rPx) < tol,
+              QStringLiteral("sfera dietro la camera: divisa fra il bordo sinistro (%1) e il destro (%2), larghe %3 "
+                             "pixel, niente in mezzo (%4)")
+                  .arg(rectText(l), rectText(r)).arg(rPx, 0, 'f', 1).arg(rectText(m)));
+    }
+
+    // SOTTO: la sfera al nadir e' una fascia su tutta la larghezza in fondo,
+    // dalla latitudine -90 + asin(1/4) gradi in giu'; sopra niente.
+    {
+        const QImage below = look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(0.0f, 1.0f, 4.0f), QStringLiteral("panorama-below"));
+        const double pxPerRad = W / (2.0 * M_PI);
+        const int bandTop = int(std::ceil(H / 2.0 + (M_PI / 2.0 - std::asin(0.25)) * pxPerRad)) + 2;
+        const int bandBottom = std::min(H - 1, int(std::floor(H / 2.0 + M_PI / 2.0 * pxPerRad)) - 2);
+        const int above = int(H / 2.0 + M_PI / 3.0 * pxPerRad);   // latitudine -60
+        if (bandTop > bandBottom) {
+            m_lines.append(QStringLiteral("  (fascia del nadir fuori dalla vista %1x%2: verifica saltata)").arg(W).arg(H));
+        } else {
+            int bandMissing = 0, aboveFilled = 0, samples = 0;
+            const int y = (bandTop + bandBottom) / 2;
+            for (int x = 0; x < W; x += 8) {
+                ++samples;
+                if (isBg(below.pixel(x, y))) ++bandMissing;
+                if (!isBg(below.pixel(x, above))) ++aboveFilled;
+            }
+            check(bandMissing == 0 && aboveFilled == 0,
+                  QStringLiteral("sfera sotto la camera: fascia piena su tutta la larghezza alla riga %1 (vuoti %2 su %3), "
+                                 "niente alla latitudine -60, riga %4 (pieni %5)")
+                      .arg(y).arg(bandMissing).arg(samples).arg(above).arg(aboveFilled));
+        }
+    }
+
+    // IL CIELO: l'immagine 14.png su Sphere. La camera gira di 90 gradi sul
+    // posto, attorno al suo alto: la direzione che stava a un quarto della
+    // larghezza va al centro, e tutto il panorama (cielo e sfera) scorre di
+    // W / 4.
+    {
+        ui->radioBackground->click();
+        wait(200);
+        selectTexture(QStringLiteral("textures/Images/14.png"));
+        ui->radioBgSphere->click();
+        wait(300);
+        ui->radioSurface->click();
+        wait(200);
+        const bool skyOn = gl->isBackgroundTextureEnabled() && gl->backgroundSkyMode() == GLWidget::BgSphere;
+        const QImage sky0 = look(QVector3D(0.0f, -4.0f, 0.0f), QVector3D(0.0f, 0.0f, 0.0f), QStringLiteral("panorama-sky-ahead"));
+        const QImage sky90 = look(QVector3D(0.0f, -4.0f, 0.0f), QVector3D(-1.0f, -4.0f, 0.0f), QStringLiteral("panorama-sky-turned"));
+        const auto match = [&](int shift) {
+            int same = 0, all = 0;
+            for (int y = 4; y < H - 4; y += 6) {
+                for (int x = 0; x < W; x += 6) {
+                    const QRgb a = sky90.pixel(x, y), b = sky0.pixel(((x - shift) % W + W) % W, y);
+                    ++all;
+                    if (std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) < 30)
+                        ++same;
+                }
+            }
+            return all > 0 ? double(same) / all : 0.0;
+        };
+        const double shifted = match(W / 4), unshifted = match(0);
+        check(skyOn && shifted > 0.9 && unshifted < 0.6,
+              QStringLiteral("cielo Sphere nel Panorama: girata la camera di 90 gradi, il panorama scorre di un quarto "
+                             "(uguale spostato %1%, uguale fermo %2%)")
+                  .arg(100.0 * shifted, 0, 'f', 1).arg(100.0 * unshifted, 0, 'f', 1));
+    }
+
+    // FUORI DAL PANORAMA lo slider FOV torna acceso.
+    m_mw->toggleProjection();
+    wait(200);
+    check(gl->projectionMode == GLWidget::Ortho4D && !gl->panoramaView() && ui->fovSliderMain->isEnabled()
+              && m_mw->m_btnProjection->text() == QLatin1String("Orthogonal"),
+          QStringLiteral("dal Panorama a Orthogonal: lo slider FOV si riaccende (%1)").arg(ui->fovSliderMain->isEnabled()));
+
+    // SULLE MESH il terzo posto resta la stereografica 4D.
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json"))) {
+        for (int k = 0; k < 3 && gl->projectionMode != GLWidget::PerspectiveWide4D; ++k) m_mw->toggleProjection();
+        wait(300);
+        check(gl->projectionMode == GLWidget::PerspectiveWide4D && !gl->panoramaView()
+                  && m_mw->m_btnProjection->text() == QLatin1String("Stereographic") && ui->fovSliderMain->isEnabled(),
+              QStringLiteral("parametrica: il terzo posto resta Stereographic (\"%1\"), slider FOV acceso")
+                  .arg(m_mw->m_btnProjection->text()));
+    }
+    pressNew();
+}
+
 
 void ScenarioTest::runPoleNormalScenario()
 {

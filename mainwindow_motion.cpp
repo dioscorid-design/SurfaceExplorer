@@ -1118,14 +1118,27 @@ void MainWindow::updateProjectionButtonText()
     } else if (mode == 1) {
         txt = "Perspective";
     } else if (mode == 2) {
-        txt = "Stereographic";
+        // Il terzo posto: la stereografica 4D sulle superfici a mesh, il
+        // Panorama 360 sulle implicite (GLWidget::panoramaContext, decisione
+        // dell'utente del 2026-12-09).
+        txt = ui->glWidget->panoramaContext() ? "Panorama" : "Stereographic";
     }
 
     // Aggiorna il NUOVO tasto sulla status bar
     if (m_btnProjection) { m_btnProjection->setText(txt); }
 
-    // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init):
-    // in Ortho gli slider FOV si spengono.
+    // SULLE IMPLICITE il terzo posto e' il Panorama: il tooltip dice cos'e'.
+    // Altrove nessun tooltip, come prima.
+    if (m_btnProjection)
+        m_btnProjection->setToolTip(!ui->glWidget->panoramaContext() ? QString() : QStringLiteral(
+            "Projection of the surface. Perspective and Orthogonal: the camera's view. Panorama: the whole "
+            "sphere of directions around the camera, 360° across the width like a 360° photo: ahead in the "
+            "centre, behind at the left and right edges, up and down at the top and bottom. In Panorama the "
+            "field of view does not apply."));
+
+    // Chiamata a ogni cambio di proiezione (toggle, load preset/record, init).
+    // Nel Panorama il campo visivo non vale: lo slider FOV si spegne.
+    refreshFovControls();
 }
 
 

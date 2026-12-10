@@ -2186,7 +2186,9 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         }
         m_uboData.mathParams2.setW(pixelScaleMinusOne);
     }
-    m_uboData.projMode = projectionMode;
+    // Il terzo posto di Projection e' il Panorama sulle implicite (panoramaView):
+    // gli shader ricevono il suo valore, che non e' una proiezione salvata.
+    m_uboData.projMode = panoramaView() ? PanoramaShaderMode : projectionMode;
     m_uboData.renderMode = renderMode;
     m_uboData.lightingMode = is4DActive() ? m_lightingMode4D : 0;
     m_uboData.useSpecular = m_isSpecularEnabled ? 1 : 0;
@@ -2716,6 +2718,11 @@ void GLWidget::render(QRhiCommandBuffer *cb)
                     eyeFromNdc(1, 2) = -tanHalf * m_captureShift.y();
                 }
                 skyRay = viewRotInv * eyeFromNdc;
+                // PANORAMA (panoramaView): la direzione non e' lineare nel
+                // pixel, la calcola lo shader (bgBaseUV, panoramaShaderCode), che qui
+                // riceve la sola rotazione; la finestra della sfera viaggia in
+                // u_cameraPos4D (qui sotto).
+                if (panoramaView()) skyRay = viewRotInv;
                 skyRay(3, 3) = float(m_bgSkyMode);
                 const bool isImage = !m_bgIsScript && m_backgroundTexture
                                      && m_backgroundTexture->pixelSize().height() > 0;
@@ -2746,6 +2753,17 @@ void GLWidget::render(QRhiCommandBuffer *cb)
                 skyRay(1, 2) = win.w();
             }
             memcpy(bgUboData.mvpMatrix, skyRay.constData(), 64);
+            // LA FINESTRA DEL PANORAMA per il cielo: in u_cameraPos4D di questa
+            // copia, che lo sfondo non usava (la camera 4D e' della superficie;
+            // un campo nuovo toccherebbe SceneUBO): i radianti per unita' NDC in
+            // x e in y, e lo spostamento di una cattura (setCaptureShift), che il
+            // pixel toglie prima. x > 0 = Panorama. Si scrive SEMPRE: la copia
+            // arriva con la camera 4D vera.
+            bgUboData.cameraPos4D = QVector4D();
+            if (panoramaView() && m_bgSkyMode != BgFixed) {
+                const float ky = std::tan(effectiveCameraFov() * 0.5f * float(M_PI) / 180.0f);
+                bgUboData.cameraPos4D = QVector4D(ky * aspect, ky, m_captureShift.x(), m_captureShift.y());
+            }
 
             resourceUpdates->updateDynamicBuffer(m_bgUbo, 0, sizeof(UboData), &bgUboData);
         }
@@ -7155,9 +7173,51 @@ QVector4D GLWidget::captureViewWindow() const
 
 float GLWidget::effectiveCameraFov() const
 {
-    if (m_captureVerticalScale >= 0.9999f) return m_cameraFov;
-    const float halfRad = m_cameraFov * 0.5f * float(M_PI) / 180.0f;
+    // Nel Panorama il campo non e' quello dello slider: e' quello fittizio che
+    // porta la finestra della sfera (panoramaFov), scalato allo stesso modo.
+    const float fov = panoramaView() ? panoramaFov() : m_cameraFov;
+    if (m_captureVerticalScale >= 0.9999f) return fov;
+    const float halfRad = fov * 0.5f * float(M_PI) / 180.0f;
     return 2.0f * std::atan(std::tan(halfRad) * m_captureVerticalScale) * 180.0f / float(M_PI);
+}
+
+float GLWidget::panoramaFov() const
+{
+    // 360 gradi sulla larghezza della VISTA, non dell'immagine di una cattura
+    // (che ne mostra la parte sotto il riquadro guida): la mezza altezza vale
+    // pi * h / w radianti, e la prospettiva fittizia la porta come tangente
+    // del mezzo campo. Sotto i 180 gradi per ogni finestra non assurda (in
+    // verticale sul telefono, h / w = 2.2, sono 164).
+    const double w = std::max(1, width());
+    const double h = std::max(1, height());
+    return float(2.0 * std::atan(M_PI * h / w) * 180.0 / M_PI);
+}
+
+const QString &GLWidget::panoramaShaderCode()
+{
+    // Tutta la sfera delle direzioni attorno alla camera, equirettangolare come
+    // i panorami 360: il centro della vista e' la direzione in cui la camera
+    // guarda, la longitudine va sulla larghezza (sempre 360 gradi), la
+    // latitudine in altezza con la stessa scala angolare. Una finestra piu'
+    // larga di 2:1 taglia un poco i poli, una piu' stretta lascia il fondo
+    // sopra e sotto.
+    // IL PIXEL DIVENTA DUE ANGOLI linearmente: lon = ndc.x * kx, lat = ndc.y *
+    // ky, ndc gia' riportato al centro della vista (meno lo spostamento di una
+    // cattura). kx e ky, i radianti per unita' NDC, li porta la proiezione
+    // fittizia (panoramaFov): 1 / |P[0][0]| e 1 / |P[1][1]|. Oltre il giro
+    // (|lon| > pi) o oltre i poli (|lat| > pi/2) non c'e' direzione: li' il
+    // fondo. La direzione e' nel riferimento della camera (che guarda verso
+    // -Z, con Y in alto).
+    // Le costanti scritte qui: chi include questo pezzo non ha sempre PI.
+    static const QString code = QStringLiteral(
+        "bool panoramaOutside(vec2 lonLat) {\n"
+        "    return abs(lonLat.x) > 3.14159265 || abs(lonLat.y) > 1.57079633;\n"
+        "}\n"
+        "vec3 panoramaEyeDir(vec2 lonLat) {\n"
+        "    float c = cos(lonLat.y);\n"
+        "    return vec3(c * sin(lonLat.x), sin(lonLat.y), -c * cos(lonLat.x));\n"
+        "}\n");
+    return code;
 }
 
 QSize GLWidget::captureRenderSize(const QSize &out, float verticalScale) const
@@ -7666,7 +7726,7 @@ QString GLWidget::createImplicitFragmentShader()
     QString implicitLib = loadShaderSource(":/shaders/implicit.glsl");
 
     QString finalSource = "#version 450\n\n" + commonCode + "\n"
-                          + implicitLib + "\n" + templateSource;
+                          + panoramaShaderCode() + implicitLib + "\n" + templateSource;
 
     // Variabili iniettate, condivise tra superficie esterna e interna.
     QString injectedVars = "    float t = ubuf.u_time;\n"
@@ -7943,6 +8003,14 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
     // appare dritta), quindi l'alto dello schermo e l'alto del cielo (+Y del
     // mondo) si mappano entrambi su v = 1. Ricavato da cio' che si vede, non dal
     // backend: se lo sfondo fisso e' dritto, lo e' anche il cielo.
+    // PANORAMA (GLWidget::panoramaView, il terzo posto di Projection sulle
+    // implicite): il pixel diventa una longitudine e una latitudine, e la
+    // direzione e' quella di panoramaEyeDir (panoramaShaderCode, la stessa dei
+    // raggi del ray marching), girata con la rotazione della vista. La finestra
+    // della sfera arriva in u_cameraPos4D (radianti per unita' NDC, spostamento
+    // di una cattura; vedi render()); oltre i poli o il giro il colore di fondo.
+    // Per questo panoramaShaderCode sta PRIMA di questa funzione in entrambi i
+    // rami.
     const QString bgBaseUVFunc =
         "vec2 bgBaseUV() {\n"
         "    float _mode = ubuf.u_mvpMatrix[3][3];\n"
@@ -7952,7 +8020,14 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
         "        return vec2((_v.x - 0.5) * ubuf.u_mvpMatrix[0][0] + 0.5, _v.y);\n"
         "    }\n"
         "    vec2 _ndc = v_texCoord * 2.0 - 1.0;\n"
-        "    vec3 _d = normalize(mat3(ubuf.u_mvpMatrix) * vec3(_ndc, 1.0));\n"
+        "    vec3 _d;\n"
+        "    if (ubuf.u_cameraPos4D.x > 0.0) {\n"
+        "        vec2 _a = (_ndc - ubuf.u_cameraPos4D.zw) * ubuf.u_cameraPos4D.xy;\n"
+        "        if (panoramaOutside(_a)) discard;\n"
+        "        _d = mat3(ubuf.u_mvpMatrix) * panoramaEyeDir(_a);\n"
+        "    } else {\n"
+        "        _d = normalize(mat3(ubuf.u_mvpMatrix) * vec3(_ndc, 1.0));\n"
+        "    }\n"
         "    if (_mode > 2.5) {\n"
         "        vec3 _a = abs(_d);\n"
         "        vec2 _f;\n"
@@ -7978,6 +8053,7 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
                    + uboBlock +
                    "layout(location=0) in vec2 v_texCoord;\n"
                    "layout(location=0) out vec4 fragColor;\n"
+                   + panoramaShaderCode()
                    + bgBaseUVFunc +
                    "void main() {\n"
                    "  float rad = radians(ubuf.u_rotation);\n"
@@ -8158,7 +8234,7 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
                    "layout(location=0) in vec2 v_texCoord;\n"
                    "layout(location=0) out vec4 out_FragColor;\n"
                    "layout(binding=1) uniform sampler2D tex;\n"
-                   + uboBlock + "\n" + bgBaseUVFunc + "\n" + commonCode + "\n" + dynamicBody;
+                   + uboBlock + "\n" + panoramaShaderCode() + bgBaseUVFunc + "\n" + commonCode + "\n" + dynamicBody;
     }
 
     return fsSource;

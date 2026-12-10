@@ -224,6 +224,10 @@ public:
     static const int Ortho4D = 0;
     static const int Perspective4D = 1;
     static const int PerspectiveWide4D = 2;
+    // PANORAMA 360 (panoramaShaderCode): non e' un valore di projectionMode -- il terzo
+    // posto del tasto resta 2, e cosi' si salva -- ma quello che gli shader
+    // ricevono in u_projMode quando il terzo posto e' il Panorama (panoramaView).
+    static const int PanoramaShaderMode = 3;
 
     enum MoveDir {
         MoveForward, MoveBack, MoveLeft, MoveRight,
@@ -249,6 +253,28 @@ public:
 
     void setEngineMode(EngineMode mode);
     EngineMode getEngineMode() const { return m_engineMode; }
+    // IL TERZO POSTO DEL TASTO PROJECTION (decisione dell'utente, 2026-12-09):
+    // sulle superfici a mesh, che si possono sempre ruotare in 4D, la
+    // stereografica 4D; sulle IMPLICITE (3D e Cross Section), che restano in 3D
+    // e dove la stereografica 4D non avrebbe niente da proiettare, il PANORAMA
+    // 360 (panoramaShaderCode): tutta la sfera delle direzioni attorno alla
+    // camera.
+    // panoramaContext: qui il terzo posto e' il Panorama (la superficie in ray
+    // marching). panoramaSelected: ed e' scelto. panoramaView: e si disegna
+    // (non nella vista piatta 2D della texture).
+    bool panoramaContext() const { return m_engineMode == ModeImplicit; }
+    bool panoramaSelected() const { return projectionMode == PerspectiveWide4D && panoramaContext(); }
+    bool panoramaView() const { return panoramaSelected() && !m_isFlatView; }
+    // Il campo verticale (gradi) della prospettiva FITTIZIA che porta la
+    // finestra del Panorama agli shader: 360 gradi sulla larghezza della vista,
+    // la stessa scala in altezza, e tan(campo / 2) = i radianti della mezza
+    // altezza (panoramaShaderCode). Una cattura la scala come la prospettiva vera
+    // (effectiveCameraFov) e la sposta (setCaptureShift).
+    float panoramaFov() const;
+    // LA MAPPA DEL PANORAMA in GLSL (panoramaOutside, panoramaEyeDir): una sede
+    // sola, che il C++ mette in ogni shader che disegna il Panorama -- i raggi
+    // del ray marching e il cielo dello sfondo.
+    static const QString &panoramaShaderCode();
 
     // true se il campo implicito corrente e' a prodotto/mal condizionato (es. "Chain"):
     // con alpha<1 sparisce. Su TUTTE le piattaforme la UI disabilita lo slider e il

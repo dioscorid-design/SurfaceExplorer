@@ -24,7 +24,8 @@
 <p>Surface Explorer offers different projection methods to map geometry onto your screen. You can cycle through these modes using the dedicated button in the bottom status bar:</p>
             <ul>
                 <li><strong>Perspective:</strong> Standard 3D perspective projection with depth perception.</li>
-                <li><strong>Stereographic:</strong> A conformal projection that maps the geometry onto a sphere before projecting it onto the screen, producing a characteristic wide, curved distortion.</li>
+                <li><strong>Stereographic</strong> (parametric surfaces): A conformal projection that maps the geometry onto a sphere before projecting it onto the screen, producing a characteristic wide, curved distortion. It acts on the fourth coordinate, so it shows something new on 4D surfaces and on 3D surfaces turned in 4D.</li>
+                <li><strong>Panorama</strong> (implicit surfaces, 3D and Cross Section, in place of Stereographic): the whole sphere of directions around the camera, 360&deg; across the width, like a 360&deg; photo: what is ahead in the centre, what is behind at the left and right edges, up and down at the top and bottom. A background texture shaped as a Sphere appears whole, as the 360&deg; image it is, turning with the camera. The Fov slider is off: the whole sphere is always in view.</li>
                 <li><strong>Orthogonal:</strong> Flat, parallel projection without depth distortion. Ideal for technical visualization and exact proportional sizing.</li>
             </ul>
             <p><strong>Field of View (Fov slider):</strong> in the Renderer dock, from 20&deg; to 110&deg; (default 45&deg;), for whatever drives the camera. A wider angle helps when flying inside a surface along a camera path, where nearby walls loom much less at 60&ndash;70&deg;; in Orthogonal mode the slider acts as a zoom.</p>
