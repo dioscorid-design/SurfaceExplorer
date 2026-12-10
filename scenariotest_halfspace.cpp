@@ -10,6 +10,8 @@
 #include "glwidget.h"
 
 #include <QImage>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <cmath>
 
 void ScenarioTest::runHalfSpaceScenarios()
@@ -38,8 +40,21 @@ void ScenarioTest::runHalfSpaceScenarios()
     m_mw->startScene(Space::SpaceH3);
     m_mw->addShapeToScene(torusPath);
     wait(600);
+    // Una sfera in ray marching accanto al toro.
+    const QString rmPath = shapePath(QStringLiteral("surfaces/Implicit/3D/Sphere.json"));
+    if (!rmPath.isEmpty()) {
+        m_mw->addShapeToScene(rmPath);
+        wait(600);
+        m_mw->selectSceneObject(gl->objectCount() - 1);
+        gl->setObjectPosition(QVector3D(2.5f, 0.0f, 0.0f));
+        gl->setColor(0.2f, 0.4f, 1.0f);
+    }
     gl->stopAllTimers();
     m_mw->m_latticeCheck->setChecked(true);
+    m_mw->ui->radioBackground->click();
+    wait(200);
+    selectTexture(QStringLiteral("textures/Images/14.png"));
+    m_mw->ui->radioSurface->click();
     wait(300);
 
     gl->setProjectionMode(GLWidget::Ortho4D);
@@ -48,6 +63,27 @@ void ScenarioTest::runHalfSpaceScenarios()
     const QImage half = shot(QStringLiteral("halfspace-view"));
     check(gl->curvedView() == GLWidget::CurvedView::HalfSpace && !half.isNull(),
           QStringLiteral("scena H3 nel semispazio: la vista HalfSpace"));
+
+    // IL VOLUME: gas e stelle (Corona Glow and Stars, dal ramo Volumes), acceso
+    // dal suo codice: qui conta il disegno, i gesti della Library li prova
+    // scene-volume.
+    QString volumeCode;
+    for (const LibraryItem &it : m_mw->m_libraryManager.m_textures)
+        if (it.isVolume && it.name == QLatin1String("Corona Glow and Stars"))
+            volumeCode = it.textureCode.isEmpty() ? it.scriptCode : it.textureCode;
+    if (!volumeCode.isEmpty()) {
+        gl->setVolumeCode(volumeCode);
+        gl->setVolumeEnabled(true);
+        wait(300);
+        m_mw->ui->radioSurface->click();
+        wait(300);
+        gl->setProjectionMode(GLWidget::Ortho4D);
+        shot(QStringLiteral("halfspace-volume-ortho"));
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        shot(QStringLiteral("halfspace-volume-view"));
+        check(gl->volumeShown() && gl->volumeError().isEmpty(),
+              QStringLiteral("scena H3 nel semispazio col volume: si disegna e compila (%1)").arg(gl->volumeError()));
+    }
     gl->setProjectionMode(GLWidget::Perspective4D);
     m_mw->updateProjectionButtonText();
 }

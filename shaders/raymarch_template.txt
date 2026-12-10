@@ -94,7 +94,16 @@ const float H3_RM_REACH_OUTSIDE = 12.0;
 // in float (cosh(R) * sinh(s) supererebbe il float): il pixel resta vuoto.
 const float H3_RM_MAX_CENTRE = 40.0;
 
-bool  g_h3Outside;        // vista da fuori: u_projMode == 0
+bool  g_h3Outside;        // vista da fuori: u_projMode == 0 (palla) o 2 (semispazio)
+// IL SEMISPAZIO (u_projMode 2, GLWidget::hyperbolicHalfSpaceView): il pixel e'
+// la retta parallela (u0, t, vz + t cot a) della carta (u, t, v) = (x, 1, z) /
+// (w - y) (halfSpaceShaderCode), che scende verso il pavimento t = 0. Lungo di
+// lei la lunghezza iperbolica e' ds = |dH| / t = dt / (t sin a): da t = 1,
+// s = -ln(t) / sin a, cioe' t = exp(-s sin a). Il punto torna sull'iperboloide
+// (halfSpaceToHyperboloid), e da li' nella palla e nel centro dell'oggetto con
+// la stessa traslazione di Moebius della vista da fuori.
+bool  g_h3HalfSpace;
+float g_h3HsU0, g_h3HsVz, g_h3HsCot, g_h3HsSin;
 float g_h3Sigma;          // raggi di curvatura per unita' del modello
 mat3  g_h3ModelInv;       // inversa di mat3(u_mMatrix)
 float g_h3R, g_h3CoshR, g_h3SinhR;
@@ -144,13 +153,25 @@ vec3 h3RayAt(float t) {
         // la traslazione di Moebius che manda (0, 0, tanh(R/2)) in 0, scritta con
         // la differenza dal centro (nessuna cancellazione vicino al bordo):
         // ((1 - |c|^2) (b - c) - |b - c|^2 c) / (|b - c|^2 + (1 - |b|^2)(1 - |c|^2)).
-        float c = g_h3LineHalf;
-        float a = 0.5 * c * s;
-        float u = c * tanh(a);
-        float ch = cosh(a);
-        float oneMinusB2 = c * c / (ch * ch);
+        vec3 bk;
+        float oneMinusB2;
+        if (g_h3HalfSpace) {
+            // Il punto della retta del semispazio, sull'iperboloide, nella palla:
+            // b = P.xyz / (1 + P.w), 1 - |b|^2 = 2 / (1 + P.w).
+            float th = exp(-s * g_h3HsSin);
+            vec4 P = halfSpaceToHyperboloid(vec3(g_h3HsU0, th, g_h3HsVz + th * g_h3HsCot));
+            bk = transpose(mat3(ubuf.u_mvMatrix)) * (P.xyz / (1.0 + P.w));
+            oneMinusB2 = 2.0 / (1.0 + P.w);
+        } else {
+            float c = g_h3LineHalf;
+            float a = 0.5 * c * s;
+            float u = c * tanh(a);
+            float ch = cosh(a);
+            oneMinusB2 = c * c / (ch * ch);
+            bk = g_h3LineBase - u * g_h3LineDir;
+        }
         vec3 centre = vec3(0.0, 0.0, g_h3TanhHalfR);
-        vec3 dl = (g_h3LineBase - u * g_h3LineDir) - centre;
+        vec3 dl = bk - centre;
         float dl2 = dot(dl, dl);
         vec3 x = (g_h3Sech2HalfR * dl - dl2 * centre) / max(dl2 + oneMinusB2 * g_h3Sech2HalfR, 1.0e-30);
         float lx = length(x);
@@ -216,7 +237,11 @@ void h3ShadingVectors(vec3 p, vec3 n, out vec3 viewM, out vec3 mainM, out vec3 b
         float a = dot(u, w);
         vec3 up = u - a * w;
         vec4 X = a * radial + vec4(K * vec3(up.x, up.y, chR * up.z), shR * up.z);
-        cols[i] = g_h3Outside ? normalize(X.xyz - P.xyz * (X.w / (1.0 + P.w)))
+        // Nel semispazio il differenziale della sua carta, anche lei conforme,
+        // e le colonne sono negli assi del semispazio (come la vista e le luci,
+        // h3SetupRay).
+        cols[i] = g_h3HalfSpace ? normalize(halfSpaceVector(P, X))
+                : g_h3Outside ? normalize(X.xyz - P.xyz * (X.w / (1.0 + P.w)))
                               : X.xyz - dot(X.xyz, dHat) * (1.0 - 1.0 / P.w) * dHat;
     }
     // La normale vera negli assi del modello (sceneViewNormal prima della spinta).
@@ -227,7 +252,7 @@ void h3ShadingVectors(vec3 p, vec3 n, out vec3 viewM, out vec3 mainM, out vec3 b
     vec3 nTrue = normalize(transpose(M) * (nr * w + k * nt));
     vec3 axis = cross(nTrue, n);
     float c = dot(nTrue, n);
-    vec3 viewV = g_h3Outside ? vec3(0.0, 0.0, 1.0) : -dHat;
+    vec3 viewV = g_h3HalfSpace ? halfSpaceBack(ubuf.u_mvpMatrix) : g_h3Outside ? vec3(0.0, 0.0, 1.0) : -dHat;
     viewM = h3RotateTo(vec3(dot(cols[0], viewV), dot(cols[1], viewV), dot(cols[2], viewV)), axis, c);
     mainM = h3RotateTo(vec3(dot(cols[0], g_h3MainLight), dot(cols[1], g_h3MainLight), dot(cols[2], g_h3MainLight)), axis, c);
     backM = h3RotateTo(vec3(dot(cols[0], g_h3BackLight), dot(cols[1], g_h3BackLight), dot(cols[2], g_h3BackLight)), axis, c);
@@ -248,9 +273,17 @@ bool h3SetupRay(vec2 ndc, inout float tStart) {
     if (g_h3R > H3_RM_MAX_CENTRE) return false;
     g_h3CoshR = cosh(g_h3R);
     g_h3SinhR = sinh(g_h3R);
-    g_h3Outside = (ubuf.u_projMode == 0);
+    g_h3Outside = (ubuf.u_projMode == 0 || ubuf.u_projMode == 2);
+    g_h3HalfSpace = (ubuf.u_projMode == 2);
     g_h3MainLight = normalize(vec3(1.0, 1.5, 1.0));
     g_h3BackLight = normalize(vec3(-1.0, -0.5, -2.0));
+    if (g_h3HalfSpace) {
+        // Le luci della camera negli assi del semispazio.
+        mat3 eyeToHs = mat3(halfSpaceRight(ubuf.u_mvpMatrix), halfSpaceUp(ubuf.u_mvpMatrix),
+                            halfSpaceBack(ubuf.u_mvpMatrix));
+        g_h3MainLight = eyeToHs * g_h3MainLight;
+        g_h3BackLight = eyeToHs * g_h3BackLight;
+    }
     // La sfera del cubo di taglio, in raggi (con il margine dello smax di map()).
     // Un cubo enorme (i +/-1000 di default: superfici infinite) non limita nulla.
     vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);
@@ -284,6 +317,49 @@ bool h3SetupRay(vec2 ndc, inout float tStart) {
         tStart = max(tStart, sIn / g_h3Sigma);
         // Come in euclideo, non oltre 50 unita' del modello.
         g_h3TFar = min(50.0, sOut / g_h3Sigma);
+    } else if (g_h3HalfSpace) {
+        // La retta del pixel nel semispazio: il punto sul piano dello schermo
+        // (la proiezione agisce su (u, t, v, 1)) e la direzione di vista.
+        vec4 mid = invP * vec4(ndc, 0.0, 1.0);
+        vec3 h0 = mid.xyz / mid.w;
+        vec3 d = -halfSpaceBack(ubuf.u_mvpMatrix);
+        g_h3HsSin = -d.y;
+        if (g_h3HsSin < 1.0e-3) return false;
+        g_h3HsCot = d.z / d.y;
+        g_h3HsU0 = h0.x;
+        g_h3HsVz = h0.z - h0.y * g_h3HsCot;
+        g_h3TanhHalfR = tanh(0.5 * g_h3R);
+        float chh = cosh(0.5 * g_h3R);
+        g_h3Sech2HalfR = 1.0 / (chh * chh);
+        // Le palle di H3 nel semispazio sono palle euclidee: attorno al punto
+        // all'altezza t, di raggio rho, il centro a t cosh(rho) e il raggio
+        // t sinh(rho). L'intervallo della retta (in lambda, h0 + lambda d) nella
+        // palla della portata attorno al centro della scena (0, 1, 0), poi in
+        // quella dell'oggetto; in altezze, poi in s = -ln(t) / sin a.
+        float l0 = -1.0e30, l1 = 1.0e30;
+        vec3 q = h0 - vec3(0.0, cosh(H3_RM_REACH_OUTSIDE), 0.0);
+        float bq = dot(q, d);
+        float sr = sinh(H3_RM_REACH_OUTSIDE);
+        float disc = bq * bq - dot(q, q) + sr * sr;
+        if (disc <= 0.0) return false;
+        l0 = -bq - sqrt(disc);
+        l1 = -bq + sqrt(disc);
+        if (bounded) {
+            vec3 hc = halfSpacePoint(vec4(g_h3SinhR * K[2], g_h3CoshR));
+            vec3 qc = h0 - vec3(hc.x, hc.y * cosh(rhoB), hc.z);
+            float bc = dot(qc, d);
+            float rc = hc.y * sinh(rhoB);
+            float dc = bc * bc - dot(qc, qc) + rc * rc;
+            if (dc <= 0.0) return false;
+            l0 = max(l0, -bc - sqrt(dc));
+            l1 = min(l1, -bc + sqrt(dc));
+            if (l1 <= l0) return false;
+        }
+        float tTop = h0.y - l0 * g_h3HsSin, tBottom = h0.y - l1 * g_h3HsSin;
+        if (!(tBottom > 0.0)) tBottom = 1.0e-30;
+        if (!(tTop > tBottom)) return false;
+        tStart = -log(tTop) / g_h3HsSin / g_h3Sigma;
+        g_h3TFar = -log(tBottom) / g_h3HsSin / g_h3Sigma;
     } else {
         vec4 mid = invP * vec4(ndc, 0.0, 1.0);
         vec2 bxy = mid.xy / mid.w;
@@ -1382,8 +1458,10 @@ float hitDepth(vec3 pModel) {
     // hyperbolicClip): Klein in prospettiva, con la profondita' di
     // hyperbolicPerspectiveClip (common.glsl), la palla di Poincare'
     // (x / (1 + w)) nella vista da fuori.
+    // Il semispazio (u_projMode 2): il punto omogeneo (x, 1, z, w - y).
     vec4 P = h3Point(pModel);
-    vec4 clip = (ubuf.u_projMode == 0) ? ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w)
+    vec4 clip = (ubuf.u_projMode == 2) ? ubuf.u_mvpMatrix * vec4(P.x, 1.0, P.z, P.w - P.y)
+              : (ubuf.u_projMode == 0) ? ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w)
                                        : hyperbolicPerspectiveClip(ubuf.u_mvpMatrix, P);
 #elif defined(SPHERICAL)
     // In S3 come le mesh (surface.vert, sphericalClip): da dentro la

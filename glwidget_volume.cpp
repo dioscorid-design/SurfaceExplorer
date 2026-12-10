@@ -281,7 +281,24 @@ const char *kCurvedFunc =
 // (si tiene 1), nella stereografica al piu' 0.95 (3.2 + |q|), nelle palle al
 // piu' 1.62 (3.2 + rho / sqrt(1 - rho^2)), rho la distanza della colonna dal
 // centro della sua palla.
+// IL SEMISPAZIO DI H3 (VOL_HALFSPACE, GLWidget::hyperbolicHalfSpaceView): la
+// camera ortogonale e' inclinata sul pavimento, e le coordinate dell'occhio
+// non sono piu' quelle del modello. Colonne e fette restano nell'occhio (la
+// colonna q, la profondita' -z); il modello e' la carta del semispazio
+// (u, t, v) = (x, 1, z) / (w - y), che sceneFromEye (in curvo libera) porta
+// dall'occhio: la sua terza colonna e' l'asse di vista nella carta, e lungo la
+// colonna l'altezza e' t = a + sin(a) z, a quella del punto (q, 0). La colonna
+// va dall'infinito (in alto, verso chi guarda) al pavimento t = 0, il bordo.
+// Il gas di un tratto: la lunghezza vera e' dz / t, quella al centro della
+// scena (t = 1) dz: il minimo, come nella palla. Per le stelle la lunghezza
+// vera s = ln(t) / sin(a), crescente con z come nella palla.
 const char *kOutsideFunc =
+    "#ifdef VOL_HALFSPACE\n"
+    "vec3 vol_hsFromEye(vec3 e) { return (vu.sceneFromEye * vec4(e, 1.0)).xyz; }\n"
+    "vec3 vol_hsToEye(vec3 h) { return transpose(mat3(vu.sceneFromEye)) * (h - vu.sceneFromEye[3].xyz); }\n"
+    "float vol_hsSin() { return vu.sceneFromEye[2].y; }\n"
+    "float vol_hsA(vec2 q) { return vol_hsFromEye(vec3(q, 0.0)).y; }\n"
+    "#endif\n"
     "float vol_side(vec2 q) {\n"
     "#ifdef VOL_TWO_BALLS\n"
     "    return q.x < 0.0 ? -1.0 : 1.0;\n"
@@ -298,9 +315,23 @@ const char *kOutsideFunc =
     "    return r < 1.0 ? sqrt(1.0 - r * r) : -1.0;\n"
     "#endif\n"
     "}\n"
+    // Lo z (dell'occhio) della colonna nello spazio: da -h a h nelle palle;
+    // nel semispazio dal pavimento (un soffio sopra) in su.
+    "vec2 vol_columnSpan(vec2 q) {\n"
+    "#ifdef VOL_HALFSPACE\n"
+    "    return vec2((1.0e-5 - vol_hsA(q)) / vol_hsSin(), 1.0e30);\n"
+    "#else\n"
+    "    float h = vol_halfChord(q);\n"
+    "    return vec2(-h, h);\n"
+    "#endif\n"
+    "}\n"
     // Dal modello al punto dello spazio, nel riferimento di chi guarda, e ritorno.
     "vec4 vol_fromModel(vec3 m) {\n"
-    "#ifdef VOL_TWO_BALLS\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    vec3 h = vol_hsFromEye(m);\n"
+    "    h.y = max(h.y, 1.0e-6);\n"
+    "    return halfSpaceToHyperboloid(h);\n"
+    "#elif defined(VOL_TWO_BALLS)\n"
     "    float s = vol_side(m.xy);\n"
     "    vec3 x = vec3(s < 0.0 ? m.x + VOL_BALL_C : VOL_BALL_C - m.x, m.yz);\n"
     "    float w = sqrt(max(1.0 - dot(x, x), 0.0));\n"
@@ -314,7 +345,9 @@ const char *kOutsideFunc =
     "#endif\n"
     "}\n"
     "vec3 vol_toModel(vec4 E) {\n"
-    "#ifdef VOL_TWO_BALLS\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    return vol_hsToEye(halfSpacePoint(E));\n"
+    "#elif defined(VOL_TWO_BALLS)\n"
     "    return E.w >= 0.0 ? vec3(E.x - VOL_BALL_C, E.yz) : vec3(VOL_BALL_C - E.x, E.yz);\n"
     "#else\n"
     "    return E.xyz / max(1.0 + E.w, 1.0e-6);\n"
@@ -323,7 +356,9 @@ const char *kOutsideFunc =
     // I raggi per unita' del modello in m, nella direzione che allunga di
     // piu': la grandezza delle celle (footprint) e delle stelle.
     "float vol_stretch(vec3 m) {\n"
-    "#ifdef VOL_TWO_BALLS\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    return 1.0 / max(vol_hsFromEye(m).y, 1.0e-6);\n"
+    "#elif defined(VOL_TWO_BALLS)\n"
     "    return 1.0 / max(abs(vol_fromModel(m).w), 1.0e-3);\n"
     "#elif defined(VOL_SPHERICAL)\n"
     "    return 2.0 / (1.0 + dot(m, m));\n"
@@ -333,7 +368,19 @@ const char *kOutsideFunc =
     "}\n"
     // Il gas di un tratto della colonna, dalla profondita' lo a hi, in raggi.
     "float vol_columnLength(vec2 q, float lo, float hi) {\n"
-    "#ifdef VOL_TWO_BALLS\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    // Le profondita' lo, hi: t = a - sin(a) d; sopra t = 1 la lunghezza vera,
+    // sotto quella del centro.
+    "    float sa = vol_hsSin(), a = vol_hsA(q);\n"
+    "    float dc = (a - 1.0) / sa;\n"
+    "    float len = 0.0;\n"
+    "    if (lo < dc) {\n"
+    "        float h1 = min(hi, dc);\n"
+    "        len += (log(max(a - sa * lo, 1.0e-30)) - log(max(a - sa * h1, 1.0e-30))) / sa;\n"
+    "    }\n"
+    "    if (hi > dc) len += hi - max(lo, dc);\n"
+    "    return len;\n"
+    "#elif defined(VOL_TWO_BALLS)\n"
     "    return hi - lo;\n"
     "#elif defined(VOL_SPHERICAL)\n"
     "    float k = sqrt(1.0 + dot(q, q));\n"
@@ -343,7 +390,10 @@ const char *kOutsideFunc =
     "#endif\n"
     "}\n"
     "float vol_columnZ(vec2 q, float s) {\n"
-    "#ifdef VOL_TWO_BALLS\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    float sa = vol_hsSin();\n"
+    "    return (exp(clamp(sa * s, -80.0, 80.0)) - vol_hsA(q)) / sa;\n"
+    "#elif defined(VOL_TWO_BALLS)\n"
     "    float h = vol_halfChord(q);\n"
     "    return h * sin(clamp(s / h, -0.5 * VOL_PI, 0.5 * VOL_PI));\n"
     "#elif defined(VOL_SPHERICAL)\n"
@@ -356,7 +406,10 @@ const char *kOutsideFunc =
     "}\n"
     // L'inversa (in H3 atanh coi logaritmi: HLSL non l'ha).
     "float vol_columnS(vec2 q, float z) {\n"
-    "#ifdef VOL_TWO_BALLS\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    float sa = vol_hsSin();\n"
+    "    return log(max(vol_hsA(q) + sa * z, 1.0e-30)) / sa;\n"
+    "#elif defined(VOL_TWO_BALLS)\n"
     "    float h = vol_halfChord(q);\n"
     "    return h * asin(clamp(z / h, -1.0, 1.0));\n"
     "#elif defined(VOL_SPHERICAL)\n"
@@ -369,7 +422,9 @@ const char *kOutsideFunc =
     "#endif\n"
     "}\n"
     "float vol_columnBend(vec2 q) {\n"
-    "#ifdef VOL_TWO_BALLS\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    return 1.0;\n"
+    "#elif defined(VOL_TWO_BALLS)\n"
     "    float r = vol_columnRho(q);\n"
     "    return 1.7 * (3.2 + r / max(sqrt(max(1.0 - r * r, 0.0)), 1.0e-3));\n"
     "#elif defined(VOL_SPHERICAL)\n"
@@ -553,14 +608,14 @@ const char *kOutsideComputeMain =
     "    vec3 a, dir;\n"
     "    vol_eyeRay(uv, a, dir);\n"
     "    vec2 q = a.xy;\n"
-    "    float h = vol_halfChord(q);\n"
+    "    vec2 span = vol_columnSpan(q);\n"
     "    vec3 acc = vec3(0.0);\n"
     "    float T = 1.0;\n"
     "    float z0 = vol_depthAt(0.0);\n"
     "    for (int k = 0; k < g.z; ++k) {\n"
     "        float z1 = vol_depthAt(float(k + 1));\n"
-    "        float lo = max(z0, -h);\n"
-    "        float hi = min(z1, h);\n"
+    "        float lo = max(z0, -span.y);\n"
+    "        float hi = min(z1, -span.x);\n"
     "        if (hi > lo) {\n"
     "            float stretch = vol_stretch(vec3(q, -0.5 * (lo + hi))) * vu.curved.x;\n"
     "            float len = vol_columnLength(q, lo, hi) * vu.curved.x;\n"
@@ -881,6 +936,15 @@ const char *kCompositeMain =
     // piu' 240 corde). In H3 solo dove le celle sono almeno un pixel
     // (1 - |m|^2 > 2 curved.x pix): oltre, le stelle sono sfumate (res).
     "vec3 vol_starsOutside(vec2 uv, vec2 q, float zOpaque) {\n"
+    "#ifdef VOL_HALFSPACE\n"
+    // Nel semispazio dalla portata (t = e^12, 12 raggi sopra il centro) al
+    // pavimento dove le celle sono di un pixel (t = curved.x pix), o all'opaco.
+    "    float hsA = vol_hsA(q), hsS = vol_hsSin();\n"
+    "    float zBottom = (max(vu.curved.x * vu.extra.y, 1.0e-6) - hsA) / hsS;\n"
+    "    float zv = (1.6e5 - hsA) / hsS;\n"
+    "    float lam = vol_stretch(vec3(q, clamp(-zOpaque, zBottom, zv)));\n"
+    "    float zFar = max(zBottom, -(zOpaque + 0.2 / (lam * vu.curved.x)));\n"
+    "#else\n"
     "    float h = vol_halfChord(q);\n"
     "    if (h <= 0.0) return vec3(0.0);\n"
     "#ifdef VOL_SPHERICAL\n"
@@ -893,6 +957,7 @@ const char *kCompositeMain =
     "#endif\n"
     "    float lam = vol_stretch(vec3(q, -clamp(zOpaque, -h, h)));\n"
     "    float zFar = -min(zv, zOpaque + 0.2 / (lam * vu.curved.x));\n"
+    "#endif\n"
     "    if (zv <= zFar) return vec3(0.0);\n"
     "    float s0 = vol_columnS(q, zv);\n"
     "    float sEnd = vol_columnS(q, zFar);\n"
@@ -1082,12 +1147,14 @@ QString GLWidget::volumeSource(bool compute, const QString &userCode) const
     if (m_spherical) src += QStringLiteral("#define VOL_SPHERICAL 1\n");
     if (outside) src += QStringLiteral("#define VOL_OUTSIDE 1\n");
     if (outside && sphericalChartView()) src += QStringLiteral("#define VOL_TWO_BALLS 1\n");
+    if (outside && hyperbolicHalfSpaceView()) src += QStringLiteral("#define VOL_HALFSPACE 1\n");
     if (compute) {
         src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
     }
     src += QString::fromLatin1(kUboBlock);
     if (compute) src += QStringLiteral("layout(binding = 1, rgba16f) uniform writeonly highp image3D froxels;\n");
     src += panoramaShaderCode();
+    src += halfSpaceShaderCode();
     src += QString::fromLatin1(kRayFunc);
     if (curved) src += QString::fromLatin1(kCurvedFunc);
     if (outside) {
@@ -1403,12 +1470,24 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     // (effectiveCameraFov, panoramaFov): lato di una colonna e di un pixel come
     // in prospettiva.
     const bool panorama = panoramaView();
-    const float orthoHalfH = std::abs(m_projection(1, 1)) > 1e-12f ? 1.0f / std::abs(m_projection(1, 1)) : 1.0f;
+    // NEL SEMISPAZIO DI H3 (VOL_HALFSPACE) la proiezione e' l'ortogonale per la
+    // vista inclinata (halfSpaceProjection, con lo spostamento di una cattura):
+    // al volume l'ortogonale da sola, nell'occhio, e la vista va in
+    // sceneFromEye, dall'occhio alla carta (kOutsideFunc).
+    const bool halfSpace = outside && hyperbolicHalfSpaceView();
+    const QMatrix4x4 hsView = halfSpace ? halfSpaceView() : QMatrix4x4();
+    const QMatrix4x4 eyeProj = halfSpace ? m_projection * hsView.inverted() : m_projection;
+    const float orthoHalfH = std::abs(eyeProj(1, 1)) > 1e-12f ? 1.0f / std::abs(eyeProj(1, 1)) : 1.0f;
 
     VolumeUbo u;
     std::memset(&u, 0, sizeof(u));
-    std::memcpy(u.sceneFromEye, sceneFromEye.constData(), sizeof(u.sceneFromEye));
-    const QMatrix4x4 invProj = m_projection.inverted();
+    if (halfSpace) {
+        const QMatrix4x4 eyeToChart = hsView.inverted();
+        std::memcpy(u.sceneFromEye, eyeToChart.constData(), sizeof(u.sceneFromEye));
+    } else {
+        std::memcpy(u.sceneFromEye, sceneFromEye.constData(), sizeof(u.sceneFromEye));
+    }
+    const QMatrix4x4 invProj = eyeProj.inverted();
     std::memcpy(u.invProj, invProj.constData(), sizeof(u.invProj));
     u.grid[0] = float(m_vol.gridSize.width());
     u.grid[1] = float(m_vol.gridSize.height());
@@ -1419,9 +1498,9 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.range[2] = ortho ? 0.0f : std::log(farZ / nearZ);
     u.range[3] = 1.0f / m_vol.scale;
     if (outside) {
-        const float far = std::abs(m_projection(2, 2)) > 1e-12f ? 1.0f / std::abs(m_projection(2, 2)) : 1.0f;
-        u.range[0] = stereographic ? -std::atan(far) : -1.0f;
-        u.range[1] = stereographic ? std::atan(far) : 1.0f;
+        const float far = std::abs(eyeProj(2, 2)) > 1e-12f ? 1.0f / std::abs(eyeProj(2, 2)) : 1.0f;
+        u.range[0] = stereographic ? -std::atan(far) : halfSpace ? -far : -1.0f;
+        u.range[1] = stereographic ? std::atan(far) : halfSpace ? far : 1.0f;
     }
     u.view[0] = float(outputSize.width());
     u.view[1] = float(outputSize.height());

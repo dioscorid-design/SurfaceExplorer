@@ -2425,6 +2425,24 @@ void GLWidget::render(QRhiCommandBuffer *cb)
                     skyRay(0, 3) = curvedOrthoHalfHeight();
                     skyRay(2, 3) = aspect;
                 }
+                // IL SEMISPAZIO (hyperbolicHalfSpaceView): il cielo e' il
+                // pavimento t = 0, il bordo dello spazio. Il raggio parallelo del
+                // pixel parte dal piano dello schermo per il centro della finestra
+                // (halfSpaceWindow), (A + ex, ., .) con ex, ey il pixel per la
+                // mezza altezza, e scende lungo la vista fino al pavimento, che
+                // tocca in u = A + ex, v = -(B + ey) / sin a, B = t del centro per
+                // cos a: lo shader ne fa la direzione del bordo della palla
+                // (halfSpaceBoundaryDirection). Qui la mezza altezza col segno
+                // meno in (0,3) (il segnale), A e B nella riga 3 (meno lo
+                // spostamento di una cattura) e sin a in (3,2).
+                if (hyperbolicHalfSpaceView()) {
+                    const HalfSpaceWindow win = halfSpaceWindow();
+                    const double a = kHalfSpaceTilt * M_PI / 180.0;
+                    skyRay(0, 3) = -float(win.half);
+                    skyRay(3, 0) = float(double(win.centre.x()) - m_captureShift.x() * win.half * aspect);
+                    skyRay(3, 1) = float(double(win.centre.y()) * std::cos(a) - m_captureShift.y() * win.half);
+                    skyRay(3, 2) = float(std::sin(a));
+                }
                 skyRay(3, 3) = float(effectiveBackgroundSkyMode());
                 const bool isImage = !m_bgIsScript && m_backgroundTexture
                                      && m_backgroundTexture->pixelSize().height() > 0;
@@ -2452,7 +2470,9 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             // confronta con questo shader (hyperbolic-test).
             // Nella vista da fuori l'osservatore e' il centro, e la riga 3 porta
             // invece lo spostamento laterale della camera euclidea.
-            if (hyperbolicOutsideView() && !m_isFlatView) {
+            if (hyperbolicHalfSpaceView() && !m_isFlatView) {
+                // gia' scritta sopra (il pavimento)
+            } else if (hyperbolicOutsideView() && !m_isFlatView) {
                 // Col riquadro spostato (setCaptureShift) il pixel e' il punto
                 // della palla di ndc - spostamento: la finestra si sposta con lui.
                 const QVector2D q = curvedOutsideOffset()
@@ -6314,7 +6334,7 @@ QVector2D GLWidget::curvedOutsideOffset() const
     return QVector2D(float(qx), float(qy));
 }
 
-QMatrix4x4 GLWidget::halfSpaceProjection(float aspect, QVector3D *lookAt, double *scale) const
+GLWidget::HalfSpaceWindow GLWidget::halfSpaceWindow() const
 {
     // Il punto della palla sotto il centro della finestra della vista
     // Orthogonal, sul piano dello schermo per il centro della palla (z = 0),
@@ -6332,26 +6352,38 @@ QMatrix4x4 GLWidget::halfSpaceProjection(float aspect, QVector3D *lookAt, double
     const double x = 2.0 * bx / oneMinusB2, y = 2.0 * by / oneMinusB2;
     const double w = (2.0 - oneMinusB2) / oneMinusB2;
     const double sw = w - y;
-    const QVector3D centre(float(x / sw), float(1.0 / sw), 0.0f);
-    const double k = 2.0 * (1.0 / sw) / oneMinusB2;   // il fattore conforme
-    const double half = std::max(1e-6, double(curvedOrthoHalfHeight()) * k);
+    HalfSpaceWindow win;
+    win.centre = QVector3D(float(x / sw), float(1.0 / sw), 0.0f);
+    win.scale = 2.0 * (1.0 / sw) / oneMinusB2;   // il fattore conforme
+    win.half = std::max(1e-6, double(curvedOrthoHalfHeight()) * win.scale);
+    return win;
+}
+
+QMatrix4x4 GLWidget::halfSpaceView() const
+{
     // La camera: guarda lungo d = (0, -sin a, -cos a), l'alto dello schermo e'
-    // (0, cos a, -sin a), la destra x. In profondita' tutto cio' che la
-    // finestra puo' mostrare: il pavimento sotto il bordo alto sta a
-    // (altezza / sin a) lungo il raggio.
+    // (0, cos a, -sin a), la destra x, centrata nel centro della finestra.
     const double a = kHalfSpaceTilt * M_PI / 180.0;
     const float ca = float(std::cos(a)), sa = float(std::sin(a));
     QMatrix4x4 view(1.0f, 0.0f, 0.0f, 0.0f,
                     0.0f, ca, -sa, 0.0f,
                     0.0f, sa, ca, 0.0f,
                     0.0f, 0.0f, 0.0f, 1.0f);
-    view.translate(-centre);
-    const float farPlane = float((double(centre.y()) + 4.0 * half + 1.0) / std::sin(a));
+    view.translate(-halfSpaceWindow().centre);
+    return view;
+}
+
+QMatrix4x4 GLWidget::halfSpaceProjection(float aspect) const
+{
+    // In profondita' tutto cio' che la finestra puo' mostrare: il pavimento
+    // sotto il bordo alto sta a (altezza / sin a) lungo il raggio.
+    const HalfSpaceWindow win = halfSpaceWindow();
+    const double a = kHalfSpaceTilt * M_PI / 180.0;
+    const float farPlane = float((double(win.centre.y()) + 4.0 * win.half + 1.0) / std::sin(a));
     QMatrix4x4 proj;
-    proj.ortho(float(-half * aspect), float(half * aspect), float(-half), float(half), -farPlane, farPlane);
-    if (lookAt) *lookAt = QVector3D(float(bx), float(by), 0.0f);
-    if (scale) *scale = k;
-    return proj * view;
+    proj.ortho(float(-win.half * aspect), float(win.half * aspect), float(-win.half), float(win.half),
+               -farPlane, farPlane);
+    return proj * halfSpaceView();
 }
 
 Space4::Matrix GLWidget::curvedViewer(const Space4::Matrix &camera) const
@@ -8969,8 +9001,7 @@ bool GLWidget::dragSceneOnScreen(float dx, float dy)
         // (halfSpaceProjection): lo spostamento sullo schermo nella carta, sul
         // piano verticale per il centro della finestra (l'alto dello schermo
         // vi sale di cos a), riportato nella palla col fattore conforme.
-        double k = 1.0;
-        halfSpaceProjection(float(width()) / float(height()), nullptr, &k);
+        const double k = halfSpaceWindow().scale;
         const double a = kHalfSpaceTilt * M_PI / 180.0;
         const double sx = ndcX / double(proj.row(0).toVector3D().length());
         const double sy = ndcY / double(proj.row(1).toVector3D().length()) / std::cos(a);
@@ -10554,7 +10585,7 @@ QString GLWidget::createImplicitFragmentShader(SurfaceObject &o, int splitPass)
                                : sphericalObject(o) ? QStringLiteral("#define SPHERICAL\n")
                                                     : QString();
     QString finalSource = "#version 450\n" + splitDefine + curvedDefine + "\n" + commonCode + "\n"
-                          + panoramaShaderCode() + implicitLib + "\n" + templateSource;
+                          + panoramaShaderCode() + halfSpaceShaderCode() + implicitLib + "\n" + templateSource;
 
     // Variabili iniettate, condivise tra superficie esterna e interna.
     QString injectedVars = "    float t = ubuf.u_time;\n"
@@ -10874,6 +10905,13 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
         "    }\n"
         "    vec2 _ndc = v_texCoord * 2.0 - 1.0;\n"
         "#ifdef HYPERBOLIC_SKY\n"
+        // Il semispazio: il pavimento sotto il pixel (render(), skyRay).
+        "    if (ubuf.u_mvpMatrix[3][0] < 0.0) {\n"
+        "        vec2 _e = vec2(_ndc.x * ubuf.u_mvpMatrix[3][2], _ndc.y) * -ubuf.u_mvpMatrix[3][0];\n"
+        "        vec2 _uv = vec2(ubuf.u_mvpMatrix[0][3] + _e.x, -(ubuf.u_mvpMatrix[1][3] + _e.y) / ubuf.u_mvpMatrix[2][3]);\n"
+        "        vec3 _x = normalize(mat3(ubuf.u_mvpMatrix) * halfSpaceBoundaryDirection(_uv));\n"
+        "        return vec2(atan(_x.x, -_x.z) * 0.15915494 + 0.5, asin(clamp(_x.y, -1.0, 1.0)) * 0.31830989 + 0.5);\n"
+        "    }\n"
         "    if (ubuf.u_mvpMatrix[3][0] > 0.0) {\n"
         "        vec2 _k = vec2(_ndc.x * ubuf.u_mvpMatrix[3][2], _ndc.y) * ubuf.u_mvpMatrix[3][0]\n"
         "                + vec2(ubuf.u_mvpMatrix[0][3], ubuf.u_mvpMatrix[1][3]);\n"
@@ -10917,7 +10955,7 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
                    + uboBlock +
                    "layout(location=0) in vec2 v_texCoord;\n"
                    "layout(location=0) out vec4 fragColor;\n"
-                   + panoramaShaderCode()
+                   + panoramaShaderCode() + halfSpaceShaderCode()
                    + bgBaseUVFunc +
                    "void main() {\n"
                    "  float rad = radians(ubuf.u_rotation);\n"
@@ -11098,7 +11136,7 @@ QString GLWidget::createBackgroundFragmentShader(bool isTextureMode, const QStri
                    "layout(location=0) in vec2 v_texCoord;\n"
                    "layout(location=0) out vec4 out_FragColor;\n"
                    "layout(binding=1) uniform sampler2D tex;\n"
-                   + uboBlock + "\n" + panoramaShaderCode() + bgBaseUVFunc + "\n" + commonCode + "\n" + dynamicBody;
+                   + uboBlock + "\n" + panoramaShaderCode() + halfSpaceShaderCode() + bgBaseUVFunc + "\n" + commonCode + "\n" + dynamicBody;
     }
     // Scena H3: il cielo dell'ortogonale (bgBaseUV). Fuori da H3 lo
     // sfondo compila esattamente come prima.

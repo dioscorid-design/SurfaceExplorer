@@ -1788,10 +1788,19 @@ public:
     // una vista all'altra cio' che sta al centro resta al centro, grande
     // uguale in larghezza (in altezza lo scorcio del pavimento).
     static constexpr double kHalfSpaceTilt = 40.0;   // gradi sotto l'orizzontale
+    // La finestra: il punto del semispazio al centro (sul piano verticale
+    // v = 0), la mezza altezza, il fattore conforme li' (per i gesti).
+    struct HalfSpaceWindow {
+        QVector3D centre;
+        double half = 1.0;
+        double scale = 2.0;
+    };
+    HalfSpaceWindow halfSpaceWindow() const;
     // La proiezione intera (ortogonale per la vista inclinata): agisce sul
-    // punto omogeneo (x, 1, z, w - y). Il punto della palla al centro della
-    // finestra (b) e il fattore conforme li', per i gesti.
-    QMatrix4x4 halfSpaceProjection(float aspect, QVector3D *lookAt = nullptr, double *scale = nullptr) const;
+    // punto omogeneo (x, 1, z, w - y). La vista inclinata da sola, dalla carta
+    // all'occhio (il volume lavora nell'occhio).
+    QMatrix4x4 halfSpaceProjection(float aspect) const;
+    QMatrix4x4 halfSpaceView() const;
     // LA MAPPA DEL SEMISPAZIO in GLSL, una sede sola (come panoramaShaderCode),
     // per chi la disegna: mesh (la luce), reticolo, ray marching, volume, cielo.
     static const QString &halfSpaceShaderCode();
