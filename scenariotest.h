@@ -320,6 +320,12 @@ private:
     // Il Panorama 360, terzo posto di Projection sulle implicite. Da sola:
     // --scenario-only panorama.
     void runPanoramaScenarios();
+    // Il video 360 del Panorama (fotogramma 2:1, dialogo, metadati sferici):
+    // dentro la sezione panorama, con le sue funzioni di misura.
+    void runPanoramaVideo360Checks(
+        const std::function<QImage(const QVector3D &, const QVector3D &, const QVector3D &, const QString &)> &look,
+        const std::function<QRect(const QImage &, int, int)> &blob, const std::function<bool(QRgb)> &isBg,
+        const std::function<QString(const QRect &)> &rectText);
     // 2.0: il riferimento del path della camera su un oggetto fisso
     // (GLWidget::cameraPathFrame). Da sola: --scenario-only path-frame.
     void runPathFrameScenarios();

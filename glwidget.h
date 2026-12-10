@@ -1778,6 +1778,13 @@ public:
     // altezza (panoramaShaderCode). Una cattura la scala come la prospettiva vera
     // (effectiveCameraFov) e la sposta (setCaptureShift).
     float panoramaFov() const;
+    // IL VIDEO 360 (VideoRecorder, decisione dell'utente del 2026-12-10): nel
+    // Panorama i 360 gradi vanno sulla larghezza dell'USCITA della cattura
+    // (beginHiResCapture), non della vista: a 2:1 il fotogramma e' esattamente
+    // la sfera, 360 per 180 gradi, l'equirettangolare dei video 360. Solo il
+    // recorder lo accende, per i suoi formati 360; le immagini restano il pezzo
+    // della vista sotto il riquadro.
+    void setPanorama360Capture(bool on) { m_panorama360Capture = on; }
     // LA MAPPA DEL PANORAMA in GLSL (panoramaOutside, panoramaEyeDir,
     // panoramaDepthClip, panoramaEyeClip): una sede sola, che il C++ mette in ogni shader che
     // disegna il Panorama -- i raggi del ray marching, il cielo dello sfondo, il
@@ -2728,6 +2735,7 @@ private:
     // alla risoluzione di export, quindi getFrameForVideo NON deve riscalare.
     bool m_hiResCapture = false;
     QSize m_captureOutputSize;      // l'uscita chiesta a beginHiResCapture (vedi captureRenderSize)
+    bool m_panorama360Capture = false;   // vedi setPanorama360Capture
     bool m_captureResample = true;  // vedi setCaptureResampling
     // true durante l'esportazione video: il rendering e' frame-by-frame (con
     // cattura + scrittura su disco tra i frame), quindi gli intervalli sono

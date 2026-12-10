@@ -254,6 +254,8 @@ qt_add_executable(SurfaceExplorer
     videorecorder.cpp
     imagecapture.h
     imagecapture.cpp
+    sphericalvideo.h
+    sphericalvideo.cpp
     librarymenucontroller.h
     librarymenucontroller.cpp
     presetserializer.h

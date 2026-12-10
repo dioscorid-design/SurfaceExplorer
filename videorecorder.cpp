@@ -8,6 +8,7 @@
 #include "synthesizer.h"
 #include "audiocontroller.h"
 #include "nativevideoencoder.h"
+#include "sphericalvideo.h"
 
 #include <QFileDialog>
 #include <QFile>
@@ -57,8 +58,38 @@
 // Size"). La usa anche toggleRecord per la misura del video.
 static QSize videoResolutionSize(int index)
 {
-    static const QSize sizes[] = { QSize(), QSize(1920, 1080), QSize(2560, 1440), QSize(3840, 2160) };
-    return (index >= 1 && index <= 3) ? sizes[index] : QSize();
+    static const QSize sizes[] = { QSize(), QSize(1920, 1080), QSize(2560, 1440), QSize(3840, 2160),
+                                   QSize(2048, 1024), QSize(3840, 1920) };
+    return (index >= 1 && index <= 5) ? sizes[index] : QSize();
+}
+
+// I FORMATI 360 (decisione dell'utente, 2026-12-10): nel Panorama due voci in
+// piu', in fondo, a 2:1, dove il fotogramma e' esattamente la sfera delle
+// direzioni (GLWidget::setPanorama360Capture) e il file riceve i metadati
+// sferici (SphericalVideo). Al massimo 3840 di larghezza: l'H.264 degli
+// encoder hardware (AVFoundation su macOS e iOS) si ferma a 4096.
+static bool videoResolutionIs360(int index) { return index == 4 || index == 5; }
+
+static void addPanoramaResolutions(GLWidget* gl, QComboBox* combo)
+{
+    if (!gl || !gl->panoramaView()) return;
+    combo->addItems({ QString::fromUtf8("360° Panorama 2K (2048x1024)"),
+                      QString::fromUtf8("360° Panorama 4K (3840x1920)") });
+    combo->setItemData(4, QString::fromUtf8("The whole sphere around the camera, with the 360° metadata: "
+                                            "YouTube and VR players show it all around."), Qt::ToolTipRole);
+    combo->setItemData(5, combo->itemData(4, Qt::ToolTipRole), Qt::ToolTipRole);
+}
+
+// Un video 360 si disegna alla sua risoluzione: il motore Native Resolution,
+// fissato. Lo Screen Upscale metterebbe la vista nel fotogramma con le fasce
+// nere, e la sfera non ci starebbe esatta.
+static void refreshPanoramaEngine(int resIndex, QComboBox* engine)
+{
+    const bool is360 = videoResolutionIs360(resIndex);
+    if (is360 && engine->currentIndex() != 0) engine->setCurrentIndex(0);
+    engine->setEnabled(!is360);
+    engine->setToolTip(is360 ? QString::fromUtf8("A 360° video is drawn at its own resolution (Native Resolution).")
+                             : QString());
 }
 
 // LA CASELLA DOWNSCALING E LA SUA RIGA, uguali nei due dialoghi (mobile e
@@ -188,6 +219,7 @@ public:
             "1440p 2K (2560x1440)",
             "2160p 4K (3840x2160)"
         });
+        addPanoramaResolutions(gl, comboRes);
         int safeRes = (defRes >= 0 && defRes < comboRes->count()) ? defRes : 1;
         comboRes->setCurrentIndex(safeRes);
         comboRes->setStyleSheet("padding: 8px; font-size: 14px;");
@@ -228,6 +260,7 @@ public:
         resampleHint->setWordWrap(true);
         resampleHint->setStyleSheet("font-size: 13px;");
         auto refresh = [this]() {
+            refreshPanoramaEngine(comboRes->currentIndex(), comboEngine);
             refreshResampleOption(m_gl, comboRes->currentIndex(), comboEngine->currentIndex() == 0, chkResample, resampleHint);
         };
         connect(comboRes, QOverload<int>::of(&QComboBox::currentIndexChanged), this, refresh);
@@ -422,7 +455,10 @@ public:
             "1440p 2K (2560x1440)",
             "2160p 4K (3840x2160)"
         });
-        comboRes->setCurrentIndex(std::clamp(st.value("lastRecResIndex", 1).toInt(), 0, comboRes->count() - 1));
+        addPanoramaResolutions(gl, comboRes);
+        // Una voce 360 salvata, fuori dal Panorama, non c'e': 1080p.
+        const int savedRes = st.value("lastRecResIndex", 1).toInt();
+        comboRes->setCurrentIndex(savedRes >= 0 && savedRes < comboRes->count() ? savedRes : 1);
         form->addRow("Resolution:", comboRes);
 
         // BMP per primo = default (PNG a 4K e' proibitivo: ~2.1 s/frame).
@@ -500,6 +536,7 @@ public:
 private:
     void refreshResample()
     {
+        refreshPanoramaEngine(comboRes->currentIndex(), comboEngine);
         refreshResampleOption(m_gl, comboRes->currentIndex(), comboEngine->currentIndex() == 0, chkResample, resampleHint);
         QTimer::singleShot(0, this, [this]() { fitToText(); });
     }
@@ -776,6 +813,19 @@ void VideoRecorder::toggleRecord()
     // Vuota = "Current View Size": target -1, la vista (vedi la cattura FBO).
     const QSize wantedSize = videoResolutionSize(resIndex);
     if (!wantedSize.isEmpty()) { targetWidth = wantedSize.width(); targetHeight = wantedSize.height(); }
+    // IL VIDEO 360 (addPanoramaResolutions): la sfera intera a 2:1, col motore
+    // a risoluzione nativa, e i metadati sferici nel file finito.
+    const bool video360 = videoResolutionIs360(resIndex) && m_mainWindow->ui->glWidget->panoramaView();
+    if (video360) useFBO = true;
+    // I metadati sferici nel file finito: la riga da aggiungere al messaggio
+    // di fine (vuota fuori dal 360).
+    const auto addSphericalMetadata = [video360](const QString &file) {
+        if (!video360) return QString();
+        QString e;
+        if (SphericalVideo::inject(file, &e))
+            return QString::fromUtf8("\n\n360° video: YouTube and VR players show it all around.");
+        return QString::fromUtf8("\n\nThe 360° metadata could not be written: ") + e;
+    };
 
     // ==============================================================
     // 3. PREPARAZIONE REGISTRAZIONE
@@ -1066,6 +1116,9 @@ void VideoRecorder::toggleRecord()
     // si esca, il ricampionamento torna acceso. Sotto il recorder lo mette come
     // l'ha scelto l'utente nel dialogo.
     const auto resampleRestore = qScopeGuard([gl = m_mainWindow->ui->glWidget]() { gl->setCaptureResampling(true); });
+    // Il 360 (GLWidget::setPanorama360Capture) vale per questa cattura sola.
+    m_mainWindow->ui->glWidget->setPanorama360Capture(video360);
+    const auto panorama360Restore = qScopeGuard([gl = m_mainWindow->ui->glWidget]() { gl->setPanorama360Capture(false); });
     bool fboCapture = useFBO;
     if (fboCapture) {
         int capW = targetWidth, capH = targetHeight;
@@ -1437,7 +1490,8 @@ void VideoRecorder::toggleRecord()
         if (tempDir.exists()) tempDir.removeRecursively();
 
         if (ok)
-            QMessageBox::information(m_mainWindow, "Finished!", "Video successfully saved:\n" + userSelectedFile);
+            QMessageBox::information(m_mainWindow, "Finished!", "Video successfully saved:\n" + userSelectedFile
+                                                                    + addSphericalMetadata(userSelectedFile));
         else
             QMessageBox::warning(m_mainWindow, "Encoding Error", "FFmpeg failed.\n\n" + errLog);
 
@@ -1570,11 +1624,14 @@ void VideoRecorder::toggleRecord()
     });
 
     connect(ffmpegProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, [this, videoFileName, userSelectedFile, ffmpegProcess, releaseWatchdogAfterEncoding](int exitCode, QProcess::ExitStatus status){
+            this, [this, videoFileName, userSelectedFile, ffmpegProcess, releaseWatchdogAfterEncoding,
+                   addSphericalMetadata](int exitCode, QProcess::ExitStatus status){
                 m_mainWindow->m_isProcessingVideo = false;
                 m_mainWindow->m_statusLabel->clear();
 
                 if (status == QProcess::NormalExit && exitCode == 0) {
+            // I metadati del 360 nel file di ffmpeg, prima della copia (Android).
+            const QString sphericalNote = addSphericalMetadata(videoFileName);
 
 #if defined(Q_OS_ANDROID)
             // Copia fisica sicura (Byte per Byte come in MainWindow)
@@ -1609,7 +1666,7 @@ void VideoRecorder::toggleRecord()
                 tempDir.removeRecursively();
             }
 
-            QMessageBox::information(m_mainWindow, "Finished!", "Video successfully saved:\n" + userSelectedFile);
+            QMessageBox::information(m_mainWindow, "Finished!", "Video successfully saved:\n" + userSelectedFile + sphericalNote);
         } else {
             QString log = ffmpegProcess->readAllStandardError();
             QMessageBox::warning(m_mainWindow, "Encoding Error",
@@ -1758,7 +1815,8 @@ void VideoRecorder::toggleRecord()
     if (success) {
         QDir tempDir(m_mainWindow->m_recFolder);
         if (tempDir.exists()) tempDir.removeRecursively();
-        QMessageBox::information(m_mainWindow, "Finished!", "Video successfully saved:\n" + finalSafePath);
+        QMessageBox::information(m_mainWindow, "Finished!", "Video successfully saved:\n" + finalSafePath
+                                                                + addSphericalMetadata(finalSafePath));
     } else {
         // La cartella temp (audio di lavoro) va via comunque: su macOS non
         // contiene frame, su iOS i .raw non servono piu'.

@@ -38,6 +38,10 @@
 #include "imagecapture.h"
 #ifdef Q_OS_MACOS
 #include "nativevideoencoder.h"
+#include "sphericalvideo.h"
+#include <QMediaPlayer>
+#include <QVideoSink>
+#include <QVideoFrame>
 #endif
 #include <QImageReader>
 #include <QImageWriter>
@@ -10778,6 +10782,217 @@ void ScenarioTest::runErgosphereInsideScenario()
     }
 }
 
+// IL VIDEO 360 DEL PANORAMA (decisione dell'utente, 2026-12-10; parte della
+// sezione panorama, in una scena R3 con la sfera parametrica selezionata e
+// nell'origine, fondo nero). Il fotogramma 2:1 e' esattamente la sfera
+// (GLWidget::setPanorama360Capture): davanti un disco al centro, dietro diviso
+// fra i due bordi fino all'ultima colonna, sotto una fascia che riempie l'ultima
+// riga, la prima vuota. Il dialogo del REC offre le due voci 360 solo nel
+// Panorama, e col 360 il motore e' quello nativo. I metadati sferici
+// (SphericalVideo) in un MP4 fatto a mano, coi dati dopo il moov e prima: gli
+// indirizzi dei blocchi puntano ancora agli stessi byte; e in un MP4 vero
+// dell'encoder del Mac, che QMediaPlayer apre e decodifica ancora.
+void ScenarioTest::runPanoramaVideo360Checks(
+    const std::function<QImage(const QVector3D &, const QVector3D &, const QVector3D &, const QString &)> &look,
+    const std::function<QRect(const QImage &, int, int)> &blob, const std::function<bool(QRgb)> &isBg,
+    const std::function<QString(const QRect &)> &rectText)
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    const QVector3D up(0.0f, 1.0f, 0.0f);
+    const QSize size(2048, 1024);
+    const int W = size.width(), H = size.height();
+    const auto frame360 = [&](const QVector3D &pos, const QVector3D &target, const QString &file) {
+        look(pos, target, up, file + QStringLiteral("-view"));
+        gl->setPanorama360Capture(true);
+        gl->beginHiResCapture(W, H);
+        QImage f = gl->getFrameForVideo(W, H, true).convertToFormat(QImage::Format_RGB32);
+        gl->endHiResCapture();
+        gl->setPanorama360Capture(false);
+        f.save(m_outDir + QStringLiteral("/%1.png").arg(file));
+        return f;
+    };
+    m_mw->selectSceneObject(1);
+    gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+    m_mw->selectSceneObject(2);
+    gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+    {
+        const double rPx = std::asin(0.25) * W / (2.0 * M_PI);
+        const double tol = 0.04 * 2.0 * rPx + 3.0;
+        const QImage ahead = frame360(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(), QStringLiteral("video360-ahead"));
+        const QRect a = ahead.size() == size ? blob(ahead, 0, W) : QRect();
+        const double cx = (a.left() + a.right() + 1) / 2.0, cy = (a.top() + a.bottom() + 1) / 2.0;
+        const QImage behind = frame360(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(0.0f, 0.0f, 8.0f), QStringLiteral("video360-behind"));
+        const QRect l = behind.size() == size ? blob(behind, 0, W / 4) : QRect();
+        const QRect r = behind.size() == size ? blob(behind, W - W / 4, W) : QRect();
+        const QImage below = frame360(QVector3D(0.0f, 4.0f, 0.0f), QVector3D(0.0f, 4.0f, -1.0f), QStringLiteral("video360-below"));
+        int bottomEmpty = 0, topFilled = 0;
+        if (below.size() == size) {
+            for (int x = 0; x < W; ++x) {
+                if (isBg(below.pixel(x, H - 1))) ++bottomEmpty;
+                if (!isBg(below.pixel(x, 0))) ++topFilled;
+            }
+        }
+        check(ahead.size() == size && !a.isEmpty() && std::abs(cx - W / 2.0) < 3.0 && std::abs(cy - H / 2.0) < 3.0
+                  && std::abs(a.width() - 2.0 * rPx) < tol && !l.isEmpty() && !r.isEmpty() && l.left() == 0
+                  && r.right() == W - 1 && below.size() == size && bottomEmpty == 0 && topFilled == 0,
+              QStringLiteral("video 360 %1x%2: la sfera intera nel fotogramma -- davanti un disco al centro largo %3 "
+                             "(%4), dietro fino ai due bordi (%5, %6), sotto l'ultima riga piena (vuoti %7), la prima "
+                             "vuota (pieni %8)")
+                  .arg(W).arg(H).arg(2.0 * rPx, 0, 'f', 1).arg(rectText(a), rectText(l), rectText(r))
+                  .arg(bottomEmpty).arg(topFilled));
+    }
+
+#if !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
+    // IL DIALOGO: nel Panorama le due voci 360 in fondo, che fissano il motore
+    // nativo; fuori dal Panorama non ci sono.
+    {
+        const auto openDialog = [&](int *count, bool *engineFixed, bool *engineFree) {
+            VideoRecorder::setTestDialogHandler([&](QDialog *d) {
+                const QList<QComboBox *> combos = d->findChildren<QComboBox *>();
+                if (combos.size() != 3) { d->reject(); return; }
+                QComboBox *res = combos[0], *engine = combos[2];
+                *count = res->count();
+                const int was = res->currentIndex();
+                if (res->count() == 6) {
+                    engine->setCurrentIndex(1);
+                    res->setCurrentIndex(5);
+                    *engineFixed = !engine->isEnabled() && engine->currentIndex() == 0;
+                    res->setCurrentIndex(1);
+                    *engineFree = engine->isEnabled();
+                }
+                res->setCurrentIndex(was);
+                d->reject();
+            });
+            m_popupAnswer = QStringLiteral("Video");
+            m_mw->m_videoRecorder->toggleRecord();
+            m_popupAnswer.clear();
+            VideoRecorder::setTestDialogHandler(nullptr);
+            wait(200);
+        };
+        int inPanorama = 0, outside = 0;
+        bool fixed = false, free = false, unused1 = false, unused2 = false;
+        openDialog(&inPanorama, &fixed, &free);
+        gl->setProjectionMode(GLWidget::Perspective4D);
+        m_mw->updateProjectionButtonText();
+        openDialog(&outside, &unused1, &unused2);
+        gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+        m_mw->updateProjectionButtonText();
+        check(inPanorama == 6 && outside == 4 && fixed && free && !m_mw->m_isRecording,
+              QStringLiteral("dialogo del video: nel Panorama %1 risoluzioni (le due 360 in fondo), fuori %2; col 360 il "
+                             "motore nativo fissato %3, tornando a 1080p libero %4")
+                  .arg(inPanorama).arg(outside).arg(fixed).arg(free));
+    }
+#endif
+
+    // I METADATI SFERICI IN UN MP4 FATTO A MANO. Un blocco del video e uno
+    // dell'audio (stco a 32 bit, co64 a 64) puntano a due marcatori nel mdat;
+    // dopo l'iniezione devono puntarci ancora, col moov in fondo e in testa.
+    {
+        const auto be32 = [](quint32 v) { QByteArray b(4, '\0'); qToBigEndian(v, reinterpret_cast<uchar *>(b.data())); return b; };
+        const auto be64 = [](quint64 v) { QByteArray b(8, '\0'); qToBigEndian(v, reinterpret_cast<uchar *>(b.data())); return b; };
+        const auto box = [&](const char *type, const QByteArray &payload) {
+            return be32(quint32(8 + payload.size())) + QByteArray(type, 4) + payload;
+        };
+        const auto trak = [&](const char *handler, const char *table, const QByteArray &entry) {
+            const QByteArray hdlr = box("hdlr", be32(0) + be32(0) + QByteArray(handler, 4) + QByteArray(12, '\0') + QByteArray(1, '\0'));
+            const QByteArray offsets = box(table, be32(0) + be32(1) + entry);
+            return box("trak", box("tkhd", QByteArray(84, '\0'))
+                                   + box("mdia", hdlr + box("minf", box("stbl", offsets))));
+        };
+        const QByteArray ftyp = box("ftyp", QByteArray("isom") + be32(0) + QByteArray("isomavc1"));
+        QByteArray payload(64, '.');
+        payload.replace(0, 4, "VID0");
+        payload.replace(16, 4, "AUD0");
+        const QByteArray mdat = box("mdat", payload);
+        const auto moovFor = [&](qint64 payloadStart) {
+            return box("moov", box("mvhd", QByteArray(100, '\0'))
+                                   + trak("vide", "stco", be32(quint32(payloadStart)))
+                                   + trak("soun", "co64", be64(quint64(payloadStart + 16))));
+        };
+        const QByteArray atEnd = ftyp + mdat + moovFor(ftyp.size() + 8);
+        const qint64 moovSize = moovFor(0).size();
+        const QByteArray atFront = ftyp + moovFor(ftyp.size() + moovSize + 8) + mdat;
+        const auto pointsRight = [](const QByteArray &f) {
+            const qint64 v = f.indexOf("stco"), a = f.indexOf("co64");
+            if (v < 0 || a < 0) return false;
+            const quint32 vo = qFromBigEndian<quint32>(reinterpret_cast<const uchar *>(f.constData() + v + 12));
+            const quint64 ao = qFromBigEndian<quint64>(reinterpret_cast<const uchar *>(f.constData() + a + 12));
+            return f.mid(vo, 4) == "VID0" && f.mid(qint64(ao), 4) == "AUD0";
+        };
+        QStringList report;
+        bool good = true;
+        const qint64 extra = SphericalVideo::metadataBox().size();
+        for (const auto &[name, file] : { std::make_pair(QStringLiteral("moov in fondo"), atEnd),
+                                          std::make_pair(QStringLiteral("moov in testa"), atFront) }) {
+            QString e;
+            const QByteArray out = SphericalVideo::injected(file, &e);
+            const QByteArray again = SphericalVideo::injected(out);
+            const bool ok = pointsRight(file) && !out.isEmpty() && out.size() == file.size() + extra
+                            && SphericalVideo::hasMetadata(out) && !SphericalVideo::hasMetadata(file)
+                            && pointsRight(out) && again == out
+                            && out.indexOf("<GSpherical:ProjectionType>equirectangular") > out.indexOf("stco");
+            good = good && ok;
+            report << QStringLiteral("%1 %2%3").arg(name).arg(ok ? QStringLiteral("ok") : QStringLiteral("NO"))
+                                              .arg(e.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(e));
+        }
+        check(good, QStringLiteral("metadati sferici in un MP4 fatto a mano: il box nel trak del video, i blocchi "
+                                   "puntano agli stessi byte, una seconda volta non cambia nulla (%1)")
+                        .arg(report.join(QStringLiteral(", "))));
+    }
+
+#ifdef Q_OS_MACOS
+    // UN MP4 VERO dell'encoder del Mac (AVFoundation, come il recorder), coi
+    // metadati scritti sul file: QMediaPlayer lo apre e il primo fotogramma ha
+    // la sfera al centro.
+    {
+        const QString out = m_outDir + QStringLiteral("/video360.mp4");
+        QFile::remove(out);
+        look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(), up, QStringLiteral("video360-file-view"));
+        gl->setPanorama360Capture(true);
+        gl->beginHiResCapture(W, H);
+        bool ok = NativeVideoEncoder::begin(out, 30, W, H, QString(), 1.0);
+        for (int i = 0; ok && i < 15; ++i) {
+            QImage f = gl->getFrameForVideo(W, H, true);
+            f.setDevicePixelRatio(1.0);
+            if (f.format() != QImage::Format_RGB32) f = f.convertToFormat(QImage::Format_RGB32);
+            ok = NativeVideoEncoder::appendFrame(f);
+        }
+        ok = NativeVideoEncoder::end() && ok;
+        gl->endHiResCapture();
+        gl->setPanorama360Capture(false);
+        const qint64 before = QFileInfo(out).size();
+        QString e;
+        const bool injected = ok && SphericalVideo::inject(out, &e);
+        QFile f(out);
+        const bool has = f.open(QIODevice::ReadOnly) && SphericalVideo::hasMetadata(f.readAll());
+        f.close();
+        const qint64 after = QFileInfo(out).size();
+        QMediaPlayer player;
+        QVideoSink sink;
+        player.setVideoSink(&sink);
+        QImage first;
+        QObject::connect(&sink, &QVideoSink::videoFrameChanged, &sink, [&first](const QVideoFrame &v) {
+            if (first.isNull() && v.isValid()) first = v.toImage();
+        });
+        player.setSource(QUrl::fromLocalFile(out));
+        player.play();
+        for (int t = 0; t < 50 && first.isNull() && player.error() == QMediaPlayer::NoError; ++t) wait(100);
+        player.stop();
+        first.save(m_outDir + QStringLiteral("/video360-first-frame.png"));
+        const QColor centre = first.isNull() ? QColor() : first.pixelColor(first.width() / 2, first.height() / 2);
+        const QColor corner = first.isNull() ? QColor() : first.pixelColor(4, 4);
+        check(ok && injected && has && after == before + SphericalVideo::metadataBox().size()
+                  && first.size() == size && centre.isValid() && centre.red() + centre.green() + centre.blue() > 60
+                  && corner.red() + corner.green() + corner.blue() < 30,
+              QStringLiteral("video 360 vero (AVFoundation): metadati scritti %1 (%2 -> %3 byte) %4, riletto e "
+                             "decodificato %5x%6, centro %7, angolo %8 %9")
+                  .arg(injected).arg(before).arg(after).arg(has).arg(first.width()).arg(first.height())
+                  .arg(centre.name(), corner.name(), e));
+    }
+#endif
+    m_mw->selectSceneObject(1);
+}
+
 // IL PANORAMA 360 (decisione dell'utente del 2026-12-09): sulle implicite il
 // terzo posto di Projection e' tutta la sfera delle direzioni attorno alla
 // camera, equirettangolare (common.glsl, GLWidget::panoramaView), al posto
@@ -11148,6 +11363,7 @@ void ScenarioTest::runPanoramaScenarios()
                                  "canale: %1)").arg(report.join(QStringLiteral(", "))));
             gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
         }
+        runPanoramaVideo360Checks(look, blob, isBg, rectText);
         gl->setProjectionMode(GLWidget::Perspective4D);
     }
 

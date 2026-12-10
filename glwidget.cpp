@@ -9702,8 +9702,11 @@ float GLWidget::panoramaFov() const
     // pi * h / w radianti, e la prospettiva fittizia la porta come tangente
     // del mezzo campo. Sotto i 180 gradi per ogni finestra non assurda (in
     // verticale sul telefono, h / w = 2.2, sono 164).
-    const double w = std::max(1, width());
-    const double h = std::max(1, height());
+    // Nel VIDEO 360 (setPanorama360Capture) sulla larghezza dell'uscita: a 2:1
+    // la mezza altezza e' pi / 2, i poli sul bordo alto e su quello basso.
+    const bool output = m_panorama360Capture && m_hiResCapture && !m_captureOutputSize.isEmpty();
+    const double w = std::max(1, output ? m_captureOutputSize.width() : width());
+    const double h = std::max(1, output ? m_captureOutputSize.height() : height());
     return float(2.0 * std::atan(M_PI * h / w) * 180.0 / M_PI);
 }
 
