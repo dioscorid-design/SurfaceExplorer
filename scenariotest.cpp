@@ -11097,6 +11097,57 @@ void ScenarioTest::runPanoramaScenarios()
                       .arg(c1.x() - c0.x(), 0, 'f', 2).arg(c1.y() - c0.y(), 0, 'f', 2).arg(r0, 0, 'f', 4)
                       .arg(r1, 0, 'f', 4).arg(turned, 0, 'g', 3));
         }
+        // LE IMMAGINI DI UNA SCENA R3 NEL PANORAMA (ImageCapture): sono il
+        // pezzo della vista sotto il riquadro, al centro e trascinato, piu'
+        // larghe della vista (la fascia: la proiezione fittizia scalata da
+        // effectiveCameraFov) e piu' strette (lo spostamento in P02, P12, che
+        // panoramaEyeClip e i raggi del ray marching tolgono). Le due sfere,
+        // la mesh di lato e l'implicita davanti, nei quattro riquadri.
+        {
+            m_mw->selectSceneObject(1);
+            gl->setObjectPosition(QVector3D(-2.0f, 0.5f, 3.0f));
+            look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(0.0f, 0.0f, 0.0f), up, QStringLiteral("panorama-capture-view"));
+            const QImage screen = gl->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+            const double dpr = double(screen.width()) / double(std::max(1, gl->width()));
+            QStringList report;
+            bool good = true;
+            const struct { double ratio; QPointF position; const char *name; } frames[] = {
+                { 4.0, QPointF(), "band" },
+                { 4.0, QPointF(0.0, 0.7), "band-low" },
+                { 0.5, QPointF(), "narrow" },
+                { 0.5, QPointF(-0.8, 0.0), "narrow-left" },
+            };
+            for (const auto &f : frames) {
+                const QSize size = ImageCapture::sizeFor(f.ratio, 1200);
+                QString e;
+                const QImage cap = ImageCapture::render(gl, size, f.ratio, &e, 1.0, f.position);
+                const QRect r = ImageCapture::guideRect(gl->size(), f.ratio, f.position);
+                const QImage crop = screen.copy(QRect(int(std::lround(r.x() * dpr)), int(std::lround(r.y() * dpr)),
+                                                      int(std::lround(r.width() * dpr)), int(std::lround(r.height() * dpr))))
+                                        .scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+                double diff = 255.0;
+                if (!cap.isNull() && cap.size() == crop.size()) {
+                    const QImage c = cap.convertToFormat(QImage::Format_RGB32);
+                    qint64 sum = 0;
+                    for (int y = 0; y < c.height(); ++y)
+                        for (int x = 0; x < c.width(); ++x) {
+                            const QRgb a = c.pixel(x, y), b = crop.pixel(x, y);
+                            sum += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b));
+                        }
+                    diff = double(sum) / (3.0 * double(c.width()) * double(c.height()));
+                }
+                cap.save(m_outDir + QStringLiteral("/panorama-capture-%1.png").arg(QLatin1String(f.name)));
+                crop.save(m_outDir + QStringLiteral("/panorama-capture-%1-screen.png").arg(QLatin1String(f.name)));
+                const bool ok = !cap.isNull() && !ImageCapture::isSingleColor(crop) && diff < 6.0;
+                good = good && ok;
+                report << QStringLiteral("%1 %2").arg(QLatin1String(f.name)).arg(diff, 0, 'f', 2) + (e.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(e));
+            }
+            check(good && gl->panoramaView() && gl->m_captureShift.isNull(),
+                  QStringLiteral("scena R3, immagini nel Panorama: ognuna e' il pezzo della vista sotto il riquadro, al "
+                                 "centro e trascinato, piu' larga e piu' stretta della vista (differenza media per "
+                                 "canale: %1)").arg(report.join(QStringLiteral(", "))));
+            gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+        }
         gl->setProjectionMode(GLWidget::Perspective4D);
     }
 
