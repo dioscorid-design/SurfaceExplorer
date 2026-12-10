@@ -8620,9 +8620,47 @@ bool GLWidget::sceneCentreScreenPoint(QPointF *pixel) const
     return viewPointOnScreen(sceneCentreInView(), pixel);
 }
 
+bool GLWidget::panoramaAngles(double x, double y, double z, double *lon, double *lat)
+{
+    const double d = std::sqrt(x * x + y * y + z * z);
+    if (!(d > 1e-12)) return false;
+    *lon = (std::abs(x) + std::abs(z) > 1e-12) ? std::atan2(x, -z) : 0.0;
+    *lat = std::asin(std::clamp(y / d, -1.0, 1.0));
+    return true;
+}
+
+H3::Vec4 GLWidget::panoramaMoved(const H3::Vec4 &p, double ndcX, double ndcY) const
+{
+    // Il punto alla stessa distanza dalla camera, nella direzione spostata di
+    // (ndcX, ndcY): in longitudine e latitudine, i radianti per unita' NDC
+    // della proiezione fittizia (panoramaFov). Oltre il giro la longitudine
+    // continua dall'altra parte; la latitudine si ferma poco prima dei poli,
+    // dove la longitudine non e' piu' definita.
+    double lon = 0.0, lat = 0.0;
+    if (!panoramaAngles(p.x, p.y, p.z, &lon, &lat)) return p;
+    const double d = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+    const double limit = 0.5 * M_PI - 1e-3;
+    lon = std::remainder(lon + ndcX / double(m_projection(0, 0)), 2.0 * M_PI);
+    lat = std::clamp(lat + ndcY / double(m_projection(1, 1)), -limit, limit);
+    const double c = std::cos(lat);
+    return { d * c * std::sin(lon), d * std::sin(lat), -d * c * std::cos(lon), p.w };
+}
+
 bool GLWidget::viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const
 {
     if (m_isFlatView || width() <= 0 || height() <= 0) return false;
+    // NEL PANORAMA (scene R3 e superficie in ray marching) il punto va dove lo
+    // porta la sua direzione, come in panoramaEyeClip: longitudine e
+    // latitudine, coi radianti per unita' NDC della proiezione fittizia e lo
+    // spostamento di una cattura. Si vede in ogni direzione, anche dietro.
+    if (panoramaView() && curvedView() == CurvedView::None) {
+        double lon = 0.0, lat = 0.0;
+        if (!panoramaAngles(p.x, p.y, p.z, &lon, &lat)) return false;
+        const double ndcX = double(m_projection(0, 0)) * lon - double(m_projection(0, 2));
+        const double ndcY = double(m_projection(1, 1)) * lat - double(m_projection(1, 2));
+        *pixel = QPointF((1.0 + ndcX) * 0.5 * width(), (1.0 - ndcY) * 0.5 * height());
+        return true;
+    }
     // La carta del vertex shader (hyperbolicClip): Klein, o il punto stesso
     // in euclideo, = xyz / w; Poincare' (o la stereografica di S3) nella
     // vista da fuori, xyz / (1 + w). In S3 in prospettiva conta la sola
@@ -8687,6 +8725,17 @@ bool GLWidget::dragObjectOnScreen(float dx, float dy)
     if (antipodal) p = { -p.x, -p.y, -p.z, -p.w };
 
     H3::Vec4 moved;   // nella scena curva: il centro nuovo, nel riferimento di chi guarda
+    if (!curvedSpace() && panoramaView()) {
+        // NEL PANORAMA il centro resta alla sua distanza dalla camera e va
+        // nella direzione del puntatore (panoramaMoved): anche di lato e
+        // dietro, dove il piano dello schermo non c'e'.
+        const H3::Vec4 q = panoramaMoved(p, ndcX, ndcY);
+        const QVector3D delta(float(q.x - p.x), float(q.y - p.y), float(q.z - p.z));
+        if (delta.isNull()) return false;
+        moveObjectOnScreen(m_view.row(0).toVector3D() * delta.x() + m_view.row(1).toVector3D() * delta.y()
+                           + m_view.row(2).toVector3D() * delta.z());
+        return true;
+    }
     if (!curvedSpace()) {
         const double w = double(proj(3, 2)) * p.z + double(proj(3, 3));
         if (!(w > 1e-9)) return false;   // dietro la camera
@@ -8848,6 +8897,27 @@ bool GLWidget::dragSceneOnScreen(float dx, float dy)
     const QVector3D right = m_view.row(0).toVector3D();
     const QVector3D up = m_view.row(1).toVector3D();
     const QVector3D forward = -m_view.row(2).toVector3D();
+    if (panoramaView()) {
+        // NEL PANORAMA la camera scorre senza girare finche' il centro della
+        // scena si vede nella direzione del puntatore, alla stessa distanza
+        // (panoramaMoved, come l'oggetto). Il centro nella camera: un punto
+        // davanti alla distanza di render().
+        const QVector3D c = m_view.map(QVector3D());
+        H3::Vec4 p{ double(c.x()), double(c.y()), double(c.z()), 1.0 };
+        if (c.length() < 1e-3f) {
+            double d = m_cameraPos.length();
+            if (d < 0.1) d = 4.0;   // come camDist in render()
+            p = { 0.0, 0.0, -d, 1.0 };
+        }
+        const H3::Vec4 q = panoramaMoved(p, ndcX, ndcY);
+        const QVector3D step = -(right * float(q.x - p.x) + up * float(q.y - p.y) - forward * float(q.z - p.z));
+        if (step.isNull()) return false;
+        m_cameraPos += step;
+        if (m_isPathFollowing) m_pathTarget += step;
+        updateViewMatrix();
+        update();
+        return true;
+    }
     // w = 1 in ortogonale, la profondita' del centro in prospettiva.
     double w = double(proj(3, 2)) * double(m_view.map(QVector3D()).z()) + double(proj(3, 3));
     if (!(w > 1e-3)) {
@@ -9620,10 +9690,7 @@ bool GLWidget::panoramaContext() const
 {
     // La superficie sola in ray marching (in una scena l'ambiente e' sempre
     // parametrico, MainWindow::startScene), o una scena R3 (m_scene3D fuori da
-    // H3 e S3). NELLE SCENE R3 il tasto Projection salta ancora il terzo
-    // posto (MainWindow::sceneWithoutStereographic) finche' mesh e reticolo
-    // non sanno disegnare il Panorama: per ora ci arrivano solo i test, che lo
-    // scelgono con setProjectionMode.
+    // H3 e S3), dove dal 2026-12-10 ci arriva anche il tasto Projection.
     if (curvedSpace()) return false;
     return m_scene3D || (m_objects.size() == 1 && m_objects.front()->engineMode == ModeImplicit);
 }

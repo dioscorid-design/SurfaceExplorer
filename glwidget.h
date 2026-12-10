@@ -3155,6 +3155,12 @@ private:
     // Un punto del riferimento di chi guarda a schermo: la carta del vertex
     // shader e la proiezione. Falso dietro la camera.
     bool viewPointOnScreen(const H3::Vec4 &p, QPointF *pixel) const;
+    // IL PANORAMA PER I GESTI (viewPointOnScreen, dragObjectOnScreen,
+    // dragSceneOnScreen): la longitudine e la latitudine di un punto della
+    // camera (falso nella camera), e lo stesso punto spostato sullo schermo di
+    // (ndcX, ndcY), alla stessa distanza (la mappa di panoramaShaderCode).
+    static bool panoramaAngles(double x, double y, double z, double *lon, double *lat);
+    H3::Vec4 panoramaMoved(const H3::Vec4 &p, double ndcX, double ndcY) const;
     // I due casi della scena curva (H3, S3) di dragSceneOnScreen, con lo spostamento in NDC.
     bool panCurvedCamera(double ndcX, double ndcY);
     bool panCurvedOutsideView(double ndcX, double ndcY);

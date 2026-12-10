@@ -1648,15 +1648,15 @@ void MainWindow::setupSpeedControl(QPushButton* btnPlus, QPushButton* btnMinus,
 void MainWindow::updateProjectionButtonText()
 {
     // Chiamata dopo ogni cambio di proiezione e di spazio (toggle, load,
-    // setSceneSpace): qui, in un posto solo, la Stereographic che le scene R3
-    // e H3 non hanno (sceneWithoutStereographic) diventa Perspective, la
-    // stessa immagine.
+    // setSceneSpace): qui, in un posto solo, la Stereographic che le scene H3
+    // non hanno (sceneWithoutStereographic) diventa Perspective, la stessa
+    // immagine.
     if (sceneWithoutStereographic() && ui->glWidget->projectionMode == GLWidget::PerspectiveWide4D)
         ui->glWidget->setProjectionMode(GLWidget::Perspective4D);
     int mode = (int)ui->glWidget->projectionMode;
     QString txt;
-    // Il Panorama al terzo posto, dove il tasto ci arriva (nelle scene R3 lo
-    // salta ancora: sceneWithoutStereographic).
+    // Il Panorama al terzo posto, dove il tasto ci arriva (superficie in ray
+    // marching, scene R3).
     const bool panoramaHere = ui->glWidget->panoramaContext() && !sceneWithoutStereographic();
 
     if (mode == 0) {
@@ -1678,10 +1678,11 @@ void MainWindow::updateProjectionButtonText()
     // SULLE IMPLICITE il terzo posto e' il Panorama: il tooltip dice cos'e'.
     if (m_btnProjection && panoramaHere) {
         m_btnProjection->setToolTip(QStringLiteral(
-            "Projection of the surface. Perspective and Orthogonal: the camera's view. Panorama: the whole "
+            "Projection of the %1. Perspective and Orthogonal: the camera's view. Panorama: the whole "
             "sphere of directions around the camera, 360° across the width like a 360° photo: ahead in the "
             "centre, behind at the left and right edges, up and down at the top and bottom. In Panorama the "
-            "field of view does not apply."));
+            "field of view does not apply.")
+            .arg(m_sceneSpace == SceneSpace::Space3D ? QStringLiteral("scene") : QStringLiteral("surface")));
     } else if (m_btnProjection) {
         m_btnProjection->setToolTip(m_sceneSpace != SceneSpace::SpaceS3 ? QString() : QStringLiteral(
             "Projection of the spherical scene. Perspective: from inside S³, where light travels along great "
@@ -1745,7 +1746,7 @@ void MainWindow::toggleProjection()
     int current = (int)ui->glWidget->projectionMode;
 
     // Calcola il prossimo (aggiunge 1 e torna a 0 quando arriva a 3); nelle
-    // scene R3 e H3 la Stereographic si salta.
+    // scene H3 il terzo posto si salta (sceneWithoutStereographic).
     int nextMode = (current + 1) % 3;
     if (sceneWithoutStereographic() && nextMode == GLWidget::PerspectiveWide4D) nextMode = GLWidget::Ortho4D;
 

@@ -10947,8 +10947,8 @@ void ScenarioTest::runPanoramaScenarios()
     }
     pressNew();
 
-    // LE MESH DI UNA SCENA R3 NEL PANORAMA (surface.vert, panoramaClip; il
-    // tasto lo salta ancora, lo sceglie il test). La sfera parametrica di
+    // LE MESH DI UNA SCENA R3 NEL PANORAMA (surface.vert, panoramaClip; lo
+    // sceglie il test con setProjectionMode). La sfera parametrica di
     // raggio 1 come quella implicita sopra: davanti un disco al centro, dietro
     // divisa fra i due bordi -- e qui i suoi triangoli attraversano la cucitura:
     // le colonne del bordo sinistro e del destro sono piene per tutta l'altezza
@@ -11048,6 +11048,55 @@ void ScenarioTest::runPanoramaScenarios()
         } else {
             check(false, QStringLiteral("scena R3: la sfera implicita non entra (%1 oggetti)").arg(gl->objectCount()));
         }
+        // I GESTI COL DESTRO NEL PANORAMA (GLWidget::panoramaMoved): l'oggetto
+        // selezionato resta sotto il puntatore anche DI LATO alla camera, dove
+        // il piano dello schermo della prospettiva non c'e', alla stessa
+        // distanza; la scena scorre senza che la camera giri, e il suo centro
+        // segue il puntatore. La camera in (0, 0, 4) guarda verso +x: la sfera
+        // nell'origine e' a sinistra, a longitudine -90 gradi, a un quarto
+        // della larghezza.
+        {
+            m_mw->selectSceneObject(1);
+            gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+            look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(4.0f, 0.0f, 4.0f), up, QStringLiteral("panorama-drag-before"));
+            const auto distance = [&]() {
+                const H3::Vec4 c = gl->objectCentreInView(1);
+                return float(std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z));
+            };
+            QPointF a, b;
+            const bool aOk = gl->objectScreenPoint(1, &a);
+            const float d0 = distance();
+            const bool moved = gl->dragObjectOnScreen(60.0f, -40.0f);
+            const bool bOk = gl->objectScreenPoint(1, &b);
+            const float d1 = distance();
+            check(gl->panoramaView() && aOk && bOk && moved && std::abs(a.x() - gl->width() / 4.0) < 2.0
+                      && std::abs(b.x() - a.x() - 60.0) < 1.0 && std::abs(b.y() - a.y() + 40.0) < 1.0
+                      && std::abs(d1 - d0) < 1e-3f * d0,
+                  QStringLiteral("scena R3, Panorama: l'oggetto di lato alla camera (x %1, a un quarto di %2) "
+                                 "trascinato di (60, -40) pixel va sotto il puntatore (%3, %4), alla stessa distanza "
+                                 "(%5 -> %6)")
+                      .arg(a.x(), 0, 'f', 1).arg(gl->width()).arg(b.x() - a.x(), 0, 'f', 2).arg(b.y() - a.y(), 0, 'f', 2)
+                      .arg(d0, 0, 'f', 4).arg(d1, 0, 'f', 4));
+            gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
+            m_mw->selectSceneObject(0);
+            look(QVector3D(0.0f, 0.0f, 4.0f), QVector3D(4.0f, 0.0f, 4.0f), up, QStringLiteral("panorama-pan-before"));
+            const QMatrix4x4 view0 = gl->m_view;
+            QPointF c0, c1;
+            const bool c0Ok = gl->sceneCentreScreenPoint(&c0);
+            const float r0 = gl->m_cameraPos.length();
+            const bool panned = gl->dragSceneOnScreen(50.0f, 25.0f);
+            const bool c1Ok = gl->sceneCentreScreenPoint(&c1);
+            const float r1 = gl->m_cameraPos.length();
+            float turned = 0.0f;
+            for (int r = 0; r < 3; ++r)
+                turned = std::max(turned, (gl->m_view.row(r).toVector3D() - view0.row(r).toVector3D()).length());
+            check(panned && c0Ok && c1Ok && std::abs(c1.x() - c0.x() - 50.0) < 1.0 && std::abs(c1.y() - c0.y() - 25.0) < 1.0
+                      && std::abs(r1 - r0) < 1e-3f * r0 && turned < 1e-4f,
+                  QStringLiteral("scena R3, Panorama: la scena trascinata di (50, 25) pixel, il centro di lato segue il "
+                                 "puntatore (%1, %2), alla stessa distanza (%3 -> %4), la camera non gira (%5)")
+                      .arg(c1.x() - c0.x(), 0, 'f', 2).arg(c1.y() - c0.y(), 0, 'f', 2).arg(r0, 0, 'f', 4)
+                      .arg(r1, 0, 'f', 4).arg(turned, 0, 'g', 3));
+        }
         gl->setProjectionMode(GLWidget::Perspective4D);
     }
 
@@ -11103,9 +11152,8 @@ void ScenarioTest::runPanoramaScenarios()
         gl->setProjectionMode(GLWidget::Perspective4D);
     }
 
-    // UNA SCENA R3 NEL PANORAMA: il gas e le stelle del volume. Il tasto lo
-    // salta ancora (finche' mesh e reticolo non lo sanno disegnare): lo sceglie
-    // il test.
+    // UNA SCENA R3 NEL PANORAMA: il gas e le stelle del volume (lo sceglie il
+    // test con setProjectionMode).
     {
         using Space = MainWindow::SceneSpace;
         m_discardOnPrompt = true;
@@ -12929,23 +12977,34 @@ void ScenarioTest::runSceneSwitchScenarios()
             check(changed > 10000, QStringLiteral("la scena girata di 30 gradi gira il reticolo (%1 pixel diversi)").arg(changed));
         }
         // NELLE SCENE R3 NIENTE STEREOGRAPHIC (decisione dell'utente,
-        // 2026-12-06: era identica a Perspective): Projection alterna
-        // Perspective e Orthogonal, e una Stereographic arrivata da un record
-        // diventa Perspective.
+        // 2026-12-06: era identica a Perspective): al terzo posto il PANORAMA
+        // (decisione del 2026-12-09, col tasto dal 2026-12-10). Projection va
+        // da Perspective al Panorama, poi a Orthogonal e di nuovo a
+        // Perspective; il valore salvato del Panorama resta 2, e un 2 arrivato
+        // da un record e' il Panorama.
         {
             const int start = gl->projectionMode;
             m_mw->toggleProjection();
             const int first = gl->projectionMode;
+            const QString firstLabel = m_mw->m_btnProjection->text();
+            const bool firstPanorama = gl->panoramaView() && !m_mw->ui->fovSliderMain->isEnabled();
             m_mw->toggleProjection();
             const int second = gl->projectionMode;
+            m_mw->toggleProjection();
+            const int third = gl->projectionMode;
             gl->setProjectionMode(GLWidget::PerspectiveWide4D);
             m_mw->updateProjectionButtonText();
-            check(start == GLWidget::Perspective4D && first == GLWidget::Ortho4D && second == GLWidget::Perspective4D
-                      && gl->projectionMode == GLWidget::Perspective4D
-                      && m_mw->m_btnProjection->text() == QStringLiteral("Perspective"),
-                  QStringLiteral("scena R3: Projection alterna Perspective e Orthogonal (%1 -> %2 -> %3), una "
-                                 "Stereographic arrivata diventa Perspective (%4)")
-                      .arg(start).arg(first).arg(second).arg(gl->projectionMode));
+            const bool arrived = gl->projectionMode == GLWidget::PerspectiveWide4D && gl->panoramaView()
+                                 && m_mw->m_btnProjection->text() == QStringLiteral("Panorama");
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            m_mw->updateProjectionButtonText();
+            check(start == GLWidget::Perspective4D && first == GLWidget::PerspectiveWide4D && firstPanorama
+                      && firstLabel == QStringLiteral("Panorama") && second == GLWidget::Ortho4D
+                      && third == GLWidget::Perspective4D && arrived,
+                  QStringLiteral("scena R3: Projection va da Perspective al Panorama (\"%1\", FOV spento %2), poi "
+                                 "Orthogonal e Perspective (%3 -> %4 -> %5 -> %6); un 2 arrivato da un record e' il "
+                                 "Panorama (%7)")
+                      .arg(firstLabel).arg(firstPanorama).arg(start).arg(first).arg(second).arg(third).arg(arrived));
         }
         // IN ORTOGONALE IL RETICOLO GRANDE QUANTO LA FINESTRA (decisione
         // dell'utente, 2026-12-06: allontanandosi era una palla di cubi in
@@ -12954,7 +13013,9 @@ void ScenarioTest::runSceneSwitchScenarios()
         // densita' 0 uno strato sottile, sempre fino agli angoli; da molto
         // lontano, quando le celle sono di pochi pixel, sfuma e non si disegna.
         {
-            m_mw->toggleProjection();   // Orthogonal
+            // Orthogonal (dal 2026-12-10 fra Perspective e Orthogonal c'e' il Panorama).
+            gl->setProjectionMode(GLWidget::Ortho4D);
+            m_mw->updateProjectionButtonText();
             const QVector3D camera = gl->getCameraPos();
             // L'angolo controllato e' un quadrato di un quarto dell'altezza: piu'
             // di una cella a distanza 16 (circa 0.21 dell'altezza), che quindi
@@ -13017,7 +13078,8 @@ void ScenarioTest::runSceneSwitchScenarios()
             report << QStringLiteral("da lontano: %1 spigoli").arg(gl->m_latticeDrawn);
             check(good, QStringLiteral("Orthogonal: il reticolo copre la finestra (%1)").arg(report.join(QStringLiteral("; "))));
             gl->setCameraPos(camera);
-            m_mw->toggleProjection();   // Perspective
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            m_mw->updateProjectionButtonText();
         }
         // Size, spessore e colore dal dock.
         // Il cursore va a passi interi: il lato e' quello del suo passo.

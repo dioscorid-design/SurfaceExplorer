@@ -2366,11 +2366,13 @@ private:
     // LE SCENE R3 E H3 NON HANNO LA STEREOGRAPHIC (decisione dell'utente,
     // 2026-12-06): era identica a Perspective (in R3 proietta la quarta
     // coordinata, che i loro oggetti non hanno; in H3 le due viste da dentro
-    // usano la stessa carta). Projection alterna Perspective e Orthogonal, e
-    // una Stereographic arrivata da un record diventa Perspective
-    // (updateProjectionButtonText). Una vera lente stereografica: possibile
-    // modifica futura.
-    bool sceneWithoutStereographic() const { return m_sceneSpace == SceneSpace::Space3D || m_sceneSpace == SceneSpace::SpaceH3; }
+    // usano la stessa carta). Il terzo posto e' diventato un'altra vista
+    // (decisione del 2026-12-09): nelle scene R3 il PANORAMA 360
+    // (GLWidget::panoramaContext), dal 2026-12-10 anche col tasto; in H3 sara'
+    // il semispazio di Poincare', e finche' non c'e' Projection alterna
+    // Perspective e Orthogonal, e una Stereographic arrivata da un record
+    // diventa Perspective (updateProjectionButtonText).
+    bool sceneWithoutStereographic() const { return m_sceneSpace == SceneSpace::SpaceH3; }
     // Il nome dello spazio nelle frasi degli avvisi: "hyperbolic", "spherical".
     QString curvedSceneAdjective() const;
     QPushButton *m_btnScene = nullptr;
