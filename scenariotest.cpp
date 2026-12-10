@@ -6506,7 +6506,13 @@ void ScenarioTest::runImageCaptureScenarios()
         };
         const qint64 inside = inkWith(0.0f, QStringLiteral("inside"));
         const qint64 beyond = inkWith(50.0f, QStringLiteral("beyond"));
-        const qint64 total = qint64(sz.width() / 2) * (sz.height() / 2);
+        // Le soglie sull'area del QUADRATO dell'altezza: il campo visivo e'
+        // fissato in verticale, e il quadrato e' grande uguale a ogni
+        // larghezza della finestra. Con l'area dell'immagine intera la soglia
+        // cresceva con la larghezza, e alla finestra del 4K (3840x1780,
+        // SE_TEST_FULLSCREEN) "dentro" non ci arrivava piu' (13549 pixel
+        // contro 17088). Come nella 2.0 (f74edbc).
+        const qint64 total = qint64(sz.height() / 2) * (sz.height() / 2);
         check(inside > total / 100 && beyond >= 0 && beyond < total / 1000,
               QStringLiteral("quadrato dentro il tetto: %1 pixel disegnati; coi vertici oltre il tetto in direzioni opposte: "
                              "%2 (la corda non si disegna)").arg(inside).arg(beyond));
