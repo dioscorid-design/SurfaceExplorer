@@ -7489,6 +7489,34 @@ void ScenarioTest::runPanoramaScenarios()
                   .arg(100.0 * shifted, 0, 'f', 1).arg(100.0 * unshifted, 0, 'f', 1));
     }
 
+    // LA PARETE VICINA (segnalazione dell'utente, 2026-12-10): la camera a 0.2
+    // dalla sfera, dentro la vecchia partenza dei raggi (0.3). Con quella la
+    // parete vicina spariva e dentro il disco si vedeva il lato interno della
+    // sfera, separato dal bordo da un salto netto di colore; la superficie
+    // vera e' liscia. Lungo otto raggi del disco, dal centro a 9/10 del
+    // raggio, il salto piu' grande fra pixel vicini.
+    {
+        gl->setBackgroundTextureEnabled(false);
+        const QImage near = look(QVector3D(0.0f, -1.2f, 0.0f), QVector3D(0.0f, 0.0f, 0.0f), QStringLiteral("panorama-near-wall"));
+        const int Wn = near.width(), Hn = near.height();
+        const double discPx = std::asin(1.0 / 1.2) * Wn / (2.0 * M_PI);
+        int worst = 0;
+        for (int k = 0; k < 8; ++k) {
+            const double a = k * M_PI / 4.0;
+            QRgb prev = near.pixel(Wn / 2, Hn / 2);
+            for (int i = 1; i < int(0.9 * discPx); ++i) {
+                const int x = Wn / 2 + int(std::lround(i * std::cos(a))), y = Hn / 2 + int(std::lround(i * std::sin(a)));
+                if (x < 0 || y < 0 || x >= Wn || y >= Hn) break;
+                const QRgb c = near.pixel(x, y);
+                worst = std::max(worst, std::abs(qRed(c) - qRed(prev)) + std::abs(qGreen(c) - qGreen(prev))
+                                            + std::abs(qBlue(c) - qBlue(prev)));
+                prev = c;
+            }
+        }
+        check(worst < 40, QStringLiteral("Panorama, la parete della sfera a 0.2 dalla camera si vede intera: nessun "
+                                         "salto di colore nel disco (il piu' grande %1)").arg(worst));
+    }
+
     // FUORI DAL PANORAMA lo slider FOV torna acceso.
     m_mw->toggleProjection();
     wait(200);

@@ -833,7 +833,11 @@ void main() {
     }
 
     // NEAR CLIPPING PLANE: Ignora i primissimi istanti del raggio
-    float tNear = 0.3;
+    // Nel Panorama (u_projMode 3) 0.01 (segnalato dall'utente, 2026-12-10, porting
+    // della 2.0 abf1572): con 0.3 la parete vicina spariva e attraverso il buco
+    // si vedeva il suo lato di dentro; il Panorama mostra tutto l'oggetto, e
+    // sembravano due superfici una dentro l'altra.
+    float tNear = (ubuf.u_projMode == 3) ? 0.01 : 0.3;
 
     // === PASSATA 1: superficie principale (map) — MARCHER IBRIDO ===
     //
