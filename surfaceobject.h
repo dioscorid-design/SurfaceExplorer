@@ -444,6 +444,28 @@ struct SurfaceObject
     std::shared_ptr<DriveProbe> driveProbe;
     QString driveVertexSource;
 
+    // IL VOLUME DENTRO L'OGGETTO (glwidget_volume.cpp; scelta dell'utente,
+    // 2026-12-11): gas fissato all'oggetto, solo dove l'oggetto ha un dentro.
+    // Lo stato (codice, colori, Scale, Density, il suo orologio) e le risorse
+    // del suo compute; l'ambiente usa il volume della scena (GLWidget::m_vol).
+    struct Volume {
+        bool enabled = false;
+        bool failed = false;           // il codice o il campo non compilano: spento finche' non cambiano
+        bool animating = false;
+        float time = 0.0f;             // il suo orologio (advanceObjectClocksBy)
+        float density = 1.0f;
+        float scale = 1.0f;
+        QString code;
+        QString error;
+        QVector3D col1 { 1.0f, 0.62f, 0.35f };
+        QVector3D col2 { 0.35f, 0.23f, 0.6f };
+        QRhiBuffer *ubo = nullptr;
+        QRhiComputePipeline *compute = nullptr;
+        QRhiShaderResourceBindings *srb = nullptr;
+        QString builtFor;              // il codice e il campo da cui e' nato il compute
+    };
+    Volume volume;
+
     // ==========================================================
     // BORDO: SONDA (vedi GLWidget::borderAvailability)
     // ==========================================================

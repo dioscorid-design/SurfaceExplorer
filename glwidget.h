@@ -1097,6 +1097,37 @@ public:
     // L'orologio del volume (advanceClocksBy).
     float volumeTime() const { return m_vol.time; }
 
+    // IL VOLUME DENTRO UN OGGETTO (scelta dell'utente, 2026-12-11; per ora
+    // nelle scene R3 e negli oggetti di ray marching): gas fissato all'oggetto,
+    // che si muove e gira con lui, solo dove l'oggetto ha un dentro (il campo
+    // del ray marching negativo, nella sua scatola di taglio). Lo stesso
+    // contratto del volume della scena, ma p e' il punto dell'oggetto diviso
+    // la sua Scale; Reach e Quality sono quelli della scena. index = l'oggetto
+    // (da 1: l'ambiente ha il volume della scena).
+    void setObjectVolumeEnabled(int index, bool on);
+    void setObjectVolumeCode(int index, const QString &code);
+    void setObjectVolumeColors(int index, const QColor &c1, const QColor &c2);
+    void setObjectVolumeScale(int index, float scale);
+    void setObjectVolumeDensity(int index, float density);
+    void setObjectVolumeAnimating(int index, bool animating);
+    void resetObjectVolumeTime(int index);
+    bool objectVolumeEnabled(int index) const;
+    bool objectVolumeAnimating(int index) const;
+    float objectVolumeTime(int index) const;
+    QString objectVolumeError(int index) const;
+    // L'oggetto ha un dentro per il gas: ray marching, in una scena R3.
+    bool objectVolumeHasInside(int index) const;
+    // Il suo volume si disegna: acceso, con un dentro, in scena, il codice compila.
+    bool objectVolumeShown(int index) const;
+    // Compila subito il codice col campo dell'oggetto, senza toccare il volume in uso.
+    bool validateObjectVolumeCode(int index, const QString &code, QString *error);
+    // Un volume qualunque si disegna, della scena o di un oggetto.
+    bool anyVolumeShown() const;
+    // La parte del fragment del ray marcher che calcola il campo (rawField,
+    // map, mapInner), con ingressi e uscite ridotti a globali: per i compute
+    // che leggono il campo di un oggetto (la sonda della guida, il suo volume).
+    static QString implicitFieldLibrary(const QString &fragment);
+
     // ==========================================================
     // TEXTURES, SCRIPTS & BACKGROUND
     // ==========================================================
@@ -2564,14 +2595,37 @@ private:
         QRhiRenderPassDescriptor *rpRest = nullptr;
         QRhiTexture *targetsFor = nullptr;
         QSize targetsSize;
+        // COI VOLUMI DEGLI OGGETTI (glwidget_volume.cpp): il MEZZO, per ogni
+        // cella la luce e l'estinzione di tutti i volumi per unita' di
+        // lunghezza, sommate a passate in due texture alternate; poi
+        // l'integrazione lungo i raggi nella griglia di sempre (froxels).
+        QRhiTexture *medium[2] = { nullptr, nullptr };
+        QSize mediumSize;
+        QRhiComputePipeline *mediumEnv = nullptr;     // il volume della scena nel mezzo (medium[0])
+        QRhiComputePipeline *mediumClear = nullptr;   // il mezzo vuoto (medium[0]), senza volume della scena
+        QRhiComputePipeline *integrate = nullptr;     // dal mezzo alla griglia
+        QRhiShaderResourceBindings *firstSrb = nullptr;
+        QRhiShaderResourceBindings *integrateSrb[2] = { nullptr, nullptr };
+        QString mediumEnvBuiltFor;
     };
     VolumeState m_vol;
     QString volumeSource(bool compute, const QString &code) const;
     bool ensureVolumeTargets(const QSize &size);
-    bool ensureVolumeGrid(const QSize &outputSize);
+    bool ensureVolumeGrid(const QSize &outputSize, bool env);
     // Prima del main pass; false = niente volume in questo fotogramma.
+    // ubos: i blocchi degli oggetti di questo fotogramma (i cursori).
     bool renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
-                          QRhiResourceUpdateBatch *&updates, const UboData &env);
+                          QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos);
+    // I volumi degli oggetti da disegnare (scena R3, in scena, accesi, col dentro).
+    std::vector<SurfaceObject *> objectVolumesToDraw() const;
+    bool ensureVolumeMedium(bool env);
+    QString volumeMediumSource(int kind, const QString &code) const;
+    QString objectVolumeSource(SurfaceObject &o, const QString &code);
+    bool ensureObjectVolumePipeline(SurfaceObject &o);
+    // I binding del compute di un oggetto: il mezzo da leggere (cur) e l'altro da scrivere.
+    void setObjectVolumeBindings(SurfaceObject &o, int cur);
+    void releaseObjectVolume(SurfaceObject &o);
+    SurfaceObject *objectAt(int index) const;
     // Dopo gli opachi, dentro il main pass: lo chiude, compone, lo riapre.
     void composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize);
     void releaseVolumeResources();

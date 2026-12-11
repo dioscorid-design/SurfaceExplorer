@@ -2192,7 +2192,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             // prospettiva (scelta dell'utente, 2026-12-05): il gas parte da li', e
             // cio' che stava dietro -- gli spigoli del reticolo -- restava senza
             // velo, righe nette sopra le nubi (glwidget_volume.cpp).
-            m_projection.ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, volumeShown() ? 0.0f : -farPlane, farPlane);
+            m_projection.ortho(-halfWidth, halfWidth, -halfHeight, halfHeight, anyVolumeShown() ? 0.0f : -farPlane, farPlane);
         } else {
             m_projection.perspective(effectiveCameraFov(), aspect, nearPlane, farPlane);
         }
@@ -2585,7 +2585,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
 
     // IL VOLUME DELLA SCENA (glwidget_volume.cpp): la griglia del gas, e il
     // main pass nel render target con la profondita' leggibile.
-    const bool volumePass = !m_isFlatView && renderVolumeGrid(cb, outputSize, resourceUpdates, objectUbos.front());
+    const bool volumePass = !m_isFlatView && renderVolumeGrid(cb, outputSize, resourceUpdates, objectUbos);
 
     // --- RENDER PASS ---
     QColor clearColor = QColor::fromRgbF(m_bgColor.x(), m_bgColor.y(), m_bgColor.z());
@@ -2732,6 +2732,7 @@ void GLWidget::releaseObjectResources(SurfaceObject &o)
     releaseTubeFramePipeline(o);
     releaseSharedEdgePipeline(o);
     releaseDriveProbe(o);
+    releaseObjectVolume(o);
     if (o.sharedEdgeTex) {
         o.sharedEdgeTex->destroy();
         delete o.sharedEdgeTex;
@@ -9318,6 +9319,7 @@ void GLWidget::resetTime() {
     m_obj->timeTex = 0.0f;
     m_timeBg = 0.0f;
     m_vol.time = 0.0f;   // il volume della scena (glwidget_volume.cpp)
+    m_obj->volume.time = 0.0f;
     update();
 }
 
@@ -9606,6 +9608,8 @@ void GLWidget::advanceObjectClocksBy(SurfaceObject &o, float dt) {
 
     // OROLOGIO DELLA TEXTURE DEL BORDO: stesso dt, proprio flag.
     if (o.borderTexAnimating) o.borderTimeTex += dt;
+    // Il volume dentro l'oggetto (glwidget_volume.cpp).
+    if (o.volume.enabled && o.volume.animating) o.volume.time += dt;
 }
 
 GLWidget::ClockTimes GLWidget::clockTimes(const SurfaceObject &o) const {

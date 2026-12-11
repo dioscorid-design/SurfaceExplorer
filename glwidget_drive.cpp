@@ -218,19 +218,6 @@ bool fieldReadsTexture(const QString &code)
     return re.match(code).hasMatch();
 }
 
-// La parte del fragment del ray marcher che calcola il campo: tutto cio' che
-// precede le normali (dichiarazioni, rawField, map, mapInner), con ingressi e
-// uscite del fragment ridotti a variabili globali. Il resto (marcia, luci,
-// texture, main) usa cio' che un compute non ha.
-QString fieldLibrary(const QString &fragment)
-{
-    const int cut = fragment.indexOf(QLatin1String("vec3 calcNormal(vec3 pos)"));
-    if (cut < 0) return QString();
-    QString src = fragment.left(cut);
-    static const QRegularExpression ioRe(QStringLiteral(R"(layout\s*\(\s*location\s*=\s*\d+\s*\)\s*(in|out)\s+)"));
-    src.remove(ioRe);
-    return src;
-}
 
 // La lettura e' arrivata: i nodi nelle parti del collider.
 void finishProbe(DriveProbe &p, int serial)
@@ -305,13 +292,28 @@ bool GLWidget::driveCollisionsOn() const
            && driveCollisionsAvailable();
 }
 
+// La parte del fragment del ray marcher che calcola il campo: tutto cio' che
+// precede le normali (dichiarazioni, rawField, map, mapInner), con ingressi e
+// uscite del fragment ridotti a variabili globali. Il resto (marcia, luci,
+// texture, main) usa cio' che un compute non ha. La usano la sonda degli urti
+// e il volume dentro un oggetto (glwidget_volume.cpp).
+QString GLWidget::implicitFieldLibrary(const QString &fragment)
+{
+    const int cut = fragment.indexOf(QLatin1String("vec3 calcNormal(vec3 pos)"));
+    if (cut < 0) return QString();
+    QString src = fragment.left(cut);
+    static const QRegularExpression ioRe(QStringLiteral(R"(layout\s*\(\s*location\s*=\s*\d+\s*\)\s*(in|out)\s+)"));
+    src.remove(ioRe);
+    return src;
+}
+
 bool GLWidget::buildDriveProbePipeline(SurfaceObject &o, DriveProbe &probe)
 {
     QShader shader;
     QString error;
     probe.cutCompiled = false;
     if (probe.kind == DriveProbe::Implicit) {
-        const QString lib = fieldLibrary(probe.source);
+        const QString lib = implicitFieldLibrary(probe.source);
         if (lib.isEmpty() || !TubeCurveSampler::bakeCompute(rhi(), lib + fieldProbeMain(), &shader, &error)) {
             qWarning() << "DRIVE: sonda degli urti del ray marching non compilata, la superficie non ferma la camera:"
                        << error;

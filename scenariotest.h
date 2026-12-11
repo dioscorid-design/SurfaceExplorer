@@ -355,6 +355,8 @@ private:
     void runSceneSeekScenarios();
     // Il volume della scena (scenariotest_volume.cpp): --scenario-only scene-volume.
     void runSceneVolumeScenarios();
+    // Il volume dentro un oggetto (2026-12-11), in coda a runSceneVolumeScenarios.
+    void runObjectVolumeScenarios();
     // Il semispazio di H3 (scenariotest_halfspace.cpp). Da sola:
     // --scenario-only half-space.
     void runHalfSpaceScenarios();

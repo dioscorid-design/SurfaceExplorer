@@ -703,9 +703,150 @@ void ScenarioTest::runSceneVolumeScenarios()
         wait(300);
     }
 
+    runObjectVolumeScenarios();
+
     // NEW: il volume se ne va.
     newScene();
     check(!m_mw->m_scene.volumeEnabled && !gl->isVolumeEnabled() && m_mw->m_scene.volumeCode.isEmpty()
               && !m_mw->editingVolume(),
           QStringLiteral("NEW: volume spento e vuoto, bersaglio non piu' Volume"));
+}
+
+// IL VOLUME DENTRO UN OGGETTO (scelta dell'utente, 2026-12-11; per ora R3 e
+// ray marching): il gas solo dove il campo dell'oggetto e' negativo, fissato
+// all'oggetto. Una sfera di ray marching di raggio 1 resa trasparente, la
+// camera a 4 dal centro: col volume dell'oggetto cambiano i pixel del suo
+// disco, e nessuno fuori; spostata la sfera, il gas va con lei; da dentro la
+// sfera, opaca, il gas c'e'; col volume della scena acceso insieme, si sommano.
+void ScenarioTest::runObjectVolumeScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    m_lines.append(QStringLiteral("-- il volume dentro un oggetto --"));
+    if (!buildScene(false, { QStringLiteral("surfaces/Implicit/3D/Sphere.json") })) return;
+    m_mw->selectSceneObject(1);
+    gl->setObjectPosition(QVector3D());
+    gl->setObjectScale(1.0f);
+    gl->setNutationSpeed(0.0f);
+    gl->setPrecessionSpeed(0.0f);
+    gl->setSpinSpeed(0.0f);
+    if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+    gl->setCameraYaw(0.0f);
+    gl->setCameraPitch(0.0f);
+    gl->setCameraRoll(0.0f);
+    gl->setAlpha(0.25f);
+    const auto shot = [&](const QString &file) {
+        wait(250);
+        const QImage img = gl->grabFramebuffer();
+        img.save(m_outDir + QLatin1Char('/') + file);
+        return img;
+    };
+    // I punti (a passo 4) che cambiano fra due immagini, dentro un disco di
+    // raggio rIn attorno a c e fuori da quello di raggio rOut (pixel).
+    struct Changed {
+        int inside = 0, outside = 0;
+    };
+    const auto changed = [](const QImage &a, const QImage &b, const QPointF &c, double rIn, double rOut) {
+        Changed n;
+        if (a.size() != b.size()) return n;
+        for (int y = 0; y < a.height(); y += 4)
+            for (int x = 0; x < a.width(); x += 4) {
+                const QColor p = a.pixelColor(x, y), q = b.pixelColor(x, y);
+                const int d = std::abs(p.red() - q.red()) + std::abs(p.green() - q.green()) + std::abs(p.blue() - q.blue());
+                if (d < 30) continue;
+                const double r = std::hypot(x - c.x(), y - c.y());
+                if (r < rIn) ++n.inside;
+                else if (r > rOut) ++n.outside;
+            }
+        return n;
+    };
+    // Il raggio della sfera sullo schermo: asin(1/4) contro meta' del campo visivo (45 gradi).
+    const QImage off = shot(QStringLiteral("object-volume-off.png"));
+    const double half = off.height() * 0.5;
+    const double rDisk = half * std::tan(std::asin(0.25)) / std::tan(22.5 * M_PI / 180.0);
+    const QPointF centre(off.width() * 0.5, off.height() * 0.5);
+    const QString green = QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 3.0, 0.0, 0.6); }");
+    check(gl->objectVolumeHasInside(1) && !gl->objectVolumeShown(1),
+          QStringLiteral("sfera di ray marching in una scena R3: ha un dentro, e il volume e' spento"));
+    gl->setObjectVolumeCode(1, green);
+    gl->setObjectVolumeEnabled(1, true);
+    const QImage on = shot(QStringLiteral("object-volume-on.png"));
+    const Changed c1 = changed(off, on, centre, 0.9 * rDisk, 1.1 * rDisk);
+    check(gl->objectVolumeShown(1) && gl->objectVolumeError(1).isEmpty() && !gl->volumeShown()
+              && c1.inside > 200 && c1.outside == 0,
+          QStringLiteral("volume della sfera: cambiano i punti del suo disco (%1) e nessuno fuori (%2); il volume "
+                         "della scena resta spento (%3)")
+              .arg(c1.inside).arg(c1.outside).arg(gl->objectVolumeError(1)));
+
+    // La sfera spostata a destra: il gas va con lei.
+    gl->setObjectPosition(QVector3D(1.5f, 0.0f, 0.0f));
+    const QImage movedOff = [&] {
+        gl->setObjectVolumeEnabled(1, false);
+        return shot(QStringLiteral("object-volume-moved-off.png"));
+    }();
+    gl->setObjectVolumeEnabled(1, true);
+    const QImage movedOn = shot(QStringLiteral("object-volume-moved-on.png"));
+    // Fuori asse la sfera si proietta come un'ellisse piu' larga: la sua
+    // sagoma la da' l'immagine senza gas (la sfera trasparente sullo sfondo),
+    // allargata di 8 pixel per il passo delle colonne del gas.
+    Changed c2;
+    {
+        const QColor bg = movedOff.pixelColor(4, 4);
+        const auto onSphere = [&](int x, int y) {
+            for (int dy = -8; dy <= 8; dy += 4)
+                for (int dx = -8; dx <= 8; dx += 4) {
+                    const int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= movedOff.width() || yy >= movedOff.height()) continue;
+                    const QColor q = movedOff.pixelColor(xx, yy);
+                    if (std::abs(q.red() - bg.red()) + std::abs(q.green() - bg.green()) + std::abs(q.blue() - bg.blue()) > 12)
+                        return true;
+                }
+            return false;
+        };
+        for (int y = 0; y < movedOn.height(); y += 4)
+            for (int x = 0; x < movedOn.width(); x += 4) {
+                const QColor p = movedOff.pixelColor(x, y), q = movedOn.pixelColor(x, y);
+                if (std::abs(p.red() - q.red()) + std::abs(p.green() - q.green()) + std::abs(p.blue() - q.blue()) < 30) continue;
+                if (onSphere(x, y)) ++c2.inside;
+                else ++c2.outside;
+            }
+    }
+    check(c2.inside > 150 && c2.outside == 0,
+          QStringLiteral("sfera spostata: il gas va con lei (%1 punti nella sua sagoma, %2 fuori)")
+              .arg(c2.inside).arg(c2.outside));
+    gl->setObjectPosition(QVector3D());
+
+    // Da dentro, la sfera opaca: senza volume la parete, col volume il gas davanti.
+    gl->setAlpha(1.0f);
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.3f));
+    gl->setObjectVolumeEnabled(1, false);
+    const QImage insideOff = shot(QStringLiteral("object-volume-inside-off.png"));
+    gl->setObjectVolumeEnabled(1, true);
+    const QImage insideOn = shot(QStringLiteral("object-volume-inside-on.png"));
+    const Changed c3 = changed(insideOff, insideOn, centre, 1e9, 1e9);
+    const QColor mid = insideOn.pixelColor(insideOn.width() / 2, insideOn.height() / 2);
+    const QColor midOff = insideOff.pixelColor(insideOff.width() / 2, insideOff.height() / 2);
+    check(c3.inside > 1000 && mid.green() > midOff.green() + 30,
+          QStringLiteral("da dentro la sfera opaca: il gas davanti alla parete (%1 punti cambiano, verde al centro "
+                         "%2 -> %3)").arg(c3.inside).arg(midOff.green()).arg(mid.green()));
+
+    // Col volume della scena acceso: fuori dal disco il suo gas, dentro anche
+    // quello della sfera.
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+    gl->setAlpha(0.25f);
+    gl->setVolumeCode(QString());
+    gl->setVolumeEnabled(true);
+    gl->setObjectVolumeEnabled(1, false);
+    const QImage envOnly = shot(QStringLiteral("object-volume-env-only.png"));
+    gl->setObjectVolumeEnabled(1, true);
+    const QImage both = shot(QStringLiteral("object-volume-env-and-object.png"));
+    const Changed c4 = changed(envOnly, both, centre, 0.9 * rDisk, 1.1 * rDisk);
+    const Changed c5 = changed(off, envOnly, centre, 0.0, 1.1 * rDisk);
+    check(gl->volumeShown() && c4.inside > 200 && c4.outside == 0 && c5.outside > 200,
+          QStringLiteral("col volume della scena: il suo gas fuori dal disco (%1 punti), quello della sfera si somma "
+                         "dentro (%2 punti) e non fuori (%3)")
+              .arg(c5.outside).arg(c4.inside).arg(c4.outside));
+    gl->setVolumeEnabled(false);
+    gl->setObjectVolumeEnabled(1, false);
+    gl->setAlpha(1.0f);
 }
