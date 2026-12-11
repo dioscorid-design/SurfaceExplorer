@@ -176,11 +176,11 @@ MainWindow::SceneFingerprint MainWindow::sceneFingerprint() const
     bg.remove(QLatin1String("hintText"));
     bg.remove(QLatin1String("hintSeconds"));
     root.insert(QLatin1String("background"), bg);
-    // IL VOLUME della scena, qualunque oggetto sia selezionato (il record lo
-    // scrive solo per l'ambiente): senza il messaggio, come lo sfondo.
-    root.remove(QLatin1String("volume"));
+    // IL VOLUME del selezionato (il record lo scrive per ogni oggetto, e per
+    // l'ambiente con Reach e Quality della scena): senza il messaggio, come lo sfondo.
     {
-        QJsonObject vol = volumeJson();
+        QJsonObject vol = root.value(QLatin1String("volume")).toObject();
+        root.remove(QLatin1String("volume"));
         vol.remove(QLatin1String("hintText"));
         vol.remove(QLatin1String("hintSeconds"));
         if (!vol.isEmpty()) root.insert(QLatin1String("volume"), vol);
@@ -1626,8 +1626,8 @@ void MainWindow::warnSharedConstantsOnRecordLoad(const QString &recordPath)
         }
         if (ui->glWidget && ui->glWidget->isBackgroundTextureEnabled())
             parts << qMakePair(QStringLiteral("the background"), constantsUsedIn(m_scene.bgTextureCode));
-        if (m_scene.volumeEnabled)
-            parts << qMakePair(QStringLiteral("the volume"), constantsUsedIn(m_scene.volumeCode));
+        if (m_scene.volume.enabled)
+            parts << qMakePair(QStringLiteral("the volume"), constantsUsedIn(m_scene.volume.code));
 
         QStringList lines, signature, free;
         for (const QChar c : QStringLiteral("ABCDEF")) {
@@ -1711,7 +1711,7 @@ void MainWindow::applySurfaceExample(LibraryItem d, bool asObject)
     m_userStoppedGeomClock = false;
     m_userStoppedTexClock = false;
     if (!asObject) m_userStoppedBgClock = false;
-    if (!asObject) m_userStoppedVolumeClock = false;
+    m_userStoppedVolumeClock = false;   // del volume dell'oggetto caricato
     m_userStoppedMeshTexClock = false;
 
     // 1. Pulizia totale. Della SCENA (moti, camera, sfondo, suono): un oggetto
@@ -2972,11 +2972,10 @@ void MainWindow::restartRecordClocks(const LibraryItem &data, bool asObject)
         if (!asObject && data.bgTextureEnabled && hasTimeVariable(m_scene.bgTextureCode)) {
             ui->glWidget->setBackgroundTextureAnimating(true);
         }
-        // E il volume, se acceso e animato (dal suo orologio azzerato).
-        if (!asObject) {
-            ui->glWidget->resetVolumeTime();
-            ui->glWidget->setVolumeAnimating(volumeWantsClock());
-        }
+        // E il volume dell'oggetto caricato (dell'ambiente il gas della
+        // scena), se acceso e animato, dal suo orologio azzerato.
+        resetEditedVolumeTime();
+        setEditedVolumeAnimating(volumeWantsClock());
     }
 
     // RUN "ONE-SHOT" DELLA TEXTURE RAY MARCHING: il record e' appena stato

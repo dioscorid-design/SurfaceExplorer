@@ -1438,8 +1438,8 @@ void MainWindow::updateConstantsUIState() {
     // ...con il suo script non ancora eseguito (l'applicato e' la riga sopra).
     glslBlocks << stripCodeComments(m_scene.bgTextureScriptText);
     // Il volume della scena, acceso: legge gli stessi cursori dello sfondo.
-    if (m_scene.volumeEnabled)
-        glslBlocks << stripCodeComments(m_scene.volumeCode) << stripCodeComments(m_scene.volumeScriptText);
+    if (m_scene.volume.enabled)
+        glslBlocks << stripCodeComments(m_scene.volume.code) << stripCodeComments(m_scene.volume.scriptText);
 
     // L'EDITOR E' SEMPRE GLSL. Vale per tutti e tre i modi dello script
     // (superficie, texture, sound) e per entrambe le tab: lo script di
@@ -1545,7 +1545,7 @@ void MainWindow::updateConstantsUIState() {
                         << stripCodeComments(ui->glWidget->currentDisplacementCode());
         }
         appliedGlsl << stripCodeComments(m_scene.bgTextureCode);
-        if (m_scene.volumeEnabled) appliedGlsl << stripCodeComments(m_scene.volumeCode);
+        if (m_scene.volume.enabled) appliedGlsl << stripCodeComments(m_scene.volume.code);
         if (eng) appliedMath += " " + eng->appliedPath4D().join(QLatin1Char(' '))
                               + " " + eng->appliedPath3D().join(QLatin1Char(' '));
     }

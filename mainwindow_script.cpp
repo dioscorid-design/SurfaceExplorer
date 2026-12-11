@@ -163,7 +163,7 @@ void MainWindow::onRunCurrentScript()
         if (ui->btnRunCurrentScript->text().startsWith("Stop")) {
             // VOLUME: lo Stop ferma il suo solo orologio, protetto dai ricalcoli.
             if (editingVolume() && ui->glWidget) {
-                ui->glWidget->setVolumeAnimating(false);
+                setEditedVolumeAnimating(false);
                 m_userStoppedVolumeClock = true;
                 updateMasterButtonState();
                 updateScriptButtonText();
@@ -220,12 +220,12 @@ void MainWindow::onRunCurrentScript()
 
         // RUN COL BERSAGLIO VOLUME sul codice gia' applicato e animato: solo il
         // riavvio del suo orologio.
-        if (editingVolume() && ui->glWidget && !ui->glWidget->isVolumeAnimating()
-            && m_scene.volumeEnabled
-            && currentText.trimmed() == m_scene.volumeCode.trimmed()
-            && hasTimeVariable(m_scene.volumeCode)) {
+        if (editingVolume() && ui->glWidget && !editedVolumeAnimating()
+            && m_scene.volume.enabled
+            && currentText.trimmed() == m_scene.volume.code.trimmed()
+            && hasTimeVariable(m_scene.volume.code)) {
             m_userStoppedVolumeClock = false;
-            ui->glWidget->setVolumeAnimating(true);
+            setEditedVolumeAnimating(true);
             updateMasterButtonState();
             updateScriptButtonText();
             return;
@@ -782,7 +782,7 @@ bool MainWindow::confirmTextureConstantClash(const QString& texCode, const QStri
         // Sfondo in arrivo: contano superficie e texture di superficie, e il
         // volume, che legge gli stessi cursori dell'ambiente.
         inScene.unite(constantsIn(m_scene.surfaceTextureCode));
-        if (m_scene.volumeEnabled) inScene.unite(constantsIn(m_scene.volumeCode));
+        if (m_scene.volume.enabled) inScene.unite(constantsIn(m_scene.volume.code));
     } else {
         // Texture in arrivo: contano superficie e sfondo.
         inScene.unite(constantsIn(m_scene.bgTextureCode));
@@ -1639,8 +1639,8 @@ void MainWindow::updateScriptButtonText() {
         bool texMoving = false;
         if (ui->glWidget) {
             if (editingVolume()) {
-                texMoving = ui->glWidget->isVolumeAnimating() && m_scene.volumeEnabled
-                        && hasTimeVariable(m_scene.volumeCode);
+                texMoving = editedVolumeAnimating() && m_scene.volume.enabled
+                        && hasTimeVariable(m_scene.volume.code);
             } else if (isBackground) {
                 texMoving = ui->glWidget->isBackgroundTextureAnimating()
                         && ui->glWidget->isBackgroundTextureEnabled()

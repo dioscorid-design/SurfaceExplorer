@@ -50,8 +50,8 @@ void MainWindow::syncTextureTreeSelection()
     if (editingVolume()) {
         // VOLUME: il suo codice e la sua ancora, se e' acceso.
         if (!targetTextureOn()) return;
-        activeCode = m_scene.volumeCode;
-        libName = m_scene.volumeLibName;
+        activeCode = m_scene.volume.code;
+        libName = m_scene.volume.libName;
     } else if (editingBorder()) {
         // BORDO: la sua texture e la sua ancora, se si vede.
         if (!ui->glWidget || !ui->glWidget->borderTextureShown()) return;
@@ -714,7 +714,7 @@ void MainWindow::onColorTargetChanged()
         // Il volume: i suoi Color 1/2 se il codice li usa; altrimenti gli
         // slider non hanno niente da colorare.
         if (targetTextureOn() && activeTextureUsesColors()) {
-            target = ui->radioTexColor2->isChecked() ? m_scene.volumeCol2 : m_scene.volumeCol1;
+            target = ui->radioTexColor2->isChecked() ? m_scene.volume.col2 : m_scene.volume.col1;
         } else {
             target = Qt::black;
             slidersEnabled = false;
@@ -1165,8 +1165,10 @@ void MainWindow::applyLibraryTextureToBackground(const LibraryItem &data)
 
 bool MainWindow::textureIncompatible(const LibraryItem &data) const
 {
-    // Le texture Volumes vanno solo sul volume, e il volume prende solo quelle.
+    // Le texture Volumes vanno solo sul volume, e il volume prende solo quelle
+    // (anche quello di un oggetto di ray marching: il resto non conta).
     if (data.isVolume != editingVolume()) return true;
+    if (editingVolume()) return false;
     if (backgroundTextureRefusedHere()) return true;
     if (data.isImage) return false;
     if (editingBackground() || editingBorder()) return data.isImplicitMode;
@@ -1210,11 +1212,18 @@ bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
     QString text;
     QString hint = QStringLiteral("Pick a texture made for this kind of surface, or an image.");
     if (editingVolume()) {
-        text = QStringLiteral("Only volume textures can fill the scene.");
+        text = ui->glWidget && ui->glWidget->selectedObject() > 0
+                   ? QStringLiteral("Only volume textures can fill an object.")
+                   : QStringLiteral("Only volume textures can fill the scene.");
         hint = QStringLiteral("Pick one in Library > Textures > Volumes.");
+    } else if (data.isVolume && sceneStarted() && (m_sceneSpace == SceneSpace::Space3D || sceneSpaceCurved())) {
+        // In una scena R3, H3 o S3 il bersaglio passa da solo al Volume
+        // (retargetForTexture): qui si arriva con un oggetto senza dentro.
+        text = QStringLiteral("This object has no inside for a volume.");
+        hint = QStringLiteral("For now a volume fills ray marching objects of an R³ scene. Select the Environment "
+                              "to fill the whole scene.");
     } else if (data.isVolume) {
-        // Nelle scene R3, H3 e S3 il bersaglio passa da solo al Volume
-        // (retargetForTexture): qui si arriva fuori da quelle scene.
+        // Fuori dalle scene R3, H3 e S3.
         text = QStringLiteral("Volume textures fill the space of an R³, H³ or S³ scene.");
         hint = QStringLiteral("Start an R³, H³ or S³ scene (Scene on the status bar), then pick it again.");
     } else if (editingBorder())   text = QStringLiteral("Ray marching textures can't go on the border.");
@@ -1941,7 +1950,7 @@ bool MainWindow::surfaceTextureShown() const
 
 bool MainWindow::targetTextureOn() const
 {
-    if (editingVolume()) return m_scene.volumeEnabled;
+    if (editingVolume()) return m_scene.volume.enabled;
     if (editingBorder())
         return ui->glWidget && ui->glWidget->borderTextureEnabled()
                && !ui->glWidget->borderTextureCode().trimmed().isEmpty();
@@ -2093,7 +2102,7 @@ bool MainWindow::activeTextureUsesColorToken(const QString &token) const
     }
     // Il volume: il suo codice (vuoto = quello di prova, che li usa entrambi).
     if (editingVolume()) {
-        return m_scene.volumeCode.trimmed().isEmpty() || m_scene.volumeCode.contains(token);
+        return m_scene.volume.code.trimmed().isEmpty() || m_scene.volume.code.contains(token);
     }
 
     // In Ray Marching la texture vive SEMPRE nel campo dedicato (lineTexture) e i
@@ -2155,7 +2164,7 @@ bool MainWindow::hasSavableTexture() const
     // VOLUME: il suo script, come lo mostra il dock, o il codice applicato.
     if (editingVolume()) {
         const QString code = (m_currentScriptMode == ScriptModeTexture) ? scriptText(shownScriptSlot())
-                                                                        : m_scene.volumeCode;
+                                                                        : m_scene.volume.code;
         return !code.trimmed().isEmpty();
     }
     // BORDO: il suo codice (o la sua immagine), come lo mostra il dock Script o

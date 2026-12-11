@@ -1080,9 +1080,9 @@ void MainWindow::setupRendererDock()
         else if (editingVolume()) {
             // Il volume: Color 1/2 scelgono la tinta (solo se il codice la usa).
             if (targetTextureOn() && activeTextureUsesColors()) {
-                if (ui->radioTexColor2->isChecked()) m_scene.volumeCol2 = newColor;
-                else m_scene.volumeCol1 = newColor;
-                ui->glWidget->setVolumeColors(m_scene.volumeCol1, m_scene.volumeCol2);
+                if (ui->radioTexColor2->isChecked()) m_scene.volume.col2 = newColor;
+                else m_scene.volume.col1 = newColor;
+                pushVolumeColors();
             }
         }
         else if (editingBackground()) {

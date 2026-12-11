@@ -46,6 +46,7 @@ void MainWindow::saveObjectSession(ObjectSession &s) const
     s.userStoppedTexClock = m_userStoppedTexClock;
     s.userStoppedMeshTexClock = m_userStoppedMeshTexClock;
     s.userStoppedBorderTexClock = m_userStoppedBorderTexClock;
+    s.userStoppedVolumeClock = m_userStoppedVolumeClock;
     s.meshTextureScriptText = m_meshTextureScriptText;
     s.meshTextureScriptBase = m_meshTextureScriptBase;
     s.meshTextureScriptPart = m_meshTextureScriptPart;
@@ -77,6 +78,7 @@ void MainWindow::saveObjectSession(ObjectSession &s) const
     s.activity.borderRunning = a.borderRunning;
     s.activity.rotationAvailable = hasAnyRotationSpeed();
     s.activity.fromGeo = s.geoAnimating;
+    s.activity.volAvailable = a.volAvailable;
     s.textureViewTouched = m_textureViewTouched;
     // Si chiude modificato? Le modifiche di un oggetto non selezionato non
     // cambiano finche' non lo si riapre: basta ricordarlo qui.
@@ -115,6 +117,7 @@ void MainWindow::openObjectSession(const ObjectSession &s)
     m_userStoppedTexClock = s.userStoppedTexClock;
     m_userStoppedMeshTexClock = s.userStoppedMeshTexClock;
     m_userStoppedBorderTexClock = s.userStoppedBorderTexClock;
+    m_userStoppedVolumeClock = s.userStoppedVolumeClock;
     m_meshTextureScriptText = s.meshTextureScriptText;
     m_meshTextureScriptBase = s.meshTextureScriptBase;
     m_meshTextureScriptPart = s.meshTextureScriptPart;
@@ -293,6 +296,9 @@ int MainWindow::addPresetAsObject(const LibraryItem &d, const QString &name)
         updateRenderState();
     }
     m_loadingAsObject = wasLoading;
+    // Il radio Volume per l'oggetto caricato: entra selezionato e vuoto, e solo
+    // il load gli da' il ray marching (il dentro del suo volume).
+    refreshVolumeTargetAvailability();
     // L'oggetto e' quello del preset: pulito rispetto a se stesso. Che la
     // SCENA sia cambiata lo dice chi lo aggiunge (m_sceneObjectsChanged).
     markSceneClean();
@@ -1452,6 +1458,9 @@ void MainWindow::showSelectedObject()
     // i comandi restavano su quelli dell'oggetto di prima.
     setMarcherUI(gl->hybridMarcher());
     showShellThickness(gl->shellThickness());
+    // Col bersaglio Volume il volume del nuovo selezionato; un oggetto senza
+    // dentro (una superficie parametrica) riporta il dock sullo sfondo.
+    refreshVolumeTargetAvailability();
     onColorTargetChanged();
     refreshTextureCheckbox();
     updateTextureUIState(m_scene.surfaceTextureState);

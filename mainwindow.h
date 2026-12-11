@@ -1257,11 +1257,14 @@ private:
     // ==========================================================
     // IL VOLUME DELLA SCENA (mainwindow_volume.cpp)
     // ==========================================================
-    // Il bersaglio Volume del Renderer (solo nelle scene 3D) e i suoi
-    // cursori Scale, Reach, Density, Quality. Lo stato e' in m_scene
-    // (SceneState::volume*); il motore ne e' la copia (syncVolumeToEngine).
+    // Il bersaglio Volume del Renderer (nelle scene R3, H3 e S3) e i suoi
+    // cursori Scale, Reach, Density, Quality. Lo stato e' in m_scene: il volume
+    // del selezionato (ObjectState::volume; dell'ambiente il gas della scena,
+    // di un oggetto il gas dentro di lui), Reach e Quality della scena; il
+    // motore ne e' la copia (syncVolumeToEngine).
     void setupVolumeControls();
-    // Il radio Volume c'e' solo in una scena 3D; uscendone col bersaglio
+    // Il radio Volume c'e' solo in una scena R3, H3 o S3, e per un oggetto se
+    // ha un dentro (GLWidget::objectVolumeHasInside); senza, col bersaglio
     // Volume il dock torna sullo sfondo.
     void refreshVolumeTargetAvailability();
     bool volumeTargetAvailable() const;
@@ -1277,6 +1280,16 @@ private:
     void syncVolumeToEngine();
     // L'orologio del volume secondo le regole degli altri: master, stop a mano, tempo nel codice.
     bool volumeWantsClock() const;
+    // IL VOLUME DEL SELEZIONATO NEL MOTORE (2026-12-11): l'ambiente ha il volume
+    // della scena (GLWidget::setVolume*), un oggetto il suo (setObjectVolume*).
+    // Chi agisce sul volume del dock passa di qui.
+    bool editedVolumeAnimating() const;
+    void setEditedVolumeAnimating(bool animating);
+    void resetEditedVolumeTime();
+    bool editedVolumeShown() const;
+    QString editedVolumeError() const;
+    bool validateEditedVolumeCode(const QString &code, QString *error) const;
+    void pushVolumeColors();
     bool volumeHasContent() const;
     // Il blocco "volume" del record dell'ambiente, e il suo contrario.
     QJsonObject volumeJson() const;
@@ -2096,6 +2109,7 @@ private:
         bool userStoppedTexClock = false;
         bool userStoppedMeshTexClock = false;
         bool userStoppedBorderTexClock = false;
+        bool userStoppedVolumeClock = false;   // il suo volume (dell'ambiente il gas della scena)
         QString meshTextureScriptText, meshTextureScriptBase;
         int meshTextureScriptPart = -1;
         QString borderTextureScriptText, borderTextureScriptBase;
@@ -2135,6 +2149,7 @@ private:
             bool borderAvailable = false, borderRunning = false;
             bool rotationAvailable = false;
             bool fromGeo = false;
+            bool volAvailable = false;   // il suo volume, acceso, disegnato e animato
         } activity;
     };
     std::vector<ObjectSession> m_objectSessions = std::vector<ObjectSession>(1);

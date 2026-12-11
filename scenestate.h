@@ -114,6 +114,28 @@ struct ObjectState {
     // Costanti dichiarate dallo script: discrete ("A := int(1,6)") e minimi
     QHash<QString, DiscreteRange> discreteConsts;
     QHash<QString, float> minConsts;
+
+    // IL VOLUME (glwidget_volume.cpp). Dell'AMBIENTE: la texture che riempie
+    // lo spazio della scena (2026-12-05). Di un OGGETTO: il gas dentro di lui,
+    // fissato a lui (2026-12-11). Il codice applicato e il suo script (slot
+    // SlotVolumeTexture del dock Script), l'ancora della Library, i due
+    // colori, Scale e Density del Renderer e il messaggio della voce; Reach e
+    // Quality sono della scena (SceneState). Lo salva il record dell'oggetto
+    // (chiave "volume", MainWindow::volumeJson); il motore ne e' la copia che
+    // disegna (MainWindow::syncVolumeToEngine).
+    struct VolumeData {
+        bool enabled = false;
+        QString scriptText;
+        QString code;
+        QString libName;
+        QColor col1 = QColor::fromRgbF(1.0, 0.62, 0.35);
+        QColor col2 = QColor::fromRgbF(0.35, 0.23, 0.6);
+        float scale = 1.0f;
+        float density = 1.0f;
+        QString hintText;
+        float hintSeconds = 6.0f;
+    };
+    VolumeData volume;
 };
 
 // ----------------------------------------------------------
@@ -152,25 +174,11 @@ struct SceneState : ObjectState {
     QColor bgColor;
     QColor bgTexColor1 = Qt::white;
     QColor bgTexColor2 = Qt::black;
-    // IL VOLUME DELLA SCENA (scene 3D, glwidget_volume.cpp; scelta
-    // dell'utente, 2026-12-05): la texture che riempie lo spazio, col suo
-    // codice applicato e il suo script (slot SlotVolumeTexture del dock
-    // Script), l'ancora della Library, i due colori, i quattro cursori del
-    // Renderer e il messaggio della voce. Della scena, come lo sfondo: lo
-    // salva il record dell'ambiente (chiave "volume", MainWindow::volumeJson),
-    // il motore ne e' la copia che disegna (MainWindow::syncVolumeToEngine).
-    bool volumeEnabled = false;
-    QString volumeScriptText;
-    QString volumeCode;
-    QString volumeLibName;
-    QColor volumeCol1 = QColor::fromRgbF(1.0, 0.62, 0.35);
-    QColor volumeCol2 = QColor::fromRgbF(0.35, 0.23, 0.6);
-    float volumeScale = 1.0f;
+    // IL VOLUME: Reach e Quality sono della SCENA (la griglia del gas e' una
+    // per tutti; scelta dell'utente, 2026-12-11); il resto e' di ciascun
+    // oggetto, ambiente compreso (ObjectState::volume).
     float volumeReach = 40.0f;
-    float volumeDensity = 1.0f;
     int volumeQuality = -1;             // -1 = quella di default del dispositivo
-    QString volumeHintText;
-    float volumeHintSeconds = 6.0f;
     // FOV dei path, uno solo (lo slider e' unico). Applicato SOLO dentro
     // CameraPaths::applyCameraAt (quindi anche nei video, che passano di li');
     // fuori dalle path la proiezione resta al default 45 (lo zoom fuori

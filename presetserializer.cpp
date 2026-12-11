@@ -813,8 +813,10 @@ LibraryItem PresetSerializer::captureMotionState(const QString &name, const Moti
         d.activeMotion = QStringLiteral("drive");
         if (run.driveFlight) d.driveFlight = mw->m_drive->toJson();
     }
-    // IL VOLUME della scena, nel record dell'ambiente (mainwindow_volume.cpp).
-    if (gl->selectedObject() == 0) d.volume = mw->volumeJson();
+    // IL VOLUME, nel record del selezionato (mainwindow_volume.cpp): per
+    // l'ambiente il gas della scena con Reach e Quality, per un oggetto il gas
+    // dentro di lui.
+    d.volume = mw->volumeJson();
 
     // Codice delle texture parametriche: lo SCRIPT (surfaceTextureScript /
     // backgroundTextureScript), cioe' l'editor se le mostra, altrimenti il loro
@@ -1360,11 +1362,11 @@ void PresetSerializer::saveTexture(const QString &path)
     QString borderHint = (isBorder && gl) ? gl->borderTextureHint() : QString();
     float borderHintSecs = (isBorder && gl) ? gl->borderTextureHintSeconds() : 6.0f;
     QString &hintRef  = isBorder ? borderHint
-                      : isVolume ? m_mainWindow->m_scene.volumeHintText
+                      : isVolume ? m_mainWindow->m_scene.volume.hintText
                       : isBg ? m_mainWindow->m_currentBgTextureHintText
                              : m_mainWindow->m_currentTextureHintText;
     float   &hintSecs = isBorder ? borderHintSecs
-                      : isVolume ? m_mainWindow->m_scene.volumeHintSeconds
+                      : isVolume ? m_mainWindow->m_scene.volume.hintSeconds
                       : isBg ? m_mainWindow->m_currentBgTextureHintSeconds
                              : m_mainWindow->m_currentTextureHintSeconds;
     if (!askSceneHint(m_mainWindow, &hintRef, "texture"))
@@ -1386,7 +1388,7 @@ void PresetSerializer::saveTexture(const QString &path)
     // bersaglio Background si salvava il campo della texture di superficie.
     if (isVolume) {
         currentCode = m_mainWindow->scriptText(MainWindow::SlotVolumeTexture);
-        if (currentCode.trimmed().isEmpty()) currentCode = m_mainWindow->m_scene.volumeCode;
+        if (currentCode.trimmed().isEmpty()) currentCode = m_mainWindow->m_scene.volume.code;
         root["isImplicitMode"] = false;
         root["isVolume"] = true;
     } else if (isBorder) {
@@ -1442,8 +1444,8 @@ void PresetSerializer::saveTexture(const QString &path)
 
     if (isVolume) {
         root["hasCustomColors"] = true;
-        root["color1"] = m_mainWindow->m_scene.volumeCol1.name();
-        root["color2"] = m_mainWindow->m_scene.volumeCol2.name();
+        root["color1"] = m_mainWindow->m_scene.volume.col1.name();
+        root["color2"] = m_mainWindow->m_scene.volume.col2.name();
     } else if (isBorder && gl) {
         // Inquadratura e colori della texture del BORDO.
         const GLWidget::BorderStyle b = gl->borderStyle();

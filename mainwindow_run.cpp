@@ -9,9 +9,9 @@ void MainWindow::performMasterStop()
 {
     m_masterStopped = true;
 
-    // Lo sfondo e' della scena (T si ferma col path, qui sotto), e il volume.
+    // Lo sfondo e' della scena (T si ferma col path, qui sotto). Il volume e'
+    // di ogni oggetto, ambiente compreso: stopObjectForMaster.
     if (ui->glWidget) ui->glWidget->setBackgroundTextureAnimating(false);
-    if (ui->glWidget) ui->glWidget->setVolumeAnimating(false);
 
     // Gli OGGETTI: il selezionato, poi (in una scena) tutti gli altri.
     stopObjectForMaster();
@@ -51,8 +51,9 @@ void MainWindow::stopObjectForMaster()
         // siccome updateMasterButtonState le considera attivita' in moto, il
         // tasto restava su "STOP" senza avere piu' nulla da fermare.
         ui->glWidget->setAllMeshTexturesAnimating(false);
-        // E la texture del bordo, che ha un orologio suo.
+        // E la texture del bordo, che ha un orologio suo, e il volume.
         ui->glWidget->setBorderTextureAnimating(false);
+        setEditedVolumeAnimating(false);
         // Stop esplicito: alza il gate come gli altri stop, o il primo ricalcolo
         // (commit di equazione, toggle sfondo) le riaccenderebbe. Lo riarma il
         // master Start, che deve poter rimettere in moto qualunque cosa.
@@ -81,6 +82,7 @@ void MainWindow::startObjectForMaster()
     m_userStoppedTexClock = false;
     m_userStoppedMeshTexClock = false;
     m_userStoppedBorderTexClock = false;
+    m_userStoppedVolumeClock = false;
     // Orologi: le stesse regole del Run.
     applyAnimationState(hasTimeVariable(equationModuleCode()));
     // Flusso geodetico: lo riaccende il suo ricalcolo (updateGeodesicMesh
@@ -128,10 +130,13 @@ MainWindow::SceneMasterState MainWindow::sceneMasterState() const
         const bool rotationAvailable = k != 0 && o.rotationAvailable;
         const bool rotationRunning = gl->isObjectRotating(k);
         const bool pathAvailable = gl->objectPathCanRun(k), pathRunning = gl->isObjectPathRunning(k);
-        st.any = st.any || eqRunning || o.texAnyRunning || o.borderRunning || rotationRunning || pathRunning;
+        // Il suo volume (dell'ambiente il gas della scena): l'orologio dal motore.
+        const bool volumeRunning = o.volAvailable && (k == 0 ? gl->isVolumeAnimating() : gl->objectVolumeAnimating(k));
+        st.any = st.any || eqRunning || o.texAnyRunning || o.borderRunning || rotationRunning || pathRunning
+                 || volumeRunning;
         st.all = st.all && (!o.eqAvailable || eqRunning) && (!o.texAvailable || o.texRunning)
                  && (!o.borderAvailable || o.borderRunning) && (!rotationAvailable || rotationRunning)
-                 && (!pathAvailable || pathRunning);
+                 && (!pathAvailable || pathRunning) && (!o.volAvailable || volumeRunning);
     }
     return st;
 }
@@ -643,7 +648,7 @@ void MainWindow::runSceneScript(RunOrigin origin, bool runDockOnly)
     //    PROPRIO tempo"). Stessa correzione fatta nel load dei record.
     const bool geomHasTime = hasTimeVariable(currentScript);
     const bool otherHasTime = hasTimeVariable(m_scene.surfaceTextureCode + "\n" + m_scene.bgTextureCode)
-                              || (m_scene.volumeEnabled && hasTimeVariable(m_scene.volumeCode))
+                              || (m_scene.volume.enabled && hasTimeVariable(m_scene.volume.code))
                               || anyMeshTextureCodeAnimated();
     if (!applyOnly && (geomHasTime || otherHasTime)) {
         applyAnimationState(geomHasTime, runDockOnly);
@@ -789,7 +794,7 @@ void MainWindow::runSceneImplicit(RunOrigin origin, bool runDockOnly)
     if (ui->glWidget->isBackgroundTextureEnabled() && hasTimeVariable(m_scene.bgTextureCode)) {
         texAnimated = true;
     }
-    if (m_scene.volumeEnabled && hasTimeVariable(m_scene.volumeCode)) texAnimated = true;
+    if (m_scene.volume.enabled && hasTimeVariable(m_scene.volume.code)) texAnimated = true;
 
     const bool applyOnly = (origin == RunOrigin::ServiceCommit);
 
@@ -1904,8 +1909,8 @@ MainWindow::MasterActivity MainWindow::masterActivity() const
     a.bgAvailable = gl->isBackgroundTextureEnabled() && hasTimeVariable(m_scene.bgTextureCode);
     a.bgRunning = a.bgAvailable && gl->isBackgroundTextureAnimating();
     // IL VOLUME della scena: acceso, disegnato e animato.
-    a.volAvailable = m_scene.volumeEnabled && gl->volumeShown() && hasTimeVariable(m_scene.volumeCode);
-    a.volRunning = a.volAvailable && gl->isVolumeAnimating();
+    a.volAvailable = m_scene.volume.enabled && editedVolumeShown() && hasTimeVariable(m_scene.volume.code);
+    a.volRunning = a.volAvailable && editedVolumeAnimating();
 
     // MOTO DELLA CAMERA: rotazioni, path 4D e path 3D si escludono a vicenda e
     // START ne avvia uno (applyStartSideEffects): basta che uno giri.
@@ -2183,8 +2188,8 @@ void MainWindow::applyAnimationState(bool animated, bool dockOnly) {
                         !m_masterStopped && hasTimeVariable(m_scene.bgTextureCode)
                                   && ui->glWidget->isBackgroundTextureEnabled()
                                   && !m_userStoppedBgClock);
-            // E il VOLUME della scena: il suo tempo e il suo stop a mano.
-            ui->glWidget->setVolumeAnimating(volumeWantsClock());
+            // E il VOLUME del selezionato: il suo tempo e il suo stop a mano.
+            setEditedVolumeAnimating(volumeWantsClock());
         }
     }
 
