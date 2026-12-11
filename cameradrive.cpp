@@ -397,16 +397,14 @@ void CameraDrive::appendStep(const DriveControls &c)
         if (m_controls.collisions) {
             // GLI URTI: la camera scivola sulle superfici invece di attraversarle
             // (GLWidget::slideDriveCamera), e una superficie in moto la spinge,
-            // anche ferma. L'urto toglie al veicolo la velocita' contro la
-            // superficie: restano quelle del moto vero, in avanti e in su (di
-            // lato il veicolo non va; quel tratto lo ha gia' fatto).
-            const QVector3D to = m_view->slideDriveCamera(s.pos, move, kCollisionRadius, &m_contact);
-            if (m_contact) {
-                const QVector3D v = s.rot.conjugated().rotatedVector(to - s.pos) / h;
-                s.speed = -v.z();
-                s.lift = v.y();
-            }
-            s.pos = to;
+            // anche ferma. Lo scivolamento toglie dal passo la parte contro la
+            // superficie; la velocita' del veicolo resta quella dei comandi, e a
+            // ogni passo contro la parete va tutta lungo di lei. Prima l'urto
+            // la sostituiva con la sola parte in avanti del moto riuscito, quasi
+            // zero contro una parete di fronte: la crociera la rialzava, l'urto
+            // dopo la riazzerava, e la camera restava incollata (segnalato
+            // dall'utente il 2026-12-11).
+            s.pos = m_view->slideDriveCamera(s.pos, move, kCollisionRadius, &m_contact);
         } else {
             s.pos += move;
         }
@@ -427,13 +425,10 @@ void CameraDrive::appendStep(const DriveControls &c)
         if (m_controls.collisions) {
             // GLI URTI NELLE SCENE CURVE: lo scivolamento nella carta della
             // camera dove le geodetiche sono rette, Klein in H3 e gnomonica in
-            // S3 (GLWidget::slideDriveCameraCurved); come in R3, l'urto lascia
-            // al veicolo la sola velocita' del moto vero.
+            // S3 (GLWidget::slideDriveCameraCurved); come in R3, l'urto toglie
+            // dal passo la parte contro la superficie e non tocca la velocita'
+            // del veicolo.
             step = m_view->slideDriveCameraCurved(turned, step, &m_contact);
-            if (m_contact) {
-                s.speed = float(-double(step.z()) / (h * k));
-                s.lift = float(double(step.y()) / (h * k));
-            }
         }
         const Space4::Matrix moved = g.renormalized(turned * g.translation({ step.x(), step.y(), step.z() }));
         const double before = g.distance(Curved::Space::origin(), turned * Curved::Space::origin());

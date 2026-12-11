@@ -880,6 +880,11 @@ void ScenarioTest::runDriveCollisionScenarios()
     CameraDrive *drive = m_mw->m_drive;
     DriveControls &c = drive->controls();
     const float dt = 1.0f / 60.0f;
+    // PREMUTA CONTRO UNA PARETE si misura dopo kPressSteps passi a contatto.
+    // L'urto non toglie la velocita' al veicolo (2026-12-11: la toglieva, e
+    // la camera restava incollata invece di scivolare): contro una sfera, appena
+    // fuori asse, la camera ci scivola sopra e dopo un po' se ne stacca.
+    constexpr int kPressSteps = 10;
     auto camPos = [&]() { return gl->cameraPlacement().column(3).toVector3D(); };
     auto camFront = [&]() { return -gl->cameraPlacement().column(2).toVector3D().normalized(); };
     auto sendKey = [&](QEvent::Type type, int key) {
@@ -930,35 +935,57 @@ void ScenarioTest::runDriveCollisionScenarios()
     c.throttleUp = true;
     c.boost = true;
     float minR = camPos().length();
-    for (int i = 0; i < 360; ++i) {
+    float speedBefore = 0.0f;
+    for (int i = 0, pressed = 0; i < 360 && pressed < kPressSteps; ++i) {
+        if (pressed == 0) speedBefore = drive->m_track.back().speed;
         drive->advance(dt, true);
         minR = std::min(minR, camPos().length());
+        if (drive->contact()) ++pressed;
     }
     const float stopR = camPos().length();
     const bool touching = drive->contact();
-    const float pressedSpeed = drive->current().speed;
+    const float pressedSpeed = drive->m_track.back().speed;
     const float tStop = gl->sceneTime();
     const QVector3D pStop = camPos();
-    check(aimed && minR > 1.0f + r - tol && stopR < 1.0f + r + 0.005f && touching && pressedSpeed < 0.2f,
-          QStringLiteral("contro la sfera a tutta (W e Maiuscole, 6 s): la camera si ferma a %1 dal centro (raggio "
-                         "della camera %2, minimo %3), a contatto, e l'urto le toglie la velocita' (%4)")
-              .arg(double(stopR)).arg(double(r)).arg(double(minR)).arg(double(pressedSpeed)));
+    check(aimed && minR > 1.0f + r - tol && stopR < 1.0f + r + 0.005f && touching && speedBefore > 0.5f
+              && pressedSpeed >= speedBefore,
+          QStringLiteral("contro la sfera a tutta (W e Maiuscole): la camera si ferma a %1 dal centro (raggio della "
+                         "camera %2, minimo %3), a contatto, e il veicolo tiene la sua velocita' (%4 prima "
+                         "dell'urto, %5 dopo %6 passi a contatto)")
+              .arg(double(stopR)).arg(double(r)).arg(double(minR)).arg(double(speedBefore))
+              .arg(double(pressedSpeed)).arg(kPressSteps));
 
-    // Virando tenendo W: scivola sulla sfera senza entrarci.
+    // Virando tenendo W: scivola sulla sfera senza entrarci, finche' se ne
+    // stacca. A ogni passo a contatto il moto e' quello del veicolo senza la
+    // parte contro la superficie: velocita' per il seno dell'angolo fra la
+    // direzione di volo e la normale (la velocita' cresce ancora: basta
+    // quella di prima dell'urto). Si confronta da 20 gradi in su, dove il
+    // passo vale qualcosa; quando l'urto azzerava la velocita' a ogni passo,
+    // la camera ne faceva una piccola parte (incollata alla parete).
     c.yawLeft = true;
     int slidSteps = 0;
-    for (int i = 0; i < 120; ++i) {
+    double slidWay = 0.0, expectedWay = 0.0;
+    for (int i = 0; i < 120 && camPos().length() < 1.0f + r + 0.05f; ++i) {
         const QVector3D before = camPos();
+        const float sinOff = QVector3D::crossProduct(camFront(), before.normalized()).length();
         drive->advance(dt, true);
         minR = std::min(minR, camPos().length());
-        if (drive->contact() && (camPos() - before).length() > 1e-4f) ++slidSteps;
+        const float stepWay = (camPos() - before).length();
+        if (drive->contact() && stepWay > 1e-4f) ++slidSteps;
+        if (drive->contact() && sinOff > 0.34f) {
+            slidWay += stepWay;
+            expectedWay += double(speedBefore * dt * sinOff);
+        }
     }
     c.yawLeft = false;
     const float slid = (camPos() - pStop).length();
-    check(slidSteps > 20 && slid > 0.05f && minR > 1.0f + r - tol,
+    const double slideRatio = expectedWay > 0.0 ? slidWay / expectedWay : 0.0;
+    check(slidSteps > 20 && slid > 0.05f && minR > 1.0f + r - tol && expectedWay > 0.05 && slideRatio > 0.7,
           QStringLiteral("virando con W tenuto la camera scivola sulla sfera: %1 passi a contatto in moto, %2 di "
-                         "strada, mai dentro (minimo %3)")
-              .arg(slidSteps).arg(double(slid)).arg(double(minR)));
+                         "strada, mai dentro (minimo %3); da 20 gradi dalla normale scorre a %4 della velocita' "
+                         "lungo la parete (%5 su %6)")
+              .arg(slidSteps).arg(double(slid)).arg(double(minR)).arg(slideRatio, 0, 'f', 2)
+              .arg(slidWay, 0, 'f', 3).arg(expectedWay, 0, 'f', 3));
 
     // C spegne gli urti: la sfera si attraversa. Riaccesi da dentro, la parete
     // ferma la camera dall'altra parte del foglio.
@@ -968,12 +995,14 @@ void ScenarioTest::runDriveCollisionScenarios()
     c.brake = true;
     for (int i = 0; i < 60; ++i) drive->advance(dt, true);
     c.brake = false;
-    // Di nuovo verso il centro.
-    for (int i = 0; i < 360 && QVector3D::dotProduct(camFront(), -camPos().normalized()) < 0.999f; ++i) {
-        c.yawRight = true;
-        drive->advance(dt, true);
+    // Di nuovo dove si era fermata, verso il centro: scivolando se n'e'
+    // staccata, e frenando si e' allontanata.
+    {
+        QMatrix4x4 m;
+        m.translate(pStop);
+        m.rotate(QQuaternion::fromDirection(pStop.normalized(), QVector3D(0.0f, 1.0f, 0.0f)));
+        gl->setEuclideanCameraPlacement(m);
     }
-    c.yawRight = false;
     sendKey(QEvent::KeyPress, Qt::Key_C);
     sendKey(QEvent::KeyRelease, Qt::Key_C);
     const bool off = !c.collisions;
@@ -1108,8 +1137,9 @@ void ScenarioTest::runDriveCollisionScenarios()
     }
 
     // LA CAMERA CONTRO UN PUNTO della superficie (mondo), lungo `dir`: parte a
-    // 0.8 da lui, tutta avanti per 4 s. La distanza dalla superficie piu'
-    // vicina non scende mai sotto il raggio, e alla fine la tocca.
+    // 0.8 da lui, tutta avanti (al massimo 4 s) fino a kPressSteps passi a
+    // contatto. La distanza dalla superficie piu' vicina non scende mai sotto
+    // il raggio, e alla fine la tocca.
     struct Approach {
         bool aimed = false, contact = false;
         float minDist = 1e30f, endDist = 1e30f;
@@ -1128,9 +1158,10 @@ void ScenarioTest::runDriveCollisionScenarios()
         gl->setEuclideanCameraPlacement(m);
         a.aimed = QVector3D::dotProduct(camFront(), d) > 0.999f;
         c.throttleUp = c.boost = true;
-        for (int i = 0; i < 240; ++i) {
+        for (int i = 0, pressed = 0; i < 240 && pressed < kPressSteps; ++i) {
             drive->advance(dt, true);
             a.minDist = std::min(a.minDist, gl->driveSurfaceDistance(camPos()));
+            if (drive->contact()) ++pressed;
         }
         c.throttleUp = c.boost = false;
         a.endDist = gl->driveSurfaceDistance(camPos());
@@ -1275,6 +1306,16 @@ void ScenarioTest::runDriveCollisionScenarios()
             wait(17);
         }
     };
+    // Lo stesso contro una parete: si ferma dopo kPressSteps passi a contatto.
+    auto pressRendered = [&](int steps, const std::function<void()> &each) {
+        for (int i = 0, pressed = 0; i < steps && pressed < kPressSteps; ++i) {
+            drive->advance(dt, true);
+            each();
+            gl->update();
+            wait(17);
+            if (drive->contact()) ++pressed;
+        }
+    };
     if (buildDriveScene(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) {
         const SurfaceObject &ball = *gl->m_objects[1];
         const int before = ball.driveProbe ? ball.driveProbe->arrived : 0;
@@ -1307,7 +1348,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         float minR = startR;
         int probes = ball.driveProbe ? ball.driveProbe->arrived : 0;
         c.throttleUp = c.boost = true;
-        flyRendered(300, [&] { minR = std::min(minR, camPos().length()); });
+        pressRendered(300, [&] { minR = std::min(minR, camPos().length()); });
         c.throttleUp = c.boost = false;
         probes = (ball.driveProbe ? ball.driveProbe->arrived : 0) - probes;
         const float stopR = camPos().length();
@@ -1556,7 +1597,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         const double start = centreDistance();
         double minD = start;
         c.throttleUp = c.boost = true;
-        flyRendered(300, [&] { minD = std::min(minD, centreDistance()); });
+        pressRendered(300, [&] { minD = std::min(minD, centreDistance()); });
         c.throttleUp = c.boost = false;
         const double endD = centreDistance();
         const bool touching = drive->contact();
@@ -1619,7 +1660,7 @@ void ScenarioTest::runDriveCollisionScenarios()
             const double start = centreDistance();
             double minD = start, maxD = start;
             c.throttleUp = c.boost = true;
-            flyRendered(behind ? 700 : 300, [&] {
+            pressRendered(behind ? 700 : 300, [&] {
                 minD = std::min(minD, centreDistance());
                 maxD = std::max(maxD, centreDistance());
             });
@@ -1793,9 +1834,10 @@ void ScenarioTest::runDriveCollisionScenarios()
     c.throttleUp = true;
     c.boost = true;
     float sceneMin = (camPos() - center).length();
-    for (int i = 0; i < 360; ++i) {
+    for (int i = 0, pressed = 0; i < 360 && pressed < kPressSteps; ++i) {
         drive->advance(dt, true);
         sceneMin = std::min(sceneMin, (camPos() - center).length());
+        if (drive->contact()) ++pressed;
     }
     c.throttleUp = c.boost = false;
     const float sceneStop = (camPos() - center).length();
