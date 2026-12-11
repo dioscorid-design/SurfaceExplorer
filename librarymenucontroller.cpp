@@ -191,7 +191,8 @@ void LibraryMenuController::showMenu(QTreeWidget *senderTree, const QPoint &pos)
 
                 // 2.0: la Shape come OGGETTO della scena a schermo, che resta.
                 // Solo a scena avviata: si comincia dal tasto Scene.
-                if (branch == LibraryFolders::Branch::Surfaces && m_mainWindow->sceneStarted()) {
+                if (branch == LibraryFolders::Branch::Surfaces && m_mainWindow->sceneStarted()
+                    && !m_mainWindow->driveRunning()) {
                     contextMenu->addAction("Add to Scene", m_mainWindow, [this, path, executeAction](){
                         executeAction([this, path](){ m_mainWindow->addShapeToScene(path); });
                     });

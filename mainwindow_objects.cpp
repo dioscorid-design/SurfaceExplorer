@@ -1075,6 +1075,7 @@ float MainWindow::sceneFitScale(const LibraryItem &shape) const
 // schermo, nell'origine. La posizione si regola dal dock Objects.
 void MainWindow::addShapeToScene(const QString &shapePath)
 {
+    if (driveRefusesSelection(-1)) return;   // l'oggetto nuovo sarebbe selezionato
     const LibraryItem *d = m_libraryManager.getSurfaceByPath(shapePath);
     if (!d || d->name.isEmpty()) return;
     // In H3 entrano mesh e ray marching (GLWidget::hyperbolicObject), ma non
@@ -2502,6 +2503,7 @@ void MainWindow::refreshObjectsUi()
         // alto, e la barra di stato cresceva di un pixel togliendolo alla grafica.
         m_btnObjectSelector->setText(QStringLiteral("%1/%2 %3").arg(selected + 1).arg(n).arg(name));
     }
+    refreshDriveSelectionLock();
     m_refreshingObjects = false;
     showPathFields();
     updatePath4DControls();
@@ -2874,6 +2876,7 @@ void MainWindow::refreshSceneTime()
 
 void MainWindow::selectSceneObjectFromUi(int index)
 {
+    if (driveRefusesSelection(index)) { refreshObjectsUi(); return; }
     selectSceneObject(index);
     refreshObjectsUi();
     // Nessun messaggio (decisione dell'utente, 2026-11-13): quello di un

@@ -1083,6 +1083,9 @@ void ScenarioTest::runDriveCollisionScenarios()
             wait(50);
         }
         const bool arrivedFast = gl->driveColliderUsable(fast);
+        // setObjectPosition muove il selezionato, e la guida seleziona
+        // l'ambiente: la sfera, con la funzione interna (non quella dell'elenco).
+        m_mw->selectSceneObject(1);
         const QSignalBlocker noDriveTick(drive->m_timer);
         const QVector3D cam0 = camPos();
         const QVector3D start = fast.position;
@@ -1369,6 +1372,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         // il tempo ne' la texture.
         const bool sphereStatic = !ball.driveProbe->fieldEmpty && !ball.driveProbe->fieldUsesTime
                                   && !ball.driveProbe->fieldUsesTexture;
+        m_mw->selectSceneObject(1);   // l'equazione e' del selezionato; la guida ha scelto l'ambiente
         gl->setImplicitEquation(QStringLiteral("1.0"));
         gl->validateAndApplyImplicitShader(QStringLiteral("1.0"), QString(), QString());
         gl->rebuildShader();
@@ -2028,10 +2032,13 @@ void ScenarioTest::runDriveTouchScenarios()
     // i comandi del pad, che vincono sul tocco (refreshDriveHud): e' voluto.
     const bool padConnected = m_mw->m_gamepad && m_mw->m_gamepad->isConnected();
     const QString legend = padConnected ? QStringLiteral("Left stick") : QStringLiteral("Left thumb");
-    check(m_mw->driveRunning() && gl->driveTouchButtons() == CameraDrive::TouchButtonCount && overlay
+    // Tre tastini: la guida seleziona l'ambiente (2026-12-11), che in una scena
+    // 3D non va verso W; i cinque, con W+ e W-, nel 4D (in fondo).
+    check(m_mw->driveRunning() && gl->driveTouchButtons() == CameraDrive::TouchWPlus && overlay
               && overlay->isVisible() && m_mw->m_driveHud->text().contains(legend),
-          QStringLiteral("DRIVE coi comandi a tocco: stick e cinque tastini (urti, +, -, W+, W-) disegnati sulla "
-                         "vista, l'indicatore dice i comandi %1 (guida %2, tastini %3, pannello %4)")
+          QStringLiteral("DRIVE coi comandi a tocco: stick e tre tastini (urti, +, -; in una scena 3D l'ambiente non "
+                         "va verso W) disegnati sulla vista, l'indicatore dice i comandi %1 (guida %2, tastini %3, "
+                         "pannello %4)")
               .arg(padConnected ? QStringLiteral("del pad collegato") : QStringLiteral("a tocco"))
               .arg(m_mw->driveRunning() ? 1 : 0).arg(gl->driveTouchButtons())
               .arg(!overlay ? QStringLiteral("assente") : overlay->isVisible() ? QStringLiteral("visibile")
@@ -2226,6 +2233,15 @@ void ScenarioTest::runDriveTouchScenarios()
     m_mw->stopDrive();
     check(!overlay->isVisible() && gl->driveTouchButtons() == 0,
           QStringLiteral("guida spenta: stick e tastini spariscono, e il tocco torna alla scena"));
+    // Nel 4D l'ambiente va verso W: anche i tastini W+ e W-.
+    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"))) {
+        m_mw->m_btnDrive->click();
+        const int buttons = gl->driveTouchButtons();
+        m_mw->stopDrive();
+        check(buttons == CameraDrive::TouchButtonCount,
+              QStringLiteral("DRIVE a tocco nel 4D: cinque tastini (urti, +, -, W+, W-), l'ambiente va verso W (%1)")
+                  .arg(buttons));
+    }
     m_mw->m_driveTouchUiForced = false;
 }
 
@@ -2729,5 +2745,44 @@ void ScenarioTest::runDrivePadScenarios()
         check(on && w1 - w0 > 0.1f && w2 < w1 - 0.1f && !c.padWPlus && !c.padWMinus && !m_mw->driveRunning(),
               QStringLiteral("4D: R1 tenuto verso W+ (%1 -> %2), L1 verso W- (%3)")
                   .arg(double(w0)).arg(double(w1)).arg(double(w2)));
+    }
+
+    // LA SELEZIONE NELLA GUIDA E' L'AMBIENTE (scelta dell'utente, 2026-12-11).
+    // Col toro selezionato, R1 spostava l'osservatore 4D e il toro cambiava
+    // dimensioni (W segue il selezionato: MainWindow::driveMovesW). Ora DRIVE
+    // seleziona l'ambiente, l'elenco, il selettore e Add si spengono, e ne' il
+    // pad ne' l'elenco ne' Add to Scene cambiano la selezione; spenta la
+    // guida, tutto torna libero.
+    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) {
+        const bool objectBefore = gl->selectedObject() == 1;
+        const float w0 = gl->observerPos().w(), p0 = gl->crossSectionP();
+        pressButton(GamepadButton::Triangle);
+        const bool envOn = m_mw->driveRunning() && gl->selectedObject() == 0;
+        const bool locked = !m_mw->m_objectList->isEnabled() && !m_mw->m_btnObjectSelector->isEnabled()
+                            && !m_mw->m_btnObjectAdd->isEnabled();
+        const bool movesW = m_mw->driveMovesW();
+        flyPad(withButton(rest, GamepadButton::R1), 60);
+        fly(30);
+        const float w1 = gl->observerPos().w(), p1 = gl->crossSectionP();
+        pressButton(GamepadButton::Right);
+        m_mw->m_objectList->setCurrentRow(1);
+        m_mw->selectSceneObjectFromUi(1);
+        const int count = gl->objectCount();
+        m_mw->addShapeToScene(shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json")));
+        const bool stayed = gl->selectedObject() == 0 && m_mw->m_objectList->currentRow() == 0
+                            && gl->objectCount() == count;
+        m_mw->stopDrive();
+        const bool freed = m_mw->m_objectList->isEnabled() && m_mw->m_btnObjectSelector->isEnabled()
+                           && m_mw->m_btnObjectAdd->isEnabled();
+        m_mw->selectSceneObjectFromUi(1);
+        const bool selectable = gl->selectedObject() == 1;
+        check(objectBefore && envOn && locked && w1 == w0 && p1 == p0 && stayed && freed && selectable,
+              QStringLiteral("DRIVE col toro selezionato: la selezione passa all'ambiente (%1) e resta li' (pad, "
+                             "elenco, Add to Scene: %2), elenco/selettore/Add spenti (%3); R1 non tocca W (W verso "
+                             "l'ambiente %4: osservatore %5 -> %6, sezione %7 -> %8); spenta la guida, tutto libero "
+                             "(%9) e il toro si seleziona (%10)")
+                  .arg(envOn ? 1 : 0).arg(stayed ? 1 : 0).arg(locked ? 1 : 0).arg(movesW ? 1 : 0)
+                  .arg(double(w0)).arg(double(w1)).arg(double(p0)).arg(double(p1)).arg(freed ? 1 : 0)
+                  .arg(selectable ? 1 : 0));
     }
 }

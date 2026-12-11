@@ -130,6 +130,21 @@ bool MainWindow::driveTouchUi() const
 #endif
 }
 
+bool MainWindow::driveRefusesSelection(int index) const
+{
+    return driveRunning() && index != 0;
+}
+
+void MainWindow::refreshDriveSelectionLock()
+{
+    // L'elenco e il selettore li spegne solo la guida; Add lo ha gia' deciso
+    // refreshObjectsUi, e qui lo si spegne soltanto.
+    const bool free = !driveRunning();
+    if (m_objectList) m_objectList->setEnabled(free);
+    if (m_btnObjectSelector) m_btnObjectSelector->setEnabled(free);
+    if (m_btnObjectAdd && !free) m_btnObjectAdd->setEnabled(false);
+}
+
 bool MainWindow::driveMovesW() const
 {
     // Le condizioni dei tasti P+/P- (setNavControlsEnabled): in Ray Marching, e
@@ -216,7 +231,10 @@ void MainWindow::startDrive()
         gl->setProjectionMode(GLWidget::Perspective4D);
         updateProjectionButtonText();
     }
+    // La selezione passa all'ambiente e ci resta (driveRefusesSelection).
+    if (gl->selectedObject() != 0) selectSceneObjectFromUi(0);
     m_drive->start();
+    refreshObjectsUi();
     // Un pad che si scollega a guida accesa rilascia i suoi comandi (vedi
     // CameraDrive::onGamepadConnection). Qui e non in setupDrive: il pad lo
     // crea setupGamepad, dopo.
@@ -279,6 +297,7 @@ void MainWindow::stopDrive(bool resumeEnvironmentMotion)
     refreshDriveButton();
     refreshDriveHud();
     refreshSceneTime();
+    refreshObjectsUi();   // di nuovo libera la selezione
 }
 
 void MainWindow::releaseDriveCamera()
@@ -293,6 +312,8 @@ void MainWindow::releaseDriveCamera()
     refreshDriveButton();
     refreshDriveHud();
     refreshSceneTime();
+    // Una guida accesa congedata cosi' lascia libera la selezione.
+    if (m_objectList && !m_objectList->isEnabled()) refreshObjectsUi();
 }
 
 void MainWindow::refreshDriveButton()

@@ -1240,6 +1240,15 @@ private:
     void refreshDriveHud();
     // Verso W si va dove vanno i tasti P+/P- del dock 4D.
     bool driveMovesW() const;
+    // LA SELEZIONE NELLA GUIDA (scelta dell'utente, 2026-12-11): l'ambiente,
+    // finche' DRIVE e' acceso. I comandi del volo che dipendono dal
+    // selezionato (W: la sezione o l'osservatore 4D, driveMovesW e
+    // GLWidget::cutsSection) agivano sull'oggetto scelto, che cambiava
+    // dimensioni. startDrive seleziona l'ambiente; l'elenco degli oggetti, il
+    // selettore della barra di stato e Add si spengono (refreshObjectsUi), e
+    // le selezioni dall'interfaccia e Add to Scene si rifiutano (true = no).
+    bool driveRefusesSelection(int index) const;
+    void refreshDriveSelectionLock();
     // Il volo di un record o di una scena (LibraryItem::driveFlight): la
     // camera all'inizio del volo, e col moto "drive" la guida riparte, come
     // il path di un record.
