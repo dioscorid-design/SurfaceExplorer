@@ -463,6 +463,10 @@ struct SurfaceObject
         QRhiComputePipeline *compute = nullptr;
         QRhiShaderResourceBindings *srb = nullptr;
         QString builtFor;              // il codice e il campo da cui e' nato il compute
+        // Le sue stelle (la funzione star del codice): una passata della composizione.
+        QRhiGraphicsPipeline *stars = nullptr;
+        QRhiShaderResourceBindings *starsSrb = nullptr;
+        QString starsBuiltFor;
     };
     Volume volume;
 

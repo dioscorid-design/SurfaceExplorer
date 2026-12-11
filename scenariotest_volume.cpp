@@ -788,6 +788,31 @@ void ScenarioTest::runObjectVolumeScenarios()
                       && !gl->isVolumeEnabled(),
                   QStringLiteral("Nebula dalla Library con la sfera selezionata: nel suo volume, compila (%1)")
                       .arg(gl->objectVolumeError(1)));
+            // NEBULA DENTRO UNA SFERA DI RAGGIO 1, vista da dentro (2026-12-11):
+            // fatta per riempire una scena, a Scale 1 se ne vedeva un frammento
+            // buio (scarto medio 1 su 765); con un'unita' dell'oggetto per 10 di
+            // p la sfera contiene la nebulosa intera.
+            {
+                gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.3f));
+                gl->setObjectVolumeEnabled(1, false);
+                wait(250);
+                const QImage a = gl->grabFramebuffer();
+                gl->setObjectVolumeEnabled(1, true);
+                wait(250);
+                const QImage b = gl->grabFramebuffer();
+                b.save(m_outDir + QStringLiteral("/object-volume-nebula-inside.png"));
+                double sum = 0.0;
+                int n = 0;
+                for (int y = 0; y < a.height(); y += 4)
+                    for (int x = 0; x < a.width(); x += 4, ++n) {
+                        const QColor p = a.pixelColor(x, y), q = b.pixelColor(x, y);
+                        sum += std::abs(p.red() - q.red()) + std::abs(p.green() - q.green()) + std::abs(p.blue() - q.blue());
+                    }
+                const double mean = n ? sum / n : 0.0;
+                check(mean > 20.0, QStringLiteral("Nebula dentro la sfera di raggio 1, a Scale 1, vista da dentro: si vede "
+                                                  "(scarto medio %1 su 765)").arg(mean, 0, 'f', 1));
+                gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+            }
         }
         const QString pulsing = QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 1.5 + sin(t), 0.0, 0.5); }");
         setScriptMode(MainWindow::ScriptModeTexture);
@@ -965,6 +990,23 @@ void ScenarioTest::runObjectVolumeScenarios()
           QStringLiteral("sfera spostata: il gas va con lei (%1 punti nella sua sagoma, %2 fuori)")
               .arg(c2.inside).arg(c2.outside));
     gl->setObjectPosition(QVector3D());
+
+    // LE STELLE del volume dell'oggetto (2026-12-11): una in ogni cella di p,
+    // niente gas. Si accendono punti solo nella sagoma della sfera.
+    {
+        gl->setObjectVolumeEnabled(1, false);
+        const QImage starsOff = shot(QStringLiteral("object-volume-stars-off.png"));
+        gl->setObjectVolumeCode(1, QStringLiteral(
+            "vec4 volume(vec3 p) { return vec4(0.0); }\n"
+            "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.5); color = vec3(1.0); return 2.0; }\n"));
+        gl->setObjectVolumeEnabled(1, true);
+        const QImage starsOn = shot(QStringLiteral("object-volume-stars-on.png"));
+        const Changed c = changed(starsOff, starsOn, centre, 0.95 * rDisk, 1.05 * rDisk);
+        check(gl->objectVolumeShown(1) && c.inside > 50 && c.outside == 0,
+              QStringLiteral("stelle del volume della sfera: punti accesi nella sua sagoma (%1), nessuno fuori (%2)")
+                  .arg(c.inside).arg(c.outside));
+        gl->setObjectVolumeCode(1, green);
+    }
 
     // Da dentro, la sfera opaca: senza volume la parete, col volume il gas davanti.
     gl->setAlpha(1.0f);

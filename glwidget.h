@@ -2607,6 +2607,8 @@ private:
         QRhiShaderResourceBindings *firstSrb = nullptr;
         QRhiShaderResourceBindings *integrateSrb[2] = { nullptr, nullptr };
         QString mediumEnvBuiltFor;
+        // Gli oggetti di questo fotogramma con le stelle (composeVolume).
+        std::vector<SurfaceObject *> starObjects;
     };
     VolumeState m_vol;
     QString volumeSource(bool compute, const QString &code) const;
@@ -2622,6 +2624,8 @@ private:
     QString volumeMediumSource(int kind, const QString &code) const;
     QString objectVolumeSource(SurfaceObject &o, const QString &code);
     bool ensureObjectVolumePipeline(SurfaceObject &o);
+    // Le stelle del volume di un oggetto: la passata della composizione, solo dentro di lui.
+    bool ensureObjectVolumeStars(SurfaceObject &o);
     // I binding del compute di un oggetto: il mezzo da leggere (cur) e l'altro da scrivere.
     void setObjectVolumeBindings(SurfaceObject &o, int cur);
     void releaseObjectVolume(SurfaceObject &o);

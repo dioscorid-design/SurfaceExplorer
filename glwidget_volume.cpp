@@ -705,6 +705,10 @@ const char *kCompositeMain =
     "        vec3 pos = vec3(0.5);\n"
     "        vec3 col = vec3(1.0);\n"
     "        float b = star(cell, pos, col);\n"
+    // Le stelle del volume di un oggetto: solo dentro di lui.
+    "#ifdef VOL_OBJECT\n"
+    "        if (b > 0.0 && !vol_inside((vol_objectFromP * vec4(cell + clamp(pos, 0.0, 1.0), 1.0)).xyz)) b = 0.0;\n"
+    "#endif\n"
     "        if (b > 0.0) {\n"
     "            vec3 w = cell + clamp(pos, 0.0, 1.0) - ro;\n"
     "            float along = dot(w, rd);\n"
@@ -1011,6 +1015,11 @@ const char *kCompositeMain =
     "#endif\n"
     "    vec4 gas = vol_gasTo(uv, z);\n"
     "    vec3 col = gas.rgb;\n"
+    // La passata delle stelle di un oggetto: le sole stelle, sommate al gas
+    // gia' composto (che le vela: vol_gasTo).
+    "#ifdef VOL_OBJECT\n"
+    "    col = vec3(0.0);\n"
+    "#endif\n"
     "#ifdef HAS_STARS\n"
     "    vol_setGlobals();\n"
     "    vec3 a, dir;\n"
@@ -1083,9 +1092,12 @@ const char *kMediumMain =
     "    }\n"
     "}\n";
 
-// Il dentro dell'oggetto di ray marching: nella scatola di taglio, campo negativo.
+// Il dentro dell'oggetto di ray marching: nella scatola di taglio, campo
+// negativo. Nel blocco del volume di un oggetto le due matrici della scena
+// curva (in R3 vuote) portano allo spazio dell'oggetto dall'occhio e da p.
 const char *kObjectInside =
     "#define vol_objectFromEye vu.eyeFromWorld\n"
+    "#define vol_objectFromP vu.worldFromEye\n"
     "bool vol_inside(vec3 q) {\n"
     "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
     "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
@@ -1129,6 +1141,14 @@ const char *kIntegrateMain =
     "        z0 = z1;\n"
     "    }\n"
     "}\n";
+
+// LA MISURA DEL VOLUME DI UN OGGETTO (scelta dell'utente, 2026-12-11): le
+// texture Volumes sono fatte per riempire una scena (Nebula: nubi di ~6
+// unita', le stelle che la illuminano a 12-14 dal centro), e dentro una sfera
+// di raggio 1 se ne vedeva un frammento buio. Nel volume di un oggetto
+// un'unita' dell'oggetto vale kObjectVolumeUnits unita' di p: a Scale 1 una
+// sfera di raggio 1 contiene una nebulosa intera.
+constexpr float kObjectVolumeUnits = 10.0f;
 
 // I programmi del mezzo (volumeMediumSource).
 enum MediumKind { MediumEnv = 0, MediumClear = 1, MediumIntegrate = 2 };
@@ -1555,6 +1575,7 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize, bool env)
 bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
                                 QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos)
 {
+    m_vol.starObjects.clear();
     const bool envOn = volumeShown();
     const std::vector<SurfaceObject *> objs = objectVolumesToDraw();
     if ((!envOn && objs.empty()) || outputSize.isEmpty() || ubos.empty()) return false;
@@ -1728,13 +1749,17 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
         const UboData &ou = index < ubos.size() ? ubos[index] : env;
         const QMatrix4x4 objectFromEye = o->model.inverted() * m_view.inverted();
         const float modelScale = std::max(o->model.column(0).toVector3D().length(), 1e-6f);
+        const float pPerObject = kObjectVolumeUnits / o->volume.scale;
         QMatrix4x4 pFromEye;
-        pFromEye.scale(1.0f / o->volume.scale);
+        pFromEye.scale(pPerObject);
         pFromEye *= objectFromEye;
+        QMatrix4x4 objectFromP;
+        objectFromP.scale(1.0f / pPerObject);
         VolumeUbo uo = u;
         std::memcpy(uo.sceneFromEye, pFromEye.constData(), sizeof(uo.sceneFromEye));
         std::memcpy(uo.eyeFromWorld, objectFromEye.constData(), sizeof(uo.eyeFromWorld));
-        uo.range[3] = 1.0f / (modelScale * o->volume.scale);
+        std::memcpy(uo.worldFromEye, objectFromP.constData(), sizeof(uo.worldFromEye));
+        uo.range[3] = pPerObject / modelScale;
         uo.params[0] = kClockOrigin + o->volume.time;
         uo.params[1] = ou.mathParams2.x();
         uo.params[2] = ou.mathParams2.y();
@@ -1747,6 +1772,20 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
         uo.col2[0] = o->volume.col2.x(); uo.col2[1] = o->volume.col2.y(); uo.col2[2] = o->volume.col2.z();
         uo.extra[0] = o->volume.density;
         updates->updateDynamicBuffer(o->volume.ubo, 0, sizeof(uo), &uo);
+    }
+
+    // LE STELLE degli oggetti, per la composizione: i binding ora, fuori dai passi.
+    for (SurfaceObject *o : ready) {
+        if (!ensureObjectVolumeStars(*o)) continue;
+        using B = QRhiShaderResourceBinding;
+        o->volume.starsSrb->setBindings(
+            { B::uniformBufferWithDynamicOffset(0, B::FragmentStage, o->ubo, sizeof(UboData)),
+              B::sampledTexture(1, B::FragmentStage, o->surfaceTexture ? o->surfaceTexture : m_dummyTexture, m_sampler),
+              B::uniformBuffer(kObjBindUbo, B::FragmentStage, o->volume.ubo),
+              B::sampledTexture(kObjBindIn, B::FragmentStage, m_vol.depth, m_vol.nearest),
+              B::sampledTexture(kObjBindOut, B::FragmentStage, m_vol.froxels, m_vol.linear) });
+        o->volume.starsSrb->updateResources();
+        m_vol.starObjects.push_back(o);
     }
 
     // La prima passata (il volume della scena, o il mezzo vuoto) in medium[0];
@@ -1787,6 +1826,14 @@ void GLWidget::composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize)
     cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
     cb->setShaderResources(m_vol.compositeSrb);
     cb->draw(3);
+    // Le stelle dei volumi degli oggetti, sommate (renderVolumeGrid le ha preparate).
+    for (SurfaceObject *o : m_vol.starObjects) {
+        cb->setGraphicsPipeline(o->volume.stars);
+        cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
+        const QRhiCommandBuffer::DynamicOffset dyn(0, 0);
+        cb->setShaderResources(o->volume.starsSrb, 1, &dyn);
+        cb->draw(3);
+    }
     cb->endPass();
     cb->beginPass(m_vol.rtRest, QColor(0, 0, 0, 0), { 1.0f, 0 });
 }
@@ -2109,6 +2156,78 @@ void GLWidget::releaseObjectVolume(SurfaceObject &o)
 {
     dropResource(o.volume.compute);
     dropResource(o.volume.srb);
+    dropResource(o.volume.stars);
+    dropResource(o.volume.starsSrb);
     dropResource(o.volume.ubo);
     o.volume.builtFor.clear();
+    o.volume.starsBuiltFor.clear();
+    m_vol.starObjects.erase(std::remove(m_vol.starObjects.begin(), m_vol.starObjects.end(), &o), m_vol.starObjects.end());
+}
+
+// LE STELLE DEL VOLUME DI UN OGGETTO (scelta dell'utente, 2026-12-11): la
+// composizione delle stelle della scena (kCompositeMain, vol_stars) col campo
+// dell'oggetto, nel suo p, e solo le stelle che cadono dentro di lui; il gas
+// davanti (la griglia, che ha anche il suo) le vela. Si sommano a cio' che la
+// composizione ha gia' scritto. Solo se il codice ha la funzione star.
+bool GLWidget::ensureObjectVolumeStars(SurfaceObject &o)
+{
+    SurfaceObject::Volume &v = o.volume;
+    static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
+    if (!v.code.contains(starRe)) return false;
+    const QString key = v.builtFor + QStringLiteral("|%1").arg(quintptr(m_vol.rpCompose));
+    if (v.starsBuiltFor == key) return v.stars != nullptr;
+    dropResource(v.stars);
+    dropResource(v.starsSrb);
+    v.starsBuiltFor = key;
+    const QString lib = implicitFieldLibrary(createImplicitFragmentShader(o, 0));
+    if (lib.isEmpty() || !m_vol.rpCompose) return false;
+    QString composite = QString::fromLatin1(kCompositeMain);
+    composite.replace(QStringLiteral("binding = 1) uniform highp sampler2D depthTex"),
+                      QStringLiteral("binding = %1) uniform highp sampler2D depthTex").arg(kObjBindIn));
+    composite.replace(QStringLiteral("binding = 2) uniform highp sampler3D froxels"),
+                      QStringLiteral("binding = %1) uniform highp sampler3D froxels").arg(kObjBindOut));
+    QString src = lib;
+    src += QStringLiteral("\n#define VOL_OBJECT 1\n#define HAS_STARS 1\n");
+    src += uboBlockAt(kObjBindUbo);
+    src += QString::fromLatin1(kRayFunc);
+    src += QString::fromLatin1(kObjectInside);
+    src += QString::fromLatin1(kPrelude);
+    src += QStringLiteral("// ---- il codice del volume ----\n") + v.code + QStringLiteral("\n// ----\n");
+    src += composite;
+    const QShader vs = bakeShader(QByteArray(kCompositeVs), QShader::VertexStage);
+    const QShader fs = bakeShader(src.toUtf8(), QShader::FragmentStage);
+    if (!vs.isValid() || !fs.isValid()) {
+        qWarning().noquote() << "Volume dell'oggetto: le stelle non compilano:" << m_lastCompilationError;
+        return false;
+    }
+    using B = QRhiShaderResourceBinding;
+    v.starsSrb = rhi()->newShaderResourceBindings();
+    v.starsSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::FragmentStage, o.ubo, sizeof(UboData)),
+                              B::sampledTexture(1, B::FragmentStage, o.surfaceTexture ? o.surfaceTexture : m_dummyTexture,
+                                                m_sampler),
+                              B::uniformBuffer(kObjBindUbo, B::FragmentStage, v.ubo),
+                              B::sampledTexture(kObjBindIn, B::FragmentStage, m_vol.depth, m_vol.nearest),
+                              B::sampledTexture(kObjBindOut, B::FragmentStage, m_vol.froxels, m_vol.linear) });
+    // Le stelle si sommano: la luce, l'alfa della vista resta.
+    QRhiGraphicsPipeline::TargetBlend blend;
+    blend.enable = true;
+    blend.srcColor = QRhiGraphicsPipeline::One;
+    blend.dstColor = QRhiGraphicsPipeline::One;
+    blend.srcAlpha = QRhiGraphicsPipeline::Zero;
+    blend.dstAlpha = QRhiGraphicsPipeline::One;
+    v.stars = rhi()->newGraphicsPipeline();
+    v.stars->setShaderStages({ { QRhiShaderStage::Vertex, vs }, { QRhiShaderStage::Fragment, fs } });
+    v.stars->setSampleCount(1);
+    v.stars->setDepthTest(false);
+    v.stars->setDepthWrite(false);
+    v.stars->setCullMode(QRhiGraphicsPipeline::None);
+    v.stars->setTargetBlends({ blend });
+    v.stars->setShaderResourceBindings(v.starsSrb);
+    v.stars->setRenderPassDescriptor(m_vol.rpCompose);
+    if (!v.starsSrb->create() || !v.stars->create()) {
+        dropResource(v.stars);
+        dropResource(v.starsSrb);
+        return false;
+    }
+    return true;
 }
