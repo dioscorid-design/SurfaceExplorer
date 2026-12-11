@@ -10602,7 +10602,7 @@ void ScenarioTest::runSceneFixedScenarios()
     // u e v in [0, 0], superficie ridotta a un punto (gli indici restano: conta
     // il dominio). Prima una texture della Library sul toro fisso, che non
     // passava di li' (verificato senza la correzione): resta come guardia.
-    const QString parallel = m_root + QStringLiteral("/scenes/Parallel Universe.json");
+    const QString parallel = m_root + QStringLiteral("/scenes/R3/Parallel Universe.json");
     if (QFile::exists(parallel)) {
         m_lines.append(QString());
         m_lines.append(QStringLiteral("== Oggetto fisso: il master START e una texture non gli tolgono il dominio =="));
@@ -12051,7 +12051,7 @@ void ScenarioTest::runMovingFrameScenarios()
     }
 
     // 3. LE SCENE D'ESEMPIO (copie della libreria, dell'utente).
-    const QString orbits = m_root + QStringLiteral("/scenes/Moving Frame Orbits.json");
+    const QString orbits = m_root + QStringLiteral("/scenes/R3/Moving Frame Orbits.json");
     if (QFile::exists(orbits)) {
         if (!loadSurface(kSphere)) return;
         const bool ok = m_mw->loadSceneFile(orbits);
@@ -12073,7 +12073,7 @@ void ScenarioTest::runMovingFrameScenarios()
     } else {
         m_lines.append(QStringLiteral("   (scena d'esempio non in libreria: %1)").arg(orbits));
     }
-    const QString ride = m_root + QStringLiteral("/scenes/Moving Torus Ride.json");
+    const QString ride = m_root + QStringLiteral("/scenes/H3/Moving Torus Ride.json");
     if (QFile::exists(ride)) {
         if (!loadSurface(kSphere)) return;
         const bool ok = m_mw->loadSceneFile(ride);

@@ -505,7 +505,7 @@ void ScenarioTest::runDriveScenarios()
     {
         pressNew();
         m_discardOnPrompt = true;
-        m_mw->loadSceneFile(m_root + QStringLiteral("/scenes/Moving Torus Ride.json"));
+        m_mw->loadSceneFile(m_root + QStringLiteral("/scenes/H3/Moving Torus Ride.json"));
         wait(1500);
         m_discardOnPrompt = false;
         for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Ortho4D; ++k) m_mw->toggleProjection();
@@ -1701,7 +1701,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     {
         pressNew();
         m_discardOnPrompt = true;
-        const bool loaded = m_mw->loadSceneFile(m_root + QStringLiteral("/scenes/Moving Torus Ride.json"));
+        const bool loaded = m_mw->loadSceneFile(m_root + QStringLiteral("/scenes/H3/Moving Torus Ride.json"));
         // IL TEMPO A MANO, come nel loop del REC: fermi gli orologi dal vivo
         // (i path degli oggetti), le rotazioni e il tick della guida; a ogni
         // passo tutto avanza dello stesso dt (flyVirtual). Dal vivo il toro
