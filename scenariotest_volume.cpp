@@ -1072,6 +1072,36 @@ void ScenarioTest::runObjectVolumeScenarios()
         gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
     }
 
+    // LA PARETE VISTA DA DENTRO, TRASPARENTE E SENZA VOLUME (2026-12-12): la
+    // camera vicino al centro, ogni raggio incontra la sfera e nessun pixel e'
+    // dello sfondo. La ricerca delle facce (marchNextLayer) stimava la pendenza
+    // col guscio del passo prima e in certe direzioni scavalcava la parete:
+    // falci dello sfondo. Anche girata: le falci stanno lungo una diagonale
+    // degli assi dell'oggetto.
+    {
+        gl->setObjectVolumeEnabled(1, false);
+        gl->setAlpha(0.2f);
+        const QQuaternion turned = gl->getRotationQuat();
+        for (const float z : { 0.3f, 0.6f })
+            for (const float angle : { -20.0f, 100.0f }) {
+                gl->setCameraPos(QVector3D(0.0f, 0.0f, z));
+                gl->setRotationQuat(QQuaternion::fromAxisAndAngle(1.0f, 0.3f, 0.0f, angle));
+                const QImage img = shot(QStringLiteral("rm-transparent-inside-%1-%2.png").arg(int(z * 10)).arg(int(angle)));
+                const QVector3D bgc = gl->m_bgColor;
+                const QColor bg = QColor::fromRgbF(bgc.x(), bgc.y(), bgc.z());
+                int holes = 0;
+                for (int y = 0; y < img.height(); y += 2)
+                    for (int x = 0; x < img.width(); x += 2) {
+                        const QColor q = img.pixelColor(x, y);
+                        if (std::abs(q.red() - bg.red()) + std::abs(q.green() - bg.green()) + std::abs(q.blue() - bg.blue()) < 6)
+                            ++holes;
+                    }
+                check(holes == 0, QStringLiteral("sfera trasparente da dentro (camera a %1, girata di %2): la parete copre "
+                                                 "tutta la vista (%3 punti di sfondo)").arg(z).arg(angle).arg(holes));
+            }
+        gl->setRotationQuat(turned);
+    }
+
     // Da dentro, la sfera opaca: senza volume la parete, col volume il gas davanti.
     gl->setAlpha(1.0f);
     gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.3f));
