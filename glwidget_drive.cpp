@@ -513,7 +513,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveProbe(SurfaceObject &o, QRhiCommandBu
     for (DriveProbe::PartLayout &l : layout) l.cut = probe.cutCompiled;
     // I buffer crescono con la superficie; i binding seguono loro e o.ubo.
     if (!ensureStorage(rhi(), probe.parts, probe.partsCapacity, quint32(table.size()))
-        || !ensureStorage(rhi(), probe.points, probe.pointsCapacity, total)
+        || !ensureStorage(rhi(), probe.points, probe.pointsCapacity, total + 1)
         || (kind == DriveProbe::Custom
             && !ensureStorage(rhi(), probe.vertices, probe.verticesCapacity, quint32(customVertices.size())))) {
         releaseProbePipeline(probe);
@@ -552,7 +552,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveProbe(SurfaceObject &o, QRhiCommandBu
             finishProbe(*keep, serial);
         }, Qt::QueuedConnection);
     };
-    rb->readBackBuffer(probe.points, 0, total * 16u, &probe.result);
+    TubeCurveSampler::readComputedBuffer(rb, probe.points, total * 16u, &probe.result);
     cb->resourceUpdate(rb);
     probe.reading = true;
     probe.key = key;
@@ -652,7 +652,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
     const quint32 nodes = quint32(kFieldNodes) * quint32(kFieldNodes) * quint32(kFieldNodes);
     const quint32 floats = inner ? 2u * nodes : nodes;
     if (!ensureStorage(rhi(), probe.parts, probe.partsCapacity, quint32(table.size()))
-        || !ensureStorage(rhi(), probe.points, probe.pointsCapacity, (floats + 3) / 4)) {
+        || !ensureStorage(rhi(), probe.points, probe.pointsCapacity, (floats + 3) / 4 + 1)) {
         releaseProbePipeline(probe);
         probe.failed = true;
         return resourceUpdates;
@@ -678,7 +678,7 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
             finishProbe(*keep, serial);
         }, Qt::QueuedConnection);
     };
-    rb->readBackBuffer(probe.points, 0, floats * 4u, &probe.result);
+    TubeCurveSampler::readComputedBuffer(rb, probe.points, floats * 4u, &probe.result);
     cb->resourceUpdate(rb);
     probe.reading = true;
     probe.key = key;

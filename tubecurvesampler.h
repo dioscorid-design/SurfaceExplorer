@@ -17,6 +17,9 @@
 #include <rhi/qshaderbaker.h>
 
 class QRhi;
+class QRhiBuffer;
+class QRhiResourceUpdateBatch;
+struct QRhiReadbackResult;
 class QShader;
 
 class TubeCurveSampler
@@ -35,6 +38,17 @@ public:
     // trasporto della sezione dei tubi e i lati coperti del bordo (GLWidget).
     // Gli shader gia' compilati si riprendono dalla memoria.
     static bool bakeCompute(QRhi *rhi, const QString &source, QShader *shader, QString *error = nullptr);
+
+    // LA LETTURA DI UN BUFFER SCRITTO DA UN COMPUTE: l'unico modo di farla. Su
+    // OpenGL QRhi legge i buffer senza barriera (6.12: QRhiGles2,
+    // GetBufferSubData), e su Linux/AMD tornavano a volte i dati di prima del
+    // calcolo (trovato il 2026-12-12 con la sonda del volume; Metal e Vulkan
+    // non ne soffrono). Davanti a una SCRITTURA la barriera la mette: prima di
+    // leggere si scrivono gli ultimi kReadbackTail byte, che il buffer deve
+    // avere in piu' e nessuno usa. Le texture la barriera ce l'hanno.
+    static constexpr quint32 kReadbackTail = 16;
+    static void readComputedBuffer(QRhiResourceUpdateBatch *batch, QRhiBuffer *buffer, quint32 size,
+                                   QRhiReadbackResult *result);
 
     // Dei target di `all` tiene solo quelli che il backend di `rhi` legge:
     // MSL su Metal, SPIR-V su Vulkan, GLSL su OpenGL, HLSL su Direct3D. Ogni

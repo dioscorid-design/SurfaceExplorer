@@ -1283,20 +1283,24 @@ void ScenarioTest::runObjectVolumeOpenScenarios()
                   .arg(m_lastPopup.simplified()));
     }
 
-    // CHE SI APRE E SI CHIUDE COL TEMPO: il radio resta, il gas segue.
+    // CHE SI APRE E SI CHIUDE COL TEMPO: il radio resta, il gas segue. A tempi
+    // dati, non a quelli dell'orologio: cos(3t) vale 0.83, -0.90, 0.96, -0.91.
     gl->setImplicitEquation(QStringLiteral("x*x + y*y + cos(3.0*t)*z*z - 1.0"));
-    gl->setSurfaceAnimating(true);
-    bool open = false, closed = false, radioLost = false;
-    for (int k = 0; k < 80 && !(open && closed && k > 50); ++k) {
-        wait(50);
-        const int state = int(gl->objectAt(1)->volumeInside->state);
-        closed = closed || state == Inside::Closed;
-        if (state == Inside::Open) open = true;
-        if (closed && !m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget)) radioLost = true;
+    gl->setSurfaceAnimating(false);
+    QStringList states;
+    bool right = true, radioStays = true;
+    for (const auto &[time, want] : { std::pair{ 0.2f, Inside::Closed }, std::pair{ 0.9f, Inside::Open },
+                                      std::pair{ 2.0f, Inside::Closed }, std::pair{ 3.0f, Inside::Open } }) {
+        gl->objectAt(1)->timeGeom = time;
+        gl->update();
+        const int state = volumeInsideOf(1);
+        right = right && state == want;
+        radioStays = radioStays && m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget);
+        states << QString::number(state);
     }
-    check(open && closed && !radioLost,
-          QStringLiteral("sfera che diventa iperboloide: si apre e si chiude (%1 %2), il radio Volume resta (%3)")
-              .arg(open).arg(closed).arg(!radioLost));
+    check(right && radioStays,
+          QStringLiteral("sfera che diventa iperboloide: si chiude e si apre col tempo (%1), il radio Volume resta (%2)")
+              .arg(states.join(QLatin1Char(' '))).arg(radioStays));
 }
 
 // La risposta della sonda sull'oggetto (SurfaceObject::VolumeInside::State),

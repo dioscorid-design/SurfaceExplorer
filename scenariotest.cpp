@@ -36,9 +36,9 @@
 #include <QDockWidget>
 #include <QElapsedTimer>
 #include "imagecapture.h"
+#include "sphericalvideo.h"
 #ifdef Q_OS_MACOS
 #include "nativevideoencoder.h"
-#include "sphericalvideo.h"
 #include <QMediaPlayer>
 #include <QVideoSink>
 #include <QVideoFrame>

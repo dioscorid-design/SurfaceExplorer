@@ -741,7 +741,8 @@ void GLWidget::createSharedEdgeResources(SurfaceObject &o)
     // Per parte: i campioni dei lati (punto e punto appena dentro), poi la
     // griglia dell'interno.
     o.sharedEdgeSamples = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
-                                           quint32(kSharedEdgeMaxParts * kSharedEdgePartVec4) * 16u);
+                                           quint32(kSharedEdgeMaxParts * kSharedEdgePartVec4) * 16u
+                                               + TubeCurveSampler::kReadbackTail);
     // Per parte e blocco di celle: centro e raggio della sfera che lo contiene.
     // Grezzi della terza passata, poi (seconda meta') ripuliti dalla quarta.
     o.sharedEdgeRaw = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,

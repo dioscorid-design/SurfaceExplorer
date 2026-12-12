@@ -37,6 +37,15 @@ QList<QShaderBaker::GeneratedShader> TubeCurveSampler::targetsForBackend(QRhi *r
 // Compute tenuti in memoria (bakeCompute): oltre, si riparte da vuoto.
 static constexpr int kBakedComputeMax = 32;
 
+void TubeCurveSampler::readComputedBuffer(QRhiResourceUpdateBatch *batch, QRhiBuffer *buffer, quint32 size,
+                                          QRhiReadbackResult *result)
+{
+    static const char tail[kReadbackTail] = {};
+    Q_ASSERT(buffer->size() >= size + kReadbackTail);
+    batch->uploadStaticBuffer(buffer, buffer->size() - kReadbackTail, kReadbackTail, tail);
+    batch->readBackBuffer(buffer, 0, size, result);
+}
+
 bool TubeCurveSampler::bakeCompute(QRhi *rhi, const QString &source, QShader *shader, QString *error)
 {
     // GIA' COMPILATI, per backend e sorgente: il trasporto dei tubi e i lati
@@ -137,7 +146,7 @@ bool TubeCurveSampler::sample(QRhi *rhi, const QString &curveFunction,
     // come punti), costanti e conteggio in un UBO std140.
     const int count = params.size();
     const quint32 bufferSize = quint32(count) * sizeof(QVector4D);
-    std::unique_ptr<QRhiBuffer> ssbo(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bufferSize));
+    std::unique_ptr<QRhiBuffer> ssbo(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bufferSize + kReadbackTail));
     std::unique_ptr<QRhiBuffer> ubo(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 48));
     if (!ssbo->create() || !ubo->create()) {
         if (error) *error = QStringLiteral("Cannot create the sampling buffers.");
@@ -163,7 +172,7 @@ bool TubeCurveSampler::sample(QRhi *rhi, const QString &curveFunction,
         return false;
     }
     QRhiResourceUpdateBatch *rub = rhi->nextResourceUpdateBatch();
-    rub->uploadStaticBuffer(ssbo.get(), params.constData());
+    rub->uploadStaticBuffer(ssbo.get(), 0, bufferSize, params.constData());
     const float ubufData[12] = { constants[0], constants[1], constants[2], constants[6],
                                  constants[3], constants[4], constants[5], 0.0f,
                                  0.0f, 0.0f, 0.0f, 0.0f };
@@ -177,7 +186,7 @@ bool TubeCurveSampler::sample(QRhi *rhi, const QString &curveFunction,
     cb->dispatch((count + 63) / 64, 1, 1);
     QRhiResourceUpdateBatch *readbackRub = rhi->nextResourceUpdateBatch();
     QRhiReadbackResult result;
-    readbackRub->readBackBuffer(ssbo.get(), 0, bufferSize, &result);
+    readComputedBuffer(readbackRub, ssbo.get(), bufferSize, &result);
     cb->endComputePass(readbackRub);
     rhi->endOffscreenFrame();
     rhi->finish();

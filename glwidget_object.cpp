@@ -12,6 +12,7 @@
 // Tappa 1b: i blocchi sono quelli di render(), spostati cosi' come erano.
 
 #include "glwidget.h"
+#include "tubecurvesampler.h"
 #include "cameradrive.h"   // la guida libera: il near del ray marching
 
 #include <QColor>
@@ -917,9 +918,9 @@ QRhiResourceUpdateBatch *GLWidget::runObjectCompute(SurfaceObject &o, QRhiComman
             rb->readBackTexture(QRhiReadbackDescription(o.sharedEdgeTex), &o.sharedEdgeFlagsResult);
             o.sharedEdgeSamplesResult = {};
             o.sharedEdgeSamplesResult.completed = [obj = &o] { ++obj->sharedEdgeReadbacks; };
-            rb->readBackBuffer(o.sharedEdgeSamples, 0,
-                               quint32(edgeParts.size() * kSharedEdgePartVec4 * sizeof(QVector4D)),
-                               &o.sharedEdgeSamplesResult);
+            TubeCurveSampler::readComputedBuffer(
+                rb, o.sharedEdgeSamples, quint32(edgeParts.size() * kSharedEdgePartVec4 * sizeof(QVector4D)),
+                &o.sharedEdgeSamplesResult);
             cb->resourceUpdate(rb);
         }
     }

@@ -1135,7 +1135,9 @@ const char *kObjectInside =
     "        vec3 g = vec3(vol_field(q + vec3(e, 0.0, 0.0)) - f, vol_field(q + vec3(0.0, e, 0.0)) - f,\n"
     "                      vol_field(q + vec3(0.0, 0.0, e)) - f);\n"
     "        float cap = max(0.05, 0.02 * z * r.unit);\n"
-    "        float est = 0.7 * abs(f) * e / max(length(g), 1e-30);\n"
+    // (la lunghezza senza i quadrati, che lontano escono dai float)
+    "        float gm = max(abs(g.x), max(abs(g.y), abs(g.z)));\n"
+    "        float est = gm > 0.0 ? 0.7 * (abs(f) / gm) * e / length(g / gm) : 1e30;\n"
     "        float h = est < cap ? max(est, 0.002) : cap;\n"   // anche se est non e' un numero
     "        float zn = min(z + h / r.unit, ze);\n"
     "        float fn = vol_field(r.q0 + r.qd * zn);\n"
@@ -1478,8 +1480,17 @@ void main() {
         float e = max(1e-3, 1e-4 * max(abs(q.x), max(abs(q.y), abs(q.z))));
         vec3 g = vec3(side * rawField(q + vec3(e, 0.0, 0.0)) - f, side * rawField(q + vec3(0.0, e, 0.0)) - f,
                       side * rawField(q + vec3(0.0, 0.0, e)) - f) / e;
+        // IN UNITA' DEL GRADIENTE: lontano un prodotto di piu' fattori (Chain)
+        // vale 1e21, e i quadrati dentro length e dot escono dai float: su AMD
+        // il confronto saltava e la superficie risultava chiusa, su Apple no
+        // (trovato su Linux, 2026-12-12). Un numero non finito conta come dentro.
+        float m = max(abs(g.x), max(abs(g.y), abs(g.z)));
+        if (m > 0.0 && m < 1e38) {
+            f /= m;
+            g /= m;
+        }
         float slope = length(g);
-        if (f < 0.0 && -f >= VOL_OPEN_DEPTH * slope) {
+        if (f < 0.0 && !(-f < VOL_OPEN_DEPTH * slope)) {
             atomicOr(openBuf.open, side > 0.0 ? 1u : 2u);
             return;
         }
@@ -2555,7 +2566,8 @@ QRhiResourceUpdateBatch *GLWidget::runVolumeInsideProbes(QRhiCommandBuffer *cb, 
             QString error;
             v.failed = lib.isEmpty() || !TubeCurveSampler::bakeCompute(rhi(), lib + body, &cs, &error);
             if (!v.failed) {
-                v.buffer = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 4 * sizeof(quint32));
+                v.buffer = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+                                            4 * sizeof(quint32) + TubeCurveSampler::kReadbackTail);
                 v.srb = rhi()->newShaderResourceBindings();
                 setVolumeInsideBindings(o);
                 v.pipeline = rhi()->newComputePipeline();
@@ -2592,7 +2604,7 @@ QRhiResourceUpdateBatch *GLWidget::runVolumeInsideProbes(QRhiCommandBuffer *cb, 
         v.srb->updateResources();
         if (!updates) updates = rhi()->nextResourceUpdateBatch();
         const quint32 zero[4] = { 0u, 0u, 0u, 0u };
-        updates->uploadStaticBuffer(v.buffer, zero);
+        updates->uploadStaticBuffer(v.buffer, 0, sizeof(zero), zero);
         cb->beginComputePass(updates);
         updates = nullptr;
         cb->setComputePipeline(v.pipeline);
@@ -2627,7 +2639,7 @@ QRhiResourceUpdateBatch *GLWidget::runVolumeInsideProbes(QRhiCommandBuffer *cb, 
                 emit objectVolumeInsideChanged();
             }, Qt::QueuedConnection);
         };
-        rb->readBackBuffer(v.buffer, 0, sizeof(quint32), &v.result);
+        TubeCurveSampler::readComputedBuffer(rb, v.buffer, sizeof(quint32), &v.result);
         cb->resourceUpdate(rb);
         v.reading = true;
         update();

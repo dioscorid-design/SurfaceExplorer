@@ -1,5 +1,6 @@
 #include "geodesiccalculator.h"
 #include "glsltranslator.h"
+#include "tubecurvesampler.h"
 #include <rhi/qshaderbaker.h>
 #include <QFile>
 #include <QTextStream>
@@ -255,7 +256,7 @@ bool GeodesicCalculator::rebuildPipeline(QRhi* rhi,
     cached->metricMode = useMetric;
     cached->computeShader = computeShader;
 
-    cached->ssbo.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bufferSize));
+    cached->ssbo.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, bufferSize + TubeCurveSampler::kReadbackTail));
     if (!cached->ssbo->create()) {
         if (outErrorMsg) *outErrorMsg = "Cannot create SSBO.";
         return false;
@@ -330,7 +331,7 @@ QVector<QVector<QVector4D>> GeodesicCalculator::executeCached(float currentT) {
 
     QRhiResourceUpdateBatch* readbackRub = rhi->nextResourceUpdateBatch();
     QRhiReadbackResult result;
-    readbackRub->readBackBuffer(m_cached->ssbo.get(), 0, m_cached->bufferSize, &result);
+    TubeCurveSampler::readComputedBuffer(readbackRub, m_cached->ssbo.get(), quint32(m_cached->bufferSize), &result);
     cb->endComputePass(readbackRub);
 
     rhi->endOffscreenFrame();
