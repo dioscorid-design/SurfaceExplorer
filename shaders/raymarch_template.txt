@@ -564,11 +564,21 @@ bool marchNextLayer(vec3 rayPos, vec3 rayDir, float tStart, float gFloor, out ve
             g_shellBaseVal = v0;
             g_shellBasePos = pp;
         }
-        vec3 grad = vec3(map(pp + e.xyy) - vPrev,
-                         map(pp + e.yxy) - vPrev,
-                         map(pp + e.yyx) - vPrev);
+        // IL VALORE IN pp COL GUSCIO DI pp (2026-12-12). vPrev viene dal passo
+        // prima, col gradiente condiviso di LA': il suo guscio e' spesso un filo
+        // diverso, e quella differenza divisa per e.x (0.002) falsava la pendenza
+        // di 0.2-0.3 per componente. Lungo la diagonale degli assi la stima
+        // scendeva di un quarto, il passo si allungava e scavalcava il guscio
+        // senza un cambio di segno: falci dello sfondo da dentro una sfera
+        // trasparente. map(pp) riusa il campo gia' valutato: nessun costo. Il
+        // cambio di segno continua a confrontare vPrev, la catena dei valori
+        // agli estremi dei passi: cosi' nessun attraversamento cade fra due.
+        float vHere = (ubuf.u_renderMode == 1) ? map(pp) : vPrev;
+        vec3 grad = vec3(map(pp + e.xyy) - vHere,
+                         map(pp + e.yxy) - vHere,
+                         map(pp + e.yyx) - vHere);
         float gradLen = max(length(grad) / e.x, gFloor);
-        float step = clamp(abs(vPrev) / gradLen, FLOOR, CAP);
+        float step = clamp(abs(vHere) / gradLen, FLOOR, CAP);
 
         float tNextS = t + step;
         if (tNextS > 50.0) break;

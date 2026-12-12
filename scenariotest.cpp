@@ -7534,6 +7534,42 @@ void ScenarioTest::runPanoramaScenarios()
                   .arg(m_mw->m_btnProjection->text()));
     }
     pressNew();
+
+    // LA PARETE VISTA DA DENTRO, TRASPARENTE (2026-12-12): la camera vicino al
+    // centro, ogni raggio incontra la sfera e nessun pixel e' dello sfondo. La
+    // ricerca delle facce (marchNextLayer) stimava la pendenza col guscio del
+    // passo prima e in certe direzioni scavalcava la parete: un buco tondo dal
+    // centro in Panorama, falci poco piu' in la' e in Perspective.
+    if (loadSurface(QStringLiteral("surfaces/Implicit/3D/Sphere.json"))) {
+        gl->stopAllTimers();
+        gl->setColor(1.0f, 0.25f, 0.2f);
+        gl->setBackgroundColor(Qt::blue);
+        gl->setAlpha(0.3f);
+        for (int proj : { int(GLWidget::PerspectiveWide4D), int(GLWidget::Perspective4D) }) {
+            for (int k = 0; k < 3 && gl->projectionMode != proj; ++k) m_mw->toggleProjection();
+            for (const float z : { 0.0f, 0.1f, 0.2f, 0.25f, 0.3f }) {
+                gl->setCameraPos(QVector3D(0.0f, 0.0f, z));
+                wait(400);
+                const QImage img = gl->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+                img.save(m_outDir + QStringLiteral("/inside-transparent-%1-%2.png").arg(proj).arg(int(z * 100)));
+                // In Panorama l'immagine e' 2:1: sopra e sotto restano fasce di
+                // sfondo. Si guarda la meta' centrale.
+                int holes = 0, seen = 0;
+                for (int y = img.height() / 4; y < img.height() * 3 / 4; y += 2)
+                    for (int x = img.width() / 20; x < img.width() * 19 / 20; x += 2, ++seen) {
+                        const QRgb c = img.pixel(x, y);
+                        if (qRed(c) < 4 && qGreen(c) < 4 && qBlue(c) > 250) ++holes;
+                    }
+                check(gl->projectionMode == proj && seen > 1000 && holes == 0,
+                      QStringLiteral("sfera trasparente da dentro, %1, a %2 dal centro: la parete copre la vista "
+                                     "(%3 punti di sfondo su %4)")
+                          .arg(proj == GLWidget::Perspective4D ? QStringLiteral("Perspective") : QStringLiteral("Panorama"))
+                          .arg(z).arg(holes).arg(seen));
+            }
+        }
+        gl->setAlpha(1.0f);
+        pressNew();
+    }
 }
 
 
