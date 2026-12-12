@@ -76,6 +76,8 @@ struct VolumeUbo {
     float col2[4];
     float extra[4];           // densita' (Density), un pixel (angolo; in ortogonale lato), 1 in ortogonale (-1 nel Panorama),
                               // 1 = senza dissolvenza in fondo (S3: il giro intero)
+                              // NEL BLOCCO DI UN OGGETTO (kObjectInside): view.z = il volume della scena
+                              // e' acceso, extra.w = l'oggetto e' opaco
     // LA SCENA CURVA (VOL_CURVED; zero in R3):
     float worldFromEye[16];   // la camera nel mondo girato dall'ambiente (curvedWorldCamera): occhio -> mondo
     float eyeFromWorld[16];   // la sua inversa
@@ -705,10 +707,6 @@ const char *kCompositeMain =
     "        vec3 pos = vec3(0.5);\n"
     "        vec3 col = vec3(1.0);\n"
     "        float b = star(cell, pos, col);\n"
-    // Le stelle del volume di un oggetto: solo dentro di lui.
-    "#ifdef VOL_OBJECT\n"
-    "        if (b > 0.0 && !vol_inside((vol_objectFromP * vec4(cell + clamp(pos, 0.0, 1.0), 1.0)).xyz)) b = 0.0;\n"
-    "#endif\n"
     "        if (b > 0.0) {\n"
     "            vec3 w = cell + clamp(pos, 0.0, 1.0) - ro;\n"
     "            float along = dot(w, rd);\n"
@@ -1015,11 +1013,6 @@ const char *kCompositeMain =
     "#endif\n"
     "    vec4 gas = vol_gasTo(uv, z);\n"
     "    vec3 col = gas.rgb;\n"
-    // La passata delle stelle di un oggetto: le sole stelle, sommate al gas
-    // gia' composto (che le vela: vol_gasTo).
-    "#ifdef VOL_OBJECT\n"
-    "    col = vec3(0.0);\n"
-    "#endif\n"
     "#ifdef HAS_STARS\n"
     "    vol_setGlobals();\n"
     "    vec3 a, dir;\n"
@@ -1036,87 +1029,150 @@ const char *kCompositeMain =
     "}\n";
 
 // I VOLUMI DEGLI OGGETTI (scelta dell'utente, 2026-12-11; per ora nelle scene
-// R3): ognuno ha il suo codice, i suoi colori e cursori, il suo orologio, ed
-// e' fissato all'oggetto. Si sommano in un MEZZO: per ogni cella della griglia
-// (stesse colonne e fette) la luce emessa e l'estinzione per unita' di
-// lunghezza della scena, a passate, una per volume, in due texture alternate
-// (una passata legge quella di prima e scrive l'altra: i compute di GLES non
-// leggono e scrivono la stessa immagine rgba16f). La prima passata e' il
-// volume della scena, o il mezzo vuoto; poi gli oggetti; poi l'integrazione
-// lungo i raggi scrive la griglia di sempre (luce accumulata e trasparenza),
-// che la composizione legge come prima. Senza volumi di oggetti resta la
-// strada di prima, una passata sola (kComputeMain).
-// DENTRO L'OGGETTO: il punto del raggio nello spazio dell'oggetto (la sua posa
-// di questo fotogramma, vol_objectFromEye), e il campo che il ray marcher
-// disegna, rawField, col blocco dell'oggetto (i suoi cursori, il suo tempo, la
-// sezione 4D), dentro la sua scatola di taglio. Il gas c'e' dove il campo e'
-// negativo. Il codice del volume trova p, il punto dell'oggetto diviso la
-// Scale del volume, e i cursori A..F dell'oggetto.
-// LE UNITA': il codice da' luce ed estinzione per unita' di p; il mezzo le
+// R3 e per il ray marching): ognuno ha il suo codice, i suoi colori e cursori,
+// il suo orologio, ed e' fissato all'oggetto. Il gas c'e' dove il campo che il
+// ray marcher disegna (rawField, col blocco dell'oggetto: i suoi cursori, il suo
+// tempo, la sezione 4D) e' negativo, dentro la scatola di taglio.
+//
+// PERCHE' NON NELLA GRIGLIA DELLA SCENA (2026-12-12). Il primo motore sommava
+// il gas degli oggetti in quella griglia, dentro o fuori a seconda del centro
+// della cella. Le sue fette coprono tutta la portata: a 4 unita' dalla camera
+// sono spesse mezza unita', e la fetta a cavallo della superficie metteva il gas
+// anche davanti: chiazze e anelli su una superficie opaca vista da fuori
+// (segnalato dall'utente). E oltre Reach il gas dell'oggetto spariva. Adesso:
+//  1. LA PROFONDITA' DELL'INTERNO (kObjectRangeMain, compute): una colonna ogni
+//     tilePx pixel cerca i tratti del raggio dentro l'oggetto, e in un buffer
+//     restano la prima e l'ultima profondita' di tutte le colonne. Serve
+//     perche' la scatola di taglio non dice dov'e' l'oggetto (di solito +-1000).
+//  2. LA GRIGLIA DELL'OGGETTO (kObjectMediumMain, compute): kSlices fette fra
+//     quelle due profondita', con la luce e l'estinzione per unita' di
+//     lunghezza della scena. NON tagliata sull'oggetto: il campo del codice e'
+//     liscio e si interpola senza gradini.
+//  3. IL GAS PER PIXEL (kObjectComposeMain): i tratti interni del raggio del
+//     pixel, coi bordi trovati per bisezione e chiusi sulla profondita'
+//     dell'opaco; solo su quelli si integra la griglia. Il bordo del gas e'
+//     la superficie, a ogni Quality.
+// Un oggetto alla volta, dal piu' lontano (composeVolume): griglia e profondita'
+// servono a tutti. Due volumi uno dentro l'altro si compongono in quell'ordine:
+// approssimazione, piccola col gas sottile.
+//
+// UN OGGETTO OPACO (vu.extra.w) non si attraversa: se il raggio comincia fuori,
+// la prima cosa che incontra e' la sua superficie, e il gas non si vede; se
+// comincia dentro, il gas va fino all'opaco, senza cercare altro. Solo un
+// oggetto trasparente paga la ricerca dei tratti.
+//
+// Il raggio per profondita' z (dell'occhio; nel Panorama distanza), lineare
+// nello spazio dell'oggetto: q0 + qd * z. La marcia del ray marcher comincia a
+// u_rayNear (unita' dell'oggetto): da li' si guarda se si e' dentro.
+// LE UNITA': il codice da' luce ed estinzione per unita' di p; la griglia le
 // tiene per unita' della scena (range.w: le unita' di p in un'unita' della
-// scena), cosi' volumi di Scale diverse si sommano.
-const char *kMediumMain =
-    "void main() {\n"
-    "    ivec3 g = ivec3(vu.grid.xyz);\n"
-    "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
-    "    if (xy.x >= g.x || xy.y >= g.y) return;\n"
-    "    vol_setGlobals();\n"
-    "    vec2 uv = (vec2(xy) + 0.5) / vec2(g.xy);\n"
-    "    vec3 a, dir;\n"
-    "    vol_eyeRay(uv, a, dir);\n"
-    "    float alongRay = vol_alongRay(dir);\n"
-    "    float z0 = vu.range.x;\n"
-    "    for (int k = 0; k < g.z; ++k) {\n"
-    "        float z1 = vol_depthAt(float(k + 1));\n"
-    "        float zm = 0.5 * (z0 + z1);\n"
-    "        vec3 eyeP = vol_rayPoint(a, dir, zm);\n"
-    "        vec4 add = vec4(0.0);\n"
-    "#ifdef VOL_OBJECT\n"
-    "        if (vol_inside((vol_objectFromEye * vec4(eyeP, 1.0)).xyz)) {\n"
-    "#else\n"
-    "        {\n"
-    "#endif\n"
-    "            vec3 p = (vu.sceneFromEye * vec4(eyeP, 1.0)).xyz;\n"
-    "            float len = (z1 - z0) * alongRay * vu.range.w;\n"
-    "            footprint = max(len, (vol_ortho() ? 1.0 : zm) * vu.view.w * vu.range.w);\n"
-    "            vec4 v = volume(p);\n"
-    "            float fade = vol_ortho() ? 1.0 - smoothstep(0.7 * vu.range.y, vu.range.y, abs(zm))\n"
-    "                                     : 1.0 - smoothstep(vu.view.z, vu.range.y, zm);\n"
-    "            add = max(v, vec4(0.0)) * (fade * vu.extra.x * vu.range.w);\n"
-    "        }\n"
-    "#ifdef VOL_OBJECT\n"
-    "        add += imageLoad(mediumIn, ivec3(xy, k));\n"
-    "#endif\n"
-    "        imageStore(mediumOut, ivec3(xy, k), add);\n"
-    "        z0 = z1;\n"
-    "    }\n"
-    "}\n";
-
-// Il dentro dell'oggetto di ray marching: nella scatola di taglio, campo
-// negativo. Nel blocco del volume di un oggetto le due matrici della scena
-// curva (in R3 vuote) portano allo spazio dell'oggetto dall'occhio e da p.
+// scena). Nel blocco del volume di un oggetto le due matrici della scena curva
+// (in R3 vuote) portano allo spazio dell'oggetto dall'occhio e da p; view.z = 1
+// se il volume della scena e' acceso, extra.w = 1 se l'oggetto e' opaco.
 const char *kObjectInside =
     "#define vol_objectFromEye vu.eyeFromWorld\n"
     "#define vol_objectFromP vu.worldFromEye\n"
+    "const float VOL_RAY_FAR = 50.0;\n"   // RAY_T_FAR del ray marcher, unita' dell'oggetto
     "bool vol_inside(vec3 q) {\n"
     "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
     "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
     "    vec3 d = abs(q - (bMax + bMin) * 0.5) - (bMax - bMin) * 0.5;\n"
     "    if (max(d.x, max(d.y, d.z)) > 0.0) return false;\n"
     "    return rawField(q) < 0.0;\n"
+    "}\n"
+    "struct VolObjectRay {\n"
+    "    vec3 q0;\n"
+    "    vec3 qd;\n"
+    "    float unit;\n"        // unita' dell'oggetto per unita' di z
+    "    float zs;\n"          // da dove a dove guardare: la scatola e la marcia
+    "    float ze;\n"
+    "};\n"
+    "VolObjectRay vol_objectRay(vec3 a, vec3 dir) {\n"
+    "    VolObjectRay r;\n"
+    "    r.q0 = (vol_objectFromEye * vec4(vol_rayPoint(a, dir, 0.0), 1.0)).xyz;\n"
+    "    r.qd = (vol_objectFromEye * vec4(vol_rayPoint(a, dir, 1.0), 1.0)).xyz - r.q0;\n"
+    "    r.unit = max(length(r.qd), 1e-12);\n"
+    "    vec3 d = vec3(abs(r.qd.x) < 1e-12 ? 1e-12 : r.qd.x, abs(r.qd.y) < 1e-12 ? 1e-12 : r.qd.y,\n"
+    "                  abs(r.qd.z) < 1e-12 ? 1e-12 : r.qd.z);\n"
+    "    vec3 t0 = (vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min) - r.q0) / d;\n"
+    "    vec3 t1 = (vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max) - r.q0) / d;\n"
+    "    vec3 lo = min(t0, t1);\n"
+    "    vec3 hi = max(t0, t1);\n"
+    "    r.zs = max(max(lo.x, max(lo.y, lo.z)), ubuf.u_rayNear / r.unit);\n"
+    "    r.ze = min(min(hi.x, min(hi.y, hi.z)), VOL_RAY_FAR / r.unit);\n"
+    "    return r;\n"
+    "}\n"
+    // L'INIZIO DI UN TRATTO CHE COMINCIA DENTRO. La marcia comincia a u_rayNear,
+    // un po' davanti alla camera, e il gas no: parte dalla camera, se anche
+    // lei e' dentro, o dalla superficie fra lei e l'inizio della marcia (che
+    // il marcher non disegna), per bisezione. Dal bordo della scatola: li'.
+    "float vol_fromCamera(VolObjectRay r) {\n"
+    "    if (r.zs * r.unit > ubuf.u_rayNear * 1.001) return r.zs;\n"
+    "    if (vol_inside(r.q0)) return 0.0;\n"
+    "    float lo = 0.0, hi = r.zs;\n"
+    "    for (int k = 0; k < 12; ++k) {\n"
+    "        float m = 0.5 * (lo + hi);\n"
+    "        if (vol_inside(r.q0 + r.qd * m)) hi = m; else lo = m;\n"
+    "    }\n"
+    "    return hi;\n"
+    "}\n"
+    // DA z AVANTI, FINO A DOVE IL CAMPO CAMBIA SEGNO (o a ze): il passo e' la
+    // distanza stimata |f| / |grad f|, accorciata, come nel marcher (senza
+    // soglie in unita' del campo, che dipendono da come e' scritta l'equazione),
+    // con un tetto che cresce con la distanza dalla camera. Torna il punto del
+    // cambio; z e f restano appena oltre.
+    "float vol_nextCrossing(VolObjectRay r, float ze, inout float z, inout float f, inout int budget, out bool crossed) {\n"
+    "    crossed = false;\n"
+    "    bool neg = f < 0.0;\n"
+    "    for (int i = 0; i < 1024; ++i) {\n"
+    "        if (z >= ze || budget <= 0) break;\n"
+    "        --budget;\n"
+    "        vec3 q = r.q0 + r.qd * z;\n"
+    "        const float e = 0.002;\n"
+    "        vec3 g = vec3(rawField(q + vec3(e, 0.0, 0.0)) - f, rawField(q + vec3(0.0, e, 0.0)) - f,\n"
+    "                      rawField(q + vec3(0.0, 0.0, e)) - f);\n"
+    "        float cap = max(0.05, 0.02 * z * r.unit);\n"
+    "        float est = 0.7 * abs(f) * e / max(length(g), 1e-30);\n"
+    "        float h = est < cap ? max(est, 0.002) : cap;\n"   // anche se est non e' un numero
+    "        float zn = min(z + h / r.unit, ze);\n"
+    "        float fn = rawField(r.q0 + r.qd * zn);\n"
+    "        if ((fn < 0.0) != neg) {\n"
+    "            float lo = z, hi = zn, flo = f, fhi = fn;\n"
+    "            for (int k = 0; k < 8; ++k) {\n"
+    "                float m = 0.5 * (lo + hi);\n"
+    "                float fm = rawField(r.q0 + r.qd * m);\n"
+    "                if ((fm < 0.0) == neg) { lo = m; flo = fm; } else { hi = m; fhi = fm; }\n"
+    "            }\n"
+    "            float w = flo / (flo - fhi);\n"
+    "            z = zn;\n"
+    "            f = fn;\n"
+    "            crossed = true;\n"
+    "            return w >= 0.0 && w <= 1.0 ? mix(lo, hi, w) : hi;\n"
+    "        }\n"
+    "        z = zn;\n"
+    "        f = fn;\n"
+    "    }\n"
+    "    return ze;\n"
+    "}\n"
+    // I passi della ricerca, per raggio.
+    "#define VOL_BUDGET %BUDGET%\n"
+    "bool vol_opaqueObject() { return vu.extra.w > 0.5; }\n"
+    // LE FETTE DELL'OGGETTO fra le due profondita' di rng: a passo
+    // esponenziale, uniformi in ortogonale.
+    "float vol_objectDepthAt(vec2 rng, float s) {\n"
+    "    float f = s / vu.grid.z;\n"
+    "    return vol_ortho() ? mix(rng.x, rng.y, f) : rng.x * exp(log(rng.y / rng.x) * f);\n"
+    "}\n"
+    "float vol_objectSliceOf(vec2 rng, float z) {\n"
+    "    float f = vol_ortho() ? (z - rng.x) / (rng.y - rng.x) : log(max(z, 1e-30) / rng.x) / log(rng.y / rng.x);\n"
+    "    return clamp(f, 0.0, 1.0) * vu.grid.z;\n"
     "}\n";
 
-// Il mezzo vuoto, quando il volume della scena e' spento.
-const char *kMediumClearMain =
-    "void main() {\n"
-    "    ivec3 g = ivec3(vu.grid.xyz);\n"
-    "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
-    "    if (xy.x >= g.x || xy.y >= g.y) return;\n"
-    "    for (int k = 0; k < g.z; ++k) imageStore(mediumOut, ivec3(xy, k), vec4(0.0));\n"
-    "}\n";
-
-// DAL MEZZO ALLA GRIGLIA: come kComputeMain, con luce ed estinzione lette.
-const char *kIntegrateMain =
+// 1. LA PROFONDITA' DELL'INTERNO. I due estremi come interi (floatBitsToUint
+// cresce coi numeri positivi) per le operazioni atomiche: il buffer parte da
+// (massimo, 0) a ogni fotogramma.
+const char *kObjectRangeMain =
+    "layout(std430, binding = %RANGE%) buffer VolObjectRange { uint lo; uint hi; } rangeBuf;\n"
     "void main() {\n"
     "    ivec3 g = ivec3(vu.grid.xyz);\n"
     "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
@@ -1124,22 +1180,240 @@ const char *kIntegrateMain =
     "    vec2 uv = (vec2(xy) + 0.5) / vec2(g.xy);\n"
     "    vec3 a, dir;\n"
     "    vol_eyeRay(uv, a, dir);\n"
+    "    VolObjectRay r = vol_objectRay(a, dir);\n"
+    "    if (r.ze <= r.zs) return;\n"
+    "    float z = r.zs;\n"
+    "    float f = rawField(r.q0 + r.qd * z);\n"
+    "    if (vol_opaqueObject() && !(f < 0.0)) return;\n"
+    "    int budget = VOL_BUDGET;\n"
+    "    float first = -1.0;\n"
+    "    float last = -1.0;\n"
+    "    bool inside = f < 0.0;\n"
+    "    if (inside) first = vol_fromCamera(r);\n"
+    "    for (int i = 0; i < 16; ++i) {\n"
+    "        bool crossed;\n"
+    "        float c = vol_nextCrossing(r, r.ze, z, f, budget, crossed);\n"
+    "        if (inside) last = c;\n"
+    "        if (!crossed) break;\n"
+    "        inside = !inside;\n"
+    "        if (inside && first < 0.0) first = c;\n"
+    "        if (inside) last = max(last, z);\n"
+    "        if (vol_opaqueObject()) break;\n"
+    "    }\n"
+    "    if (first < 0.0) return;\n"
+    "    atomicMin(rangeBuf.lo, floatBitsToUint(max(first, 0.0)));\n"
+    "    atomicMax(rangeBuf.hi, floatBitsToUint(max(last, 0.0)));\n"
+    "}\n";
+
+// 2. LA GRIGLIA DELL'OGGETTO. Le due profondita', allargate di poco (fra una
+// colonna e l'altra l'oggetto puo' sporgere), vanno anche in una texture di un
+// texel per il disegno: i fragment di GLES possono non leggere i buffer. Con la
+// camera dentro la prima fetta comincia a un centesimo dell'ultima (il gas
+// prima prende il suo valore). Vuoto (0, 0): nessun interno in vista. Il codice
+// si valuta solo nella scatola di taglio e accanto.
+const char *kObjectMediumMain =
+    "layout(std430, binding = %RANGE%) readonly buffer VolObjectRange { uint lo; uint hi; } rangeBuf;\n"
+    "layout(binding = %MEDIUM%, rgba16f) uniform writeonly highp image3D mediumOut;\n"
+    "layout(binding = %RANGETEX%, rgba32f) uniform writeonly highp image2D rangeOut;\n"
+    "void main() {\n"
+    "    ivec3 g = ivec3(vu.grid.xyz);\n"
+    "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
+    "    vec2 rng = vec2(0.0);\n"
+    "    if (rangeBuf.hi > 0u && rangeBuf.lo <= rangeBuf.hi) {\n"
+    "        rng = vec2(uintBitsToFloat(rangeBuf.lo), uintBitsToFloat(rangeBuf.hi));\n"
+    "        float pad = 0.03 * (rng.y - rng.x) + 1e-4 * rng.y;\n"
+    "        rng = vec2(max(rng.x - pad, vol_ortho() ? 0.0 : 0.01 * rng.y), rng.y + pad);\n"
+    "    }\n"
+    "    if (xy == ivec2(0)) imageStore(rangeOut, ivec2(0), vec4(rng, 0.0, 0.0));\n"
+    "    if (rng.y <= 0.0 || xy.x >= g.x || xy.y >= g.y) return;\n"
+    "    vol_setGlobals();\n"
+    "    vec2 uv = (vec2(xy) + 0.5) / vec2(g.xy);\n"
+    "    vec3 a, dir;\n"
+    "    vol_eyeRay(uv, a, dir);\n"
     "    float alongRay = vol_alongRay(dir);\n"
-    "    vec3 acc = vec3(0.0);\n"
-    "    float T = 1.0;\n"
-    "    float z0 = vu.range.x;\n"
+    "    float perScene = length(vol_objectFromEye[0].xyz);\n"
+    "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
+    "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
     "    for (int k = 0; k < g.z; ++k) {\n"
-    "        float z1 = vol_depthAt(float(k + 1));\n"
-    "        float len = (z1 - z0) * alongRay;\n"
-    "        vec4 m = imageLoad(mediumIn, ivec3(xy, k));\n"
-    "        float sigma = m.a;\n"
-    "        float tau = exp(-sigma * len);\n"
-    "        vec3 sLoc = sigma > 1e-4 ? m.rgb * ((1.0 - tau) / sigma) : m.rgb * len;\n"
-    "        acc += T * sLoc;\n"
+    "        float z0 = vol_objectDepthAt(rng, float(k));\n"
+    "        float z1 = vol_objectDepthAt(rng, float(k + 1));\n"
+    "        float zm = vol_objectDepthAt(rng, float(k) + 0.5);\n"
+    "        vec3 eyeP = vol_rayPoint(a, dir, zm);\n"
+    "        float cell = max((z1 - z0) * alongRay, (vol_ortho() ? 1.0 : zm) * vu.view.w);\n"
+    "        vec3 q = (vol_objectFromEye * vec4(eyeP, 1.0)).xyz;\n"
+    "        vec3 d = abs(q - (bMax + bMin) * 0.5) - (bMax - bMin) * 0.5;\n"
+    "        vec4 v = vec4(0.0);\n"
+    "        if (max(d.x, max(d.y, d.z)) <= 2.0 * cell * perScene) {\n"
+    "            footprint = cell * vu.range.w;\n"
+    "            v = max(volume((vu.sceneFromEye * vec4(eyeP, 1.0)).xyz), vec4(0.0)) * (vu.extra.x * vu.range.w);\n"
+    "        }\n"
+    "        imageStore(mediumOut, ivec3(xy, k), v);\n"
+    "    }\n"
+    "}\n";
+
+// 3. IL GAS PER PIXEL. Il gas della scena (la griglia froxels) c'e' gia' nel
+// colore: prev = S(z) + T(z) C, fino all'opaco. Con l'oggetto in mezzo (To la
+// sua trasparenza, che cala lungo il raggio) il colore giusto e'
+//     somma di To T(z) luce  +  somma di S(z) (calo di To)  +  To(fine) prev :
+// il gas della scena davanti all'oggetto lo vela e resta intero, quello dietro
+// e' velato da lui. Le stelle della scena davanti all'oggetto prendono anche
+// loro To: approssimazione.
+// LE STELLE dell'oggetto (la funzione star), come vol_stars, cella per cella
+// nei soli tratti interni: solo dentro l'oggetto, spente a filo delle sue
+// pareti. Una stella appena dietro una parete non la passa.
+const char *kObjectComposeMain =
+    "layout(location = 0) out vec4 fragColor;\n"
+    "layout(binding = %DEPTH%) uniform highp sampler2D depthTex;\n"
+    "layout(binding = %MEDIUM%) uniform highp sampler3D medium;\n"
+    "layout(binding = %RANGETEX%) uniform highp sampler2D rangeTex;\n"
+    "layout(binding = %FROXELS%) uniform highp sampler3D froxels;\n"
+    "const int VOL_PARTS = 8;\n"
+    "vec4 vol_sceneGas(vec2 uv, float z) {\n"
+    "    if (vu.view.z < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    float s = vol_sliceOf(z);\n"
+    "    if (s <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    s = min(s, vu.grid.z);\n"
+    "    vec4 v = texture(froxels, vec3(uv, (max(s, 1.0) - 0.5) / vu.grid.z));\n"
+    "    if (s < 1.0) v = mix(vec4(0.0, 0.0, 0.0, 1.0), v, s);\n"
+    "    return v;\n"
+    "}\n"
+    // Da una profondita' all'altra dentro l'oggetto, un campione per fetta.
+    "void vol_integrate(vec2 uv, vec2 rng, float alongRay, float lo, float hi, inout vec3 light, inout float T) {\n"
+    "    float s0 = vol_objectSliceOf(rng, lo);\n"
+    "    float s1 = vol_objectSliceOf(rng, hi);\n"
+    "    int n = int(clamp(ceil(s1 - s0), 1.0, vu.grid.z));\n"
+    "    float z0 = lo;\n"
+    "    for (int i = 0; i < n; ++i) {\n"
+    "        float z1 = i == n - 1 ? hi : vol_objectDepthAt(rng, mix(s0, s1, float(i + 1) / float(n)));\n"
+    "        float s = mix(s0, s1, (float(i) + 0.5) / float(n));\n"
+    "        vec4 m = texture(medium, vec3(uv, s / vu.grid.z));\n"
+    "        float len = max(z1 - z0, 0.0) * alongRay;\n"
+    "        float tau = exp(-m.a * len);\n"
+    "        vec3 sLoc = m.a > 1e-4 ? m.rgb * ((1.0 - tau) / m.a) : m.rgb * len;\n"
+    "        vec4 env = vol_sceneGas(uv, 0.5 * (z0 + z1));\n"
+    "        light += T * (env.a * sLoc + env.rgb * (1.0 - tau));\n"
     "        T *= tau;\n"
-    "        imageStore(froxels, ivec3(xy, k), vec4(acc, T));\n"
     "        z0 = z1;\n"
     "    }\n"
+    "}\n"
+    "void main() {\n"
+    "    fragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    vec2 rng = texelFetch(rangeTex, ivec2(0), 0).xy;\n"
+    "    if (rng.y <= 0.0) return;\n"
+    "    vec2 uv = gl_FragCoord.xy / vu.view.xy;\n"
+    "    if (vol_panorama() && panoramaOutside(vol_panoramaAngles(uv))) return;\n"
+    "    float d = texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r;\n"
+    "    float zOpaque = 1e30;\n"
+    "    if (d < 1.0) {\n"
+    "        vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
+    "        vec4 e = vu.invProj * vec4(ndc, 2.0 * d - 1.0, 1.0);\n"
+    "        zOpaque = -e.z / e.w;\n"
+    "    }\n"
+    "    vec3 a, dir;\n"
+    "    vol_eyeRay(uv, a, dir);\n"
+    "    float alongRay = vol_alongRay(dir);\n"
+    "    VolObjectRay r = vol_objectRay(a, dir);\n"
+    "    float ze = min(r.ze, zOpaque);\n"
+    // I TRATTI DENTRO L'OGGETTO.
+    "    float lo[VOL_PARTS];\n"
+    "    float hi[VOL_PARTS];\n"
+    "    int parts = 0;\n"
+    "    if (vol_opaqueObject()) {\n"
+    "        if (ze <= r.zs || !(rawField(r.q0 + r.qd * r.zs) < 0.0)) return;\n"
+    "        lo[0] = vol_fromCamera(r);\n"
+    "        hi[0] = ze;\n"
+    "        parts = 1;\n"
+    "    } else {\n"
+    "        bool fromStart = r.zs >= rng.x;\n"   // l'inizio e' la marcia o la scatola, non le fette
+    "        float z = max(r.zs, rng.x);\n"
+    "        ze = min(ze, rng.y);\n"
+    "        if (ze <= z) return;\n"
+    "        float f = rawField(r.q0 + r.qd * z);\n"
+    "        bool inside = f < 0.0;\n"
+    "        float start = inside ? (fromStart ? vol_fromCamera(r) : z) : 0.0;\n"
+    "        int budget = VOL_BUDGET;\n"
+    "        for (int i = 0; i < 2 * VOL_PARTS; ++i) {\n"
+    "            bool crossed;\n"
+    "            float c = vol_nextCrossing(r, ze, z, f, budget, crossed);\n"
+    "            if (inside && parts < VOL_PARTS) {\n"
+    "                lo[parts] = start;\n"
+    "                hi[parts] = c;\n"
+    "                ++parts;\n"
+    "            }\n"
+    "            if (!crossed || parts >= VOL_PARTS) break;\n"
+    "            inside = !inside;\n"
+    "            start = c;\n"
+    "        }\n"
+    "    }\n"
+    "    vec3 light = vec3(0.0);\n"
+    "    float T = 1.0;\n"
+    "#ifdef HAS_STARS\n"
+    "    vol_setGlobals();\n"
+    "    vec3 ro = (vu.sceneFromEye * vec4(vol_rayPoint(a, dir, 0.0), 1.0)).xyz;\n"
+    "    vec3 rd = normalize(mat3(vu.sceneFromEye) * dir);\n"
+    "    float pPerDepth = alongRay * vu.range.w;\n"
+    "    vec3 rightEye = vec3(1.0, 0.0, 0.0);\n"
+    "    vec3 upEye = vec3(0.0, 1.0, 0.0);\n"
+    "    if (vol_panorama()) {\n"
+    "        rightEye = normalize(vec3(-dir.z, 0.0, dir.x) + vec3(1e-9, 0.0, 0.0));\n"
+    "        upEye = cross(-dir, rightEye);\n"
+    "    }\n"
+    "    vec3 right = normalize(mat3(vu.sceneFromEye) * rightEye);\n"
+    "    vec3 up = normalize(mat3(vu.sceneFromEye) * upEye);\n"
+    "    vec3 st = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);\n"
+    "    vec3 tDelta = 1.0 / max(abs(rd), vec3(1e-6));\n"
+    "    int cells = 160;\n"
+    "#endif\n"
+    "    for (int i = 0; i < parts; ++i) {\n"
+    "#ifdef HAS_STARS\n"
+    "        float sLo = lo[i] * pPerDepth;\n"
+    "        float sHi = hi[i] * pPerDepth;\n"
+    "        vec3 from = ro + rd * sLo;\n"
+    "        vec3 cell = floor(from);\n"
+    "        vec3 tMax = (st * (cell - from) + st * 0.5 + 0.5) * tDelta;\n"
+    "        for (int j = 0; j < 160; ++j) {\n"
+    "            if (--cells < 0) break;\n"
+    "            vec3 pos = vec3(0.5);\n"
+    "            vec3 col = vec3(1.0);\n"
+    "            float b = star(cell, pos, col);\n"
+    "            if (b > 0.0) {\n"
+    "                vec3 at = cell + clamp(pos, 0.0, 1.0);\n"
+    "                float along = dot(at - ro, rd);\n"
+    // Dentro il tratto, e spenta in 0.1 di p verso i suoi estremi (dalla parte
+    // della camera solo se e' una parete).
+    "                float seen = smoothstep(0.0, 0.1, sHi - along)\n"
+    "                           * (sLo > 0.0 ? smoothstep(0.0, 0.1, along - sLo) : step(1e-3, along));\n"
+    "                if (seen > 0.0) {\n"
+    "                    vec3 off = at - ro - rd * along;\n"
+    "                    float perPixel = vol_ortho() ? vu.extra.y * vu.range.w : along * vu.extra.y;\n"
+    "                    float px = length(off) / perPixel;\n"
+    "                    float size = max(0.75 + 0.5 * sqrt(b), 0.03 * sqrt(b) / perPixel);\n"
+    "                    float core = exp(-0.5 * px * px / (size * size));\n"
+    "                    float halo = 0.12 * exp(-px / min(2.5 * size, 0.04 / perPixel));\n"
+    "                    float dx = abs(dot(off, right)) / perPixel;\n"
+    "                    float dy = abs(dot(off, up)) / perPixel;\n"
+    "                    float spikes = 0.5 * max(b - 1.0, 0.0)\n"
+    "                                 * (exp(-dy / 0.7 - dx / min(6.0 * size, 0.1 / perPixel))\n"
+    "                                    + exp(-dx / 0.7 - dy / min(6.0 * size, 0.1 / perPixel)));\n"
+    "                    float shine = b * (core + halo + spikes) * seen;\n"
+    "                    if (shine > 1e-3 && vol_inside((vol_objectFromP * vec4(at, 1.0)).xyz)) {\n"
+    "                        float zStar = along / pPerDepth;\n"
+    "                        vec3 unused = vec3(0.0);\n"
+    "                        float Tstar = T;\n"
+    "                        vol_integrate(uv, rng, alongRay, lo[i], zStar, unused, Tstar);\n"
+    "                        light += col * shine * Tstar * vol_sceneGas(uv, zStar).a;\n"
+    "                    }\n"
+    "                }\n"
+    "            }\n"
+    "            if (min(tMax.x, min(tMax.y, tMax.z)) > sHi - sLo) break;\n"
+    "            if (tMax.x < tMax.y && tMax.x < tMax.z) { tMax.x += tDelta.x; cell.x += st.x; }\n"
+    "            else if (tMax.y < tMax.z) { tMax.y += tDelta.y; cell.y += st.y; }\n"
+    "            else { tMax.z += tDelta.z; cell.z += st.z; }\n"
+    "        }\n"
+    "#endif\n"
+    "        vol_integrate(uv, rng, alongRay, lo[i], hi[i], light, T);\n"
+    "    }\n"
+    "    fragColor = vec4(light, T);\n"
     "}\n";
 
 // LA MISURA DEL VOLUME DI UN OGGETTO (scelta dell'utente, 2026-12-11): le
@@ -1150,15 +1424,24 @@ const char *kIntegrateMain =
 // sfera di raggio 1 contiene una nebulosa intera.
 constexpr float kObjectVolumeUnits = 10.0f;
 
-// I programmi del mezzo (volumeMediumSource).
-enum MediumKind { MediumEnv = 0, MediumClear = 1, MediumIntegrate = 2 };
+// I passi della ricerca dei tratti interni, per raggio (vol_nextCrossing).
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+constexpr int kObjectVolumeBudget = 160;
+#else
+constexpr int kObjectVolumeBudget = 400;
+#endif
 
-// I binding del compute di un oggetto: 0 e 1 sono del campo (il blocco
-// dell'oggetto e la sua texture, come nella sonda della guida); il blocco del
-// volume e le due texture del mezzo dopo.
-constexpr int kObjBindUbo = 5;
-constexpr int kObjBindIn = 6;
-constexpr int kObjBindOut = 7;
+// I binding dei programmi di un oggetto: 0 e 1 sono del campo (il blocco
+// dell'oggetto e la sua texture, come nella sonda della guida), poi questi.
+constexpr int kObjBindUbo = 5;        // il blocco del volume
+constexpr int kObjBindRange = 6;      // la profondita' dell'interno (buffer, nei compute)
+constexpr int kObjBindDepth = 6;      // la profondita' della scena (nel disegno)
+constexpr int kObjBindMedium = 7;     // la griglia dell'oggetto
+constexpr int kObjBindRangeTex = 8;   // la profondita' dell'interno, in un texel
+constexpr int kObjBindFroxels = 9;    // la griglia della scena
+
+// I programmi di un oggetto (objectVolumeSource).
+enum ObjectProgram { ObjectRange = 0, ObjectMedium = 1, ObjectCompose = 2 };
 
 QString uboBlockAt(int binding)
 {
@@ -1338,17 +1621,10 @@ void GLWidget::releaseVolumeResources()
     dropResource(m_vol.ubo);
     dropResource(m_vol.linear);
     dropResource(m_vol.nearest);
-    dropResource(m_vol.mediumEnv);
-    dropResource(m_vol.mediumClear);
-    dropResource(m_vol.integrate);
-    dropResource(m_vol.firstSrb);
-    dropResource(m_vol.integrateSrb[0]);
-    dropResource(m_vol.integrateSrb[1]);
-    dropResource(m_vol.medium[0]);
-    dropResource(m_vol.medium[1]);
-    m_vol.mediumSize = QSize();
-    m_vol.mediumEnvBuiltFor.clear();
-    // I compute degli oggetti legano il mezzo: si rifanno.
+    dropResource(m_vol.objMedium);
+    dropResource(m_vol.objRangeTex);
+    m_vol.objMediumSize = QSize();
+    // I programmi degli oggetti legano quelle texture: si rifanno.
     for (const auto &obj : m_objects) releaseObjectVolume(*obj);
     m_vol.targetsFor = nullptr;
     m_vol.targetsSize = QSize();
@@ -1511,36 +1787,35 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize, bool env)
         m_vol.programsBuiltFor.clear();
     }
 
+    // Senza il volume della scena (solo volumi di oggetti) bastano le risorse:
+    // i programmi degli oggetti sono loro (ensureObjectVolumePrograms).
+    if (!env) return true;
+
     // I programmi: una volta per codice, spazio e vista (e quando le risorse
     // cambiano). Un codice che non compila spegne il volume finche' non cambia.
-    // Senza il volume della scena (solo volumi di oggetti) niente compute
-    // suo, e la composizione senza le sue stelle.
     const int space = m_spherical ? 2 : m_hyperbolic ? 1 : 0;
-    const QString key = (env ? QStringLiteral("E") + m_vol.code : QStringLiteral("-"))
-                      + QStringLiteral("|%1|%2|%3").arg(quintptr(m_vol.rpCompose)).arg(space).arg(int(curvedView()));
-    if (m_vol.programsBuiltFor == key && m_vol.composite && (!env || m_vol.compute)) return true;
+    const QString key = m_vol.code + QStringLiteral("|%1|%2|%3").arg(quintptr(m_vol.rpCompose)).arg(space).arg(int(curvedView()));
+    if (m_vol.programsBuiltFor == key && m_vol.composite && m_vol.compute) return true;
     dropResource(m_vol.compute);
     dropResource(m_vol.composite);
-    if (env) {
-        QShader cs;
-        if (!TubeCurveSampler::bakeCompute(rhi(), volumeSource(true, m_vol.code), &cs, &m_vol.error)) {
-            qWarning().noquote() << "Volume: il codice non compila:" << m_vol.error;
-            m_vol.failed = true;
-            return false;
-        }
-        m_vol.compute = rhi()->newComputePipeline();
-        m_vol.compute->setShaderStage({ QRhiShaderStage::Compute, cs });
-        m_vol.compute->setShaderResourceBindings(m_vol.computeSrb);
-        if (!m_vol.compute->create()) {
-            dropResource(m_vol.compute);
-            m_vol.failed = true;
-            return false;
-        }
+    QShader cs;
+    if (!TubeCurveSampler::bakeCompute(rhi(), volumeSource(true, m_vol.code), &cs, &m_vol.error)) {
+        qWarning().noquote() << "Volume: il codice non compila:" << m_vol.error;
+        m_vol.failed = true;
+        return false;
+    }
+    m_vol.compute = rhi()->newComputePipeline();
+    m_vol.compute->setShaderStage({ QRhiShaderStage::Compute, cs });
+    m_vol.compute->setShaderResourceBindings(m_vol.computeSrb);
+    if (!m_vol.compute->create()) {
+        dropResource(m_vol.compute);
+        m_vol.failed = true;
+        return false;
     }
     const QShader vs = bakeShader(QByteArray(kCompositeVs), QShader::VertexStage);
-    const QShader fs = bakeShader(volumeSource(false, env ? m_vol.code : QString()).toUtf8(), QShader::FragmentStage);
+    const QShader fs = bakeShader(volumeSource(false, m_vol.code).toUtf8(), QShader::FragmentStage);
     if (!vs.isValid() || !fs.isValid()) {
-        if (env) m_vol.failed = true;
+        m_vol.failed = true;
         return false;
     }
     // S + T * dst: il colore del gas si somma, la sua trasparenza moltiplica
@@ -1562,7 +1837,7 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize, bool env)
     m_vol.composite->setRenderPassDescriptor(m_vol.rpCompose);
     if (!m_vol.composite->create()) {
         dropResource(m_vol.composite);
-        if (env) m_vol.failed = true;
+        m_vol.failed = true;
         return false;
     }
     m_vol.programsBuiltFor = key;
@@ -1575,7 +1850,8 @@ bool GLWidget::ensureVolumeGrid(const QSize &outputSize, bool env)
 bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
                                 QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos)
 {
-    m_vol.starObjects.clear();
+    m_vol.gasObjects.clear();
+    m_vol.sceneGas = false;
     const bool envOn = volumeShown();
     const std::vector<SurfaceObject *> objs = objectVolumesToDraw();
     if ((!envOn && objs.empty()) || outputSize.isEmpty() || ubos.empty()) return false;
@@ -1722,21 +1998,15 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     const int groupsX = (m_vol.gridSize.width() + kGroup - 1) / kGroup;
     const int groupsY = (m_vol.gridSize.height() + kGroup - 1) / kGroup;
 
-    if (objs.empty()) {
-        cb->beginComputePass(updates);
-        updates = nullptr;
-        cb->setComputePipeline(m_vol.compute);
-        cb->setShaderResources(m_vol.computeSrb);
-        cb->dispatch(groupsX, groupsY, 1);
-        cb->endComputePass();
-        return true;
-    }
-
-    // I VOLUMI DEGLI OGGETTI (kMediumMain): il mezzo, a passate.
-    if (!ensureVolumeMedium(envOn)) return false;
+    // I VOLUMI DEGLI OGGETTI (kObjectInside): i blocchi ora, il resto dopo gli
+    // opachi, un oggetto alla volta dal piu' lontano (composeVolume).
     std::vector<SurfaceObject *> ready;
-    for (SurfaceObject *o : objs)
-        if (ensureObjectVolumePipeline(*o)) ready.push_back(o);
+    if (!objs.empty() && ensureObjectVolumeTextures())
+        for (SurfaceObject *o : objs)
+            if (ensureObjectVolumePrograms(*o)) ready.push_back(o);
+    const auto depthOf = [this](const SurfaceObject *o) { return (m_view * o->model).map(QVector3D()).z(); };
+    std::stable_sort(ready.begin(), ready.end(),
+                     [&](const SurfaceObject *a, const SurfaceObject *b) { return depthOf(a) < depthOf(b); });
     if (!envOn && ready.empty()) return false;
     for (SurfaceObject *o : ready) {
         // Il blocco del volume dell'oggetto: quello della scena (griglia,
@@ -1771,48 +2041,25 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
         uo.col1[0] = o->volume.col1.x(); uo.col1[1] = o->volume.col1.y(); uo.col1[2] = o->volume.col1.z();
         uo.col2[0] = o->volume.col2.x(); uo.col2[1] = o->volume.col2.y(); uo.col2[2] = o->volume.col2.z();
         uo.extra[0] = o->volume.density;
+        uo.view[2] = envOn ? 1.0f : 0.0f;
+        uo.extra[3] = hasTransparentPart(*o) ? 0.0f : 1.0f;
         updates->updateDynamicBuffer(o->volume.ubo, 0, sizeof(uo), &uo);
+        // La profondita' dell'interno riparte da (massimo, 0).
+        const quint32 emptyRange[4] = { 0x7f7fffffu, 0u, 0u, 0u };
+        updates->uploadStaticBuffer(o->volume.rangeBuf, emptyRange);
+        setObjectVolumeBindings(*o);
     }
+    m_vol.gasObjects = ready;
 
-    // LE STELLE degli oggetti, per la composizione: i binding ora, fuori dai passi.
-    for (SurfaceObject *o : ready) {
-        if (!ensureObjectVolumeStars(*o)) continue;
-        using B = QRhiShaderResourceBinding;
-        o->volume.starsSrb->setBindings(
-            { B::uniformBufferWithDynamicOffset(0, B::FragmentStage, o->ubo, sizeof(UboData)),
-              B::sampledTexture(1, B::FragmentStage, o->surfaceTexture ? o->surfaceTexture : m_dummyTexture, m_sampler),
-              B::uniformBuffer(kObjBindUbo, B::FragmentStage, o->volume.ubo),
-              B::sampledTexture(kObjBindIn, B::FragmentStage, m_vol.depth, m_vol.nearest),
-              B::sampledTexture(kObjBindOut, B::FragmentStage, m_vol.froxels, m_vol.linear) });
-        o->volume.starsSrb->updateResources();
-        m_vol.starObjects.push_back(o);
-    }
-
-    // La prima passata (il volume della scena, o il mezzo vuoto) in medium[0];
-    // poi un oggetto per passata, da una texture all'altra; poi la griglia.
-    cb->beginComputePass(updates);
-    updates = nullptr;
-    cb->setComputePipeline(envOn ? m_vol.mediumEnv : m_vol.mediumClear);
-    cb->setShaderResources(m_vol.firstSrb);
-    cb->dispatch(groupsX, groupsY, 1);
-    cb->endComputePass();
-    int cur = 0;
-    for (SurfaceObject *o : ready) {
-        setObjectVolumeBindings(*o, cur);
-        o->volume.srb->updateResources();
-        cb->beginComputePass();
-        cb->setComputePipeline(o->volume.compute);
-        const QRhiCommandBuffer::DynamicOffset dyn(0, 0);
-        cb->setShaderResources(o->volume.srb, 1, &dyn);
+    if (envOn) {
+        cb->beginComputePass(updates);
+        updates = nullptr;
+        cb->setComputePipeline(m_vol.compute);
+        cb->setShaderResources(m_vol.computeSrb);
         cb->dispatch(groupsX, groupsY, 1);
         cb->endComputePass();
-        cur = 1 - cur;
+        m_vol.sceneGas = true;
     }
-    cb->beginComputePass();
-    cb->setComputePipeline(m_vol.integrate);
-    cb->setShaderResources(m_vol.integrateSrb[cur]);
-    cb->dispatch(groupsX, groupsY, 1);
-    cb->endComputePass();
     return true;
 }
 
@@ -1821,25 +2068,42 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
 void GLWidget::composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize)
 {
     cb->endPass();
-    cb->beginPass(m_vol.rtCompose, QColor(0, 0, 0, 0), { 1.0f, 0 });
-    cb->setGraphicsPipeline(m_vol.composite);
-    cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
-    cb->setShaderResources(m_vol.compositeSrb);
-    cb->draw(3);
-    // Le stelle dei volumi degli oggetti, sommate (renderVolumeGrid le ha preparate).
-    for (SurfaceObject *o : m_vol.starObjects) {
-        cb->setGraphicsPipeline(o->volume.stars);
+    if (m_vol.sceneGas) {
+        cb->beginPass(m_vol.rtCompose, QColor(0, 0, 0, 0), { 1.0f, 0 });
+        cb->setGraphicsPipeline(m_vol.composite);
         cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
-        const QRhiCommandBuffer::DynamicOffset dyn(0, 0);
-        cb->setShaderResources(o->volume.starsSrb, 1, &dyn);
+        cb->setShaderResources(m_vol.compositeSrb);
         cb->draw(3);
+        cb->endPass();
     }
-    cb->endPass();
+    // Il gas dentro gli oggetti: la profondita' del suo interno, la sua
+    // griglia, e il disegno sopra cio' che c'e'.
+    const int groupsX = (m_vol.gridSize.width() + kGroup - 1) / kGroup;
+    const int groupsY = (m_vol.gridSize.height() + kGroup - 1) / kGroup;
+    const QRhiCommandBuffer::DynamicOffset dyn(0, 0);
+    for (SurfaceObject *o : m_vol.gasObjects) {
+        cb->beginComputePass();
+        cb->setComputePipeline(o->volume.range);
+        cb->setShaderResources(o->volume.rangeSrb, 1, &dyn);
+        cb->dispatch(groupsX, groupsY, 1);
+        cb->endComputePass();
+        cb->beginComputePass();
+        cb->setComputePipeline(o->volume.medium);
+        cb->setShaderResources(o->volume.mediumSrb, 1, &dyn);
+        cb->dispatch(groupsX, groupsY, 1);
+        cb->endComputePass();
+        cb->beginPass(m_vol.rtCompose, QColor(0, 0, 0, 0), { 1.0f, 0 });
+        cb->setGraphicsPipeline(o->volume.compose);
+        cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
+        cb->setShaderResources(o->volume.composeSrb, 1, &dyn);
+        cb->draw(3);
+        cb->endPass();
+    }
     cb->beginPass(m_vol.rtRest, QColor(0, 0, 0, 0), { 1.0f, 0 });
 }
 
 // =====================================================================
-// I VOLUMI DEGLI OGGETTI (kMediumMain; scelta dell'utente, 2026-12-11)
+// I VOLUMI DEGLI OGGETTI (kObjectInside; scelta dell'utente, 2026-12-11)
 // =====================================================================
 
 SurfaceObject *GLWidget::objectAt(int index) const
@@ -1964,179 +2228,158 @@ bool GLWidget::objectVolumeShown(int index) const
            && !m_isFlatView && rhi() && rhi()->isFeatureSupported(QRhi::Compute);
 }
 
-// IL COMPUTE DI UN OGGETTO: il campo del suo ray marcher (la stessa parte che
-// legge la sonda della guida), poi il blocco del volume, il mezzo, il raggio,
-// il dentro, cio' che il codice trova, il codice e il main del mezzo.
-QString GLWidget::objectVolumeSource(SurfaceObject &o, const QString &code)
+// I PROGRAMMI DI UN OGGETTO: il campo del suo ray marcher (la stessa parte che
+// legge la sonda della guida), poi il blocco del volume, il raggio, il dentro,
+// cio' che il codice trova, il codice e il main (kObjectInside).
+QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &code)
 {
     const QString lib = implicitFieldLibrary(createImplicitFragmentShader(o, 0));
     if (lib.isEmpty()) return QString();
     const QString userCode = code.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : code;
-    QString src = lib;
-    src += QStringLiteral("\n#define VOL_OBJECT 1\n");
-    src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
+    const bool draw = kind == ObjectCompose;
+    static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
+    const bool stars = draw && userCode.contains(starRe);
+    QString src = lib + QLatin1Char('\n');
+    if (stars) src += QStringLiteral("#define HAS_STARS 1\n");
+    if (!draw) src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
     src += uboBlockAt(kObjBindUbo);
-    src += QStringLiteral("layout(binding = %1, rgba16f) uniform readonly highp image3D mediumIn;\n").arg(kObjBindIn);
-    src += QStringLiteral("layout(binding = %1, rgba16f) uniform writeonly highp image3D mediumOut;\n").arg(kObjBindOut);
     // Panorama e semispazio li porta gia' il campo (createImplicitFragmentShader).
     src += QString::fromLatin1(kRayFunc);
-    src += QString::fromLatin1(kObjectInside);
-    src += QString::fromLatin1(kPrelude);
-    src += QStringLiteral("// ---- il codice del volume ----\n") + userCode + QStringLiteral("\n// ----\n");
-    src += QString::fromLatin1(kMediumMain);
-    return src;
-}
-
-// I PROGRAMMI DEL MEZZO: il volume della scena, il mezzo vuoto, l'integrazione.
-QString GLWidget::volumeMediumSource(int kind, const QString &code) const
-{
-    QString src = QStringLiteral("#version 450\n");
-    src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
-    src += QString::fromLatin1(kUboBlock);
-    if (kind == MediumIntegrate) {
-        src += QStringLiteral("layout(binding = 1, rgba16f) uniform writeonly highp image3D froxels;\n");
-        src += QStringLiteral("layout(binding = 2, rgba16f) uniform readonly highp image3D mediumIn;\n");
-    } else {
-        src += QStringLiteral("layout(binding = 1, rgba16f) uniform writeonly highp image3D mediumOut;\n");
-    }
-    src += panoramaShaderCode();
-    src += halfSpaceShaderCode();
-    src += QString::fromLatin1(kRayFunc);
-    if (kind == MediumEnv) {
+    src += QString::fromLatin1(kObjectInside).replace(QStringLiteral("%BUDGET%"), QString::number(kObjectVolumeBudget));
+    if (kind == ObjectMedium || stars) {
         src += QString::fromLatin1(kPrelude);
-        const QString userCode = code.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : code;
         src += QStringLiteral("// ---- il codice del volume ----\n") + userCode + QStringLiteral("\n// ----\n");
-        src += QString::fromLatin1(kMediumMain);
-    } else {
-        src += QString::fromLatin1(kind == MediumClear ? kMediumClearMain : kIntegrateMain);
     }
-    return src;
+    QString body = QString::fromLatin1(kind == ObjectRange ? kObjectRangeMain
+                                       : kind == ObjectMedium ? kObjectMediumMain : kObjectComposeMain);
+    body.replace(QStringLiteral("%RANGE%"), QString::number(kObjBindRange));
+    body.replace(QStringLiteral("%DEPTH%"), QString::number(kObjBindDepth));
+    body.replace(QStringLiteral("%MEDIUM%"), QString::number(kObjBindMedium));
+    body.replace(QStringLiteral("%RANGETEX%"), QString::number(kObjBindRangeTex));
+    body.replace(QStringLiteral("%FROXELS%"), QString::number(kObjBindFroxels));
+    return src + body;
 }
 
-// IL MEZZO: le due texture (della grandezza della griglia), i binding della
-// prima passata e dell'integrazione, e i loro programmi.
-bool GLWidget::ensureVolumeMedium(bool env)
+// LA GRIGLIA DI UN OGGETTO (della grandezza di quella della scena) e la
+// profondita' del suo interno: una sola, gli oggetti la usano uno dopo l'altro.
+bool GLWidget::ensureObjectVolumeTextures()
 {
-    using B = QRhiShaderResourceBinding;
-    if (m_vol.mediumSize != m_vol.gridSize || !m_vol.medium[0] || !m_vol.medium[1]) {
-        dropResource(m_vol.firstSrb);
-        dropResource(m_vol.integrateSrb[0]);
-        dropResource(m_vol.integrateSrb[1]);
-        dropResource(m_vol.medium[0]);
-        dropResource(m_vol.medium[1]);
-        for (QRhiTexture *&t : m_vol.medium) {
-            t = rhi()->newTexture(QRhiTexture::RGBA16F, m_vol.gridSize.width(), m_vol.gridSize.height(), kSlices, 1,
-                                  QRhiTexture::ThreeDimensional | QRhiTexture::UsedWithLoadStore);
-            if (!t->create()) {
-                dropResource(m_vol.medium[0]);
-                dropResource(m_vol.medium[1]);
-                return false;
-            }
-        }
-        m_vol.mediumSize = m_vol.gridSize;
-    }
-    if (!m_vol.firstSrb) {
-        m_vol.firstSrb = rhi()->newShaderResourceBindings();
-        m_vol.firstSrb->setBindings({ B::uniformBuffer(0, B::ComputeStage, m_vol.ubo),
-                                      B::imageStore(1, B::ComputeStage, m_vol.medium[0], 0) });
-        if (!m_vol.firstSrb->create()) return false;
-    }
-    for (int p = 0; p < 2; ++p) {
-        if (m_vol.integrateSrb[p]) continue;
-        m_vol.integrateSrb[p] = rhi()->newShaderResourceBindings();
-        m_vol.integrateSrb[p]->setBindings({ B::uniformBuffer(0, B::ComputeStage, m_vol.ubo),
-                                             B::imageStore(1, B::ComputeStage, m_vol.froxels, 0),
-                                             B::imageLoad(2, B::ComputeStage, m_vol.medium[p], 0) });
-        if (!m_vol.integrateSrb[p]->create()) return false;
-    }
-    const auto build = [this](QRhiComputePipeline *&pipeline, const QString &src, QRhiShaderResourceBindings *srb,
-                              QString *error) {
-        QShader cs;
-        if (!TubeCurveSampler::bakeCompute(rhi(), src, &cs, error)) return false;
-        pipeline = rhi()->newComputePipeline();
-        pipeline->setShaderStage({ QRhiShaderStage::Compute, cs });
-        pipeline->setShaderResourceBindings(srb);
-        if (pipeline->create()) return true;
-        dropResource(pipeline);
-        return false;
-    };
-    QString error;
-    if (!m_vol.integrate && !build(m_vol.integrate, volumeMediumSource(MediumIntegrate, QString()),
-                                   m_vol.integrateSrb[0], &error)) {
-        qWarning().noquote() << "Volume: l'integrazione del mezzo non compila:" << error;
-        return false;
-    }
-    if (env) {
-        if (!m_vol.mediumEnv || m_vol.mediumEnvBuiltFor != m_vol.code) {
-            dropResource(m_vol.mediumEnv);
-            if (!build(m_vol.mediumEnv, volumeMediumSource(MediumEnv, m_vol.code), m_vol.firstSrb, &m_vol.error)) {
-                qWarning().noquote() << "Volume: il codice non compila (mezzo):" << m_vol.error;
-                m_vol.failed = true;
-                return false;
-            }
-            m_vol.mediumEnvBuiltFor = m_vol.code;
-        }
-    } else if (!m_vol.mediumClear
-               && !build(m_vol.mediumClear, volumeMediumSource(MediumClear, QString()), m_vol.firstSrb, &error)) {
-        qWarning().noquote() << "Volume: il mezzo vuoto non compila:" << error;
-        return false;
-    }
-    return true;
-}
-
-void GLWidget::setObjectVolumeBindings(SurfaceObject &o, int cur)
-{
-    using B = QRhiShaderResourceBinding;
-    // Il blocco dell'oggetto (o.ubo, che puo' essere rifatto piu' grande: si
-    // riaggancia a ogni passata) e la sua texture, che il campo puo' leggere.
-    o.volume.srb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
-                                B::sampledTexture(1, B::ComputeStage,
-                                                  o.surfaceTexture ? o.surfaceTexture : m_dummyTexture, m_sampler),
-                                B::uniformBuffer(kObjBindUbo, B::ComputeStage, o.volume.ubo),
-                                B::imageLoad(kObjBindIn, B::ComputeStage, m_vol.medium[cur], 0),
-                                B::imageStore(kObjBindOut, B::ComputeStage, m_vol.medium[1 - cur], 0) });
-}
-
-// Il compute di un oggetto: una volta per codice e per pipeline del marcher
-// (implicitPipelineGen: equazione, script, rilievi, sezione). Un codice o un
-// campo che non compilano lo spengono finche' non cambiano.
-bool GLWidget::ensureObjectVolumePipeline(SurfaceObject &o)
-{
-    SurfaceObject::Volume &v = o.volume;
-    const QString key = QString::number(o.implicitPipelineGen) + QLatin1Char('|') + v.code;
-    if (v.builtFor == key) return v.compute != nullptr;
-    dropResource(v.compute);
-    dropResource(v.srb);
-    v.builtFor = key;
-    v.failed = false;
-    const QString src = objectVolumeSource(o, v.code);
-    QShader cs;
-    if (src.isEmpty() || !TubeCurveSampler::bakeCompute(rhi(), src, &cs, &v.error)) {
-        if (src.isEmpty()) v.error = QStringLiteral("the object has no ray marching field");
-        qWarning().noquote() << "Volume dell'oggetto: non compila:" << v.error;
-        v.failed = true;
-        return false;
-    }
-    if (!v.ubo) {
-        v.ubo = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(VolumeUbo));
-        if (!v.ubo->create()) {
-            dropResource(v.ubo);
-            v.failed = true;
+    if (!m_vol.objRangeTex) {
+        m_vol.objRangeTex = rhi()->newTexture(QRhiTexture::RGBA32F, QSize(1, 1), 1, QRhiTexture::UsedWithLoadStore);
+        if (!m_vol.objRangeTex->create()) {
+            dropResource(m_vol.objRangeTex);
             return false;
         }
     }
-    v.srb = rhi()->newShaderResourceBindings();
-    setObjectVolumeBindings(o, 0);
-    v.compute = rhi()->newComputePipeline();
-    v.compute->setShaderStage({ QRhiShaderStage::Compute, cs });
-    v.compute->setShaderResourceBindings(v.srb);
-    if (!v.srb->create() || !v.compute->create()) {
-        dropResource(v.compute);
-        dropResource(v.srb);
-        v.failed = true;
+    if (m_vol.objMedium && m_vol.objMediumSize == m_vol.gridSize) return true;
+    dropResource(m_vol.objMedium);
+    m_vol.objMedium = rhi()->newTexture(QRhiTexture::RGBA16F, m_vol.gridSize.width(), m_vol.gridSize.height(), kSlices, 1,
+                                        QRhiTexture::ThreeDimensional | QRhiTexture::UsedWithLoadStore);
+    if (!m_vol.objMedium->create()) {
+        dropResource(m_vol.objMedium);
         return false;
     }
+    m_vol.objMediumSize = m_vol.gridSize;
+    return true;
+}
+
+// I binding dei tre programmi, a ogni fotogramma: il blocco dell'oggetto
+// (o.ubo) e la sua texture, che il campo puo' leggere, la griglia e la
+// profondita' della scena possono essere rifatti.
+void GLWidget::setObjectVolumeBindings(SurfaceObject &o)
+{
+    using B = QRhiShaderResourceBinding;
+    SurfaceObject::Volume &v = o.volume;
+    QRhiTexture *tex = o.surfaceTexture ? o.surfaceTexture : m_dummyTexture;
+    v.rangeSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
+                              B::sampledTexture(1, B::ComputeStage, tex, m_sampler),
+                              B::uniformBuffer(kObjBindUbo, B::ComputeStage, v.ubo),
+                              B::bufferLoadStore(kObjBindRange, B::ComputeStage, v.rangeBuf) });
+    v.mediumSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
+                               B::sampledTexture(1, B::ComputeStage, tex, m_sampler),
+                               B::uniformBuffer(kObjBindUbo, B::ComputeStage, v.ubo),
+                               B::bufferLoad(kObjBindRange, B::ComputeStage, v.rangeBuf),
+                               B::imageStore(kObjBindMedium, B::ComputeStage, m_vol.objMedium, 0),
+                               B::imageStore(kObjBindRangeTex, B::ComputeStage, m_vol.objRangeTex, 0) });
+    v.composeSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::FragmentStage, o.ubo, sizeof(UboData)),
+                                B::sampledTexture(1, B::FragmentStage, tex, m_sampler),
+                                B::uniformBuffer(kObjBindUbo, B::FragmentStage, v.ubo),
+                                B::sampledTexture(kObjBindDepth, B::FragmentStage, m_vol.depth, m_vol.nearest),
+                                B::sampledTexture(kObjBindMedium, B::FragmentStage, m_vol.objMedium, m_vol.linear),
+                                B::sampledTexture(kObjBindRangeTex, B::FragmentStage, m_vol.objRangeTex, m_vol.nearest),
+                                B::sampledTexture(kObjBindFroxels, B::FragmentStage, m_vol.froxels, m_vol.linear) });
+    if (!v.ready) return;   // i primi, prima di create()
+    v.rangeSrb->updateResources();
+    v.mediumSrb->updateResources();
+    v.composeSrb->updateResources();
+}
+
+// I programmi di un oggetto: una volta per codice e per pipeline del marcher
+// (implicitPipelineGen: equazione, script, rilievi, sezione). Un codice o un
+// campo che non compilano lo spengono finche' non cambiano.
+bool GLWidget::ensureObjectVolumePrograms(SurfaceObject &o)
+{
+    SurfaceObject::Volume &v = o.volume;
+    const QString key = QString::number(o.implicitPipelineGen)
+                      + QStringLiteral("|%1|").arg(quintptr(m_vol.rpCompose)) + v.code;
+    if (v.builtFor == key) return v.ready;
+    releaseObjectVolume(o);
+    v.builtFor = key;
+    v.failed = true;   // finche' non c'e' tutto
     v.error.clear();
+
+    QShader rangeCs, mediumCs;
+    const QString rangeSrc = objectVolumeSource(o, ObjectRange, v.code);
+    if (rangeSrc.isEmpty()) v.error = QStringLiteral("the object has no ray marching field");
+    if (rangeSrc.isEmpty() || !TubeCurveSampler::bakeCompute(rhi(), objectVolumeSource(o, ObjectMedium, v.code), &mediumCs, &v.error)
+        || !TubeCurveSampler::bakeCompute(rhi(), rangeSrc, &rangeCs, &v.error)) {
+        qWarning().noquote() << "Volume dell'oggetto: non compila:" << v.error;
+        return false;
+    }
+    const QShader vs = bakeShader(QByteArray(kCompositeVs), QShader::VertexStage);
+    const QShader fs = bakeShader(objectVolumeSource(o, ObjectCompose, v.code).toUtf8(), QShader::FragmentStage);
+    if (!vs.isValid() || !fs.isValid()) {
+        v.error = m_lastCompilationError;
+        qWarning().noquote() << "Volume dell'oggetto: il disegno non compila:" << v.error;
+        return false;
+    }
+
+    v.ubo = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(VolumeUbo));
+    v.rangeBuf = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 4 * sizeof(quint32));
+    v.rangeSrb = rhi()->newShaderResourceBindings();
+    v.mediumSrb = rhi()->newShaderResourceBindings();
+    v.composeSrb = rhi()->newShaderResourceBindings();
+    setObjectVolumeBindings(o);
+    v.range = rhi()->newComputePipeline();
+    v.range->setShaderStage({ QRhiShaderStage::Compute, rangeCs });
+    v.range->setShaderResourceBindings(v.rangeSrb);
+    v.medium = rhi()->newComputePipeline();
+    v.medium->setShaderStage({ QRhiShaderStage::Compute, mediumCs });
+    v.medium->setShaderResourceBindings(v.mediumSrb);
+    // Come la composizione della scena: luce + trasparenza * colore, l'alfa resta.
+    QRhiGraphicsPipeline::TargetBlend blend;
+    blend.enable = true;
+    blend.srcColor = QRhiGraphicsPipeline::One;
+    blend.dstColor = QRhiGraphicsPipeline::SrcAlpha;
+    blend.srcAlpha = QRhiGraphicsPipeline::Zero;
+    blend.dstAlpha = QRhiGraphicsPipeline::One;
+    v.compose = rhi()->newGraphicsPipeline();
+    v.compose->setShaderStages({ { QRhiShaderStage::Vertex, vs }, { QRhiShaderStage::Fragment, fs } });
+    v.compose->setSampleCount(1);
+    v.compose->setDepthTest(false);
+    v.compose->setDepthWrite(false);
+    v.compose->setCullMode(QRhiGraphicsPipeline::None);
+    v.compose->setTargetBlends({ blend });
+    v.compose->setShaderResourceBindings(v.composeSrb);
+    v.compose->setRenderPassDescriptor(m_vol.rpCompose);
+    if (!v.ubo->create() || !v.rangeBuf->create() || !v.rangeSrb->create() || !v.mediumSrb->create()
+        || !v.composeSrb->create() || !v.range->create() || !v.medium->create() || !v.compose->create()) {
+        releaseObjectVolume(o);
+        v.builtFor = key;
+        return false;
+    }
+    v.failed = false;
+    v.ready = true;
     return true;
 }
 
@@ -2145,89 +2388,30 @@ bool GLWidget::validateObjectVolumeCode(int index, const QString &code, QString 
     if (error) error->clear();
     SurfaceObject *o = objectAt(index);
     if (!rhi() || !o) return true;
-    // Col dentro: col campo dell'oggetto. Senza (una superficie parametrica):
-    // la sola sintassi, come il volume della scena.
-    const QString src = objectVolumeHasInside(index) ? objectVolumeSource(*o, code) : volumeSource(true, code);
+    // Senza un dentro (una superficie parametrica): la sola sintassi, come il
+    // volume della scena. Col dentro: col campo dell'oggetto, e anche il
+    // disegno, che ha le stelle.
+    if (!objectVolumeHasInside(index)) return validateVolumeCode(code, error);
+    const QString src = objectVolumeSource(*o, ObjectMedium, code);
     QShader cs;
-    return !src.isEmpty() && TubeCurveSampler::bakeCompute(rhi(), src, &cs, error);
+    if (src.isEmpty() || !TubeCurveSampler::bakeCompute(rhi(), src, &cs, error)) return false;
+    if (bakeShader(objectVolumeSource(*o, ObjectCompose, code).toUtf8(), QShader::FragmentStage).isValid()) return true;
+    if (error) *error = m_lastCompilationError;
+    return false;
 }
 
 void GLWidget::releaseObjectVolume(SurfaceObject &o)
 {
-    dropResource(o.volume.compute);
-    dropResource(o.volume.srb);
-    dropResource(o.volume.stars);
-    dropResource(o.volume.starsSrb);
-    dropResource(o.volume.ubo);
-    o.volume.builtFor.clear();
-    o.volume.starsBuiltFor.clear();
-    m_vol.starObjects.erase(std::remove(m_vol.starObjects.begin(), m_vol.starObjects.end(), &o), m_vol.starObjects.end());
-}
-
-// LE STELLE DEL VOLUME DI UN OGGETTO (scelta dell'utente, 2026-12-11): la
-// composizione delle stelle della scena (kCompositeMain, vol_stars) col campo
-// dell'oggetto, nel suo p, e solo le stelle che cadono dentro di lui; il gas
-// davanti (la griglia, che ha anche il suo) le vela. Si sommano a cio' che la
-// composizione ha gia' scritto. Solo se il codice ha la funzione star.
-bool GLWidget::ensureObjectVolumeStars(SurfaceObject &o)
-{
     SurfaceObject::Volume &v = o.volume;
-    static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
-    if (!v.code.contains(starRe)) return false;
-    const QString key = v.builtFor + QStringLiteral("|%1").arg(quintptr(m_vol.rpCompose));
-    if (v.starsBuiltFor == key) return v.stars != nullptr;
-    dropResource(v.stars);
-    dropResource(v.starsSrb);
-    v.starsBuiltFor = key;
-    const QString lib = implicitFieldLibrary(createImplicitFragmentShader(o, 0));
-    if (lib.isEmpty() || !m_vol.rpCompose) return false;
-    QString composite = QString::fromLatin1(kCompositeMain);
-    composite.replace(QStringLiteral("binding = 1) uniform highp sampler2D depthTex"),
-                      QStringLiteral("binding = %1) uniform highp sampler2D depthTex").arg(kObjBindIn));
-    composite.replace(QStringLiteral("binding = 2) uniform highp sampler3D froxels"),
-                      QStringLiteral("binding = %1) uniform highp sampler3D froxels").arg(kObjBindOut));
-    QString src = lib;
-    src += QStringLiteral("\n#define VOL_OBJECT 1\n#define HAS_STARS 1\n");
-    src += uboBlockAt(kObjBindUbo);
-    src += QString::fromLatin1(kRayFunc);
-    src += QString::fromLatin1(kObjectInside);
-    src += QString::fromLatin1(kPrelude);
-    src += QStringLiteral("// ---- il codice del volume ----\n") + v.code + QStringLiteral("\n// ----\n");
-    src += composite;
-    const QShader vs = bakeShader(QByteArray(kCompositeVs), QShader::VertexStage);
-    const QShader fs = bakeShader(src.toUtf8(), QShader::FragmentStage);
-    if (!vs.isValid() || !fs.isValid()) {
-        qWarning().noquote() << "Volume dell'oggetto: le stelle non compilano:" << m_lastCompilationError;
-        return false;
-    }
-    using B = QRhiShaderResourceBinding;
-    v.starsSrb = rhi()->newShaderResourceBindings();
-    v.starsSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::FragmentStage, o.ubo, sizeof(UboData)),
-                              B::sampledTexture(1, B::FragmentStage, o.surfaceTexture ? o.surfaceTexture : m_dummyTexture,
-                                                m_sampler),
-                              B::uniformBuffer(kObjBindUbo, B::FragmentStage, v.ubo),
-                              B::sampledTexture(kObjBindIn, B::FragmentStage, m_vol.depth, m_vol.nearest),
-                              B::sampledTexture(kObjBindOut, B::FragmentStage, m_vol.froxels, m_vol.linear) });
-    // Le stelle si sommano: la luce, l'alfa della vista resta.
-    QRhiGraphicsPipeline::TargetBlend blend;
-    blend.enable = true;
-    blend.srcColor = QRhiGraphicsPipeline::One;
-    blend.dstColor = QRhiGraphicsPipeline::One;
-    blend.srcAlpha = QRhiGraphicsPipeline::Zero;
-    blend.dstAlpha = QRhiGraphicsPipeline::One;
-    v.stars = rhi()->newGraphicsPipeline();
-    v.stars->setShaderStages({ { QRhiShaderStage::Vertex, vs }, { QRhiShaderStage::Fragment, fs } });
-    v.stars->setSampleCount(1);
-    v.stars->setDepthTest(false);
-    v.stars->setDepthWrite(false);
-    v.stars->setCullMode(QRhiGraphicsPipeline::None);
-    v.stars->setTargetBlends({ blend });
-    v.stars->setShaderResourceBindings(v.starsSrb);
-    v.stars->setRenderPassDescriptor(m_vol.rpCompose);
-    if (!v.starsSrb->create() || !v.stars->create()) {
-        dropResource(v.stars);
-        dropResource(v.starsSrb);
-        return false;
-    }
-    return true;
+    dropResource(v.range);
+    dropResource(v.medium);
+    dropResource(v.compose);
+    dropResource(v.rangeSrb);
+    dropResource(v.mediumSrb);
+    dropResource(v.composeSrb);
+    dropResource(v.rangeBuf);
+    dropResource(v.ubo);
+    v.builtFor.clear();
+    v.ready = false;
+    m_vol.gasObjects.erase(std::remove(m_vol.gasObjects.begin(), m_vol.gasObjects.end(), &o), m_vol.gasObjects.end());
 }

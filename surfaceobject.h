@@ -447,7 +447,7 @@ struct SurfaceObject
     // IL VOLUME DENTRO L'OGGETTO (glwidget_volume.cpp; scelta dell'utente,
     // 2026-12-11): gas fissato all'oggetto, solo dove l'oggetto ha un dentro.
     // Lo stato (codice, colori, Scale, Density, il suo orologio) e le risorse
-    // del suo compute; l'ambiente usa il volume della scena (GLWidget::m_vol).
+    // dei suoi programmi; l'ambiente usa il volume della scena (GLWidget::m_vol).
     struct Volume {
         bool enabled = false;
         bool failed = false;           // il codice o il campo non compilano: spento finche' non cambiano
@@ -460,13 +460,15 @@ struct SurfaceObject
         QVector3D col1 { 1.0f, 0.62f, 0.35f };
         QVector3D col2 { 0.35f, 0.23f, 0.6f };
         QRhiBuffer *ubo = nullptr;
-        QRhiComputePipeline *compute = nullptr;
-        QRhiShaderResourceBindings *srb = nullptr;
-        QString builtFor;              // il codice e il campo da cui e' nato il compute
-        // Le sue stelle (la funzione star del codice): una passata della composizione.
-        QRhiGraphicsPipeline *stars = nullptr;
-        QRhiShaderResourceBindings *starsSrb = nullptr;
-        QString starsBuiltFor;
+        QRhiBuffer *rangeBuf = nullptr;   // la profondita' dell'interno, prima e ultima
+        QRhiComputePipeline *range = nullptr;       // la cerca
+        QRhiComputePipeline *medium = nullptr;      // la griglia del gas
+        QRhiGraphicsPipeline *compose = nullptr;    // il gas (e le stelle) per pixel
+        QRhiShaderResourceBindings *rangeSrb = nullptr;
+        QRhiShaderResourceBindings *mediumSrb = nullptr;
+        QRhiShaderResourceBindings *composeSrb = nullptr;
+        QString builtFor;              // il codice e il campo da cui sono nati i programmi
+        bool ready = false;
     };
     Volume volume;
 

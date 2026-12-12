@@ -1102,7 +1102,8 @@ public:
     // che si muove e gira con lui, solo dove l'oggetto ha un dentro (il campo
     // del ray marching negativo, nella sua scatola di taglio). Lo stesso
     // contratto del volume della scena, ma p e' il punto dell'oggetto diviso
-    // la sua Scale; Reach e Quality sono quelli della scena. index = l'oggetto
+    // la sua Scale; Quality e' quella della scena, Reach non conta (il gas
+    // arriva dovunque arrivi l'oggetto). index = l'oggetto
     // (da 1: l'ambiente ha il volume della scena).
     void setObjectVolumeEnabled(int index, bool on);
     void setObjectVolumeCode(int index, const QString &code);
@@ -2595,20 +2596,15 @@ private:
         QRhiRenderPassDescriptor *rpRest = nullptr;
         QRhiTexture *targetsFor = nullptr;
         QSize targetsSize;
-        // COI VOLUMI DEGLI OGGETTI (glwidget_volume.cpp): il MEZZO, per ogni
-        // cella la luce e l'estinzione di tutti i volumi per unita' di
-        // lunghezza, sommate a passate in due texture alternate; poi
-        // l'integrazione lungo i raggi nella griglia di sempre (froxels).
-        QRhiTexture *medium[2] = { nullptr, nullptr };
-        QSize mediumSize;
-        QRhiComputePipeline *mediumEnv = nullptr;     // il volume della scena nel mezzo (medium[0])
-        QRhiComputePipeline *mediumClear = nullptr;   // il mezzo vuoto (medium[0]), senza volume della scena
-        QRhiComputePipeline *integrate = nullptr;     // dal mezzo alla griglia
-        QRhiShaderResourceBindings *firstSrb = nullptr;
-        QRhiShaderResourceBindings *integrateSrb[2] = { nullptr, nullptr };
-        QString mediumEnvBuiltFor;
-        // Gli oggetti di questo fotogramma con le stelle (composeVolume).
-        std::vector<SurfaceObject *> starObjects;
+        // COI VOLUMI DEGLI OGGETTI (kObjectInside): la griglia di un oggetto e
+        // la profondita' del suo interno, che gli oggetti usano uno dopo l'altro.
+        QRhiTexture *objMedium = nullptr;
+        QRhiTexture *objRangeTex = nullptr;
+        QSize objMediumSize;
+        // Questo fotogramma: il gas della scena c'e', e gli oggetti col gas
+        // dal piu' lontano (composeVolume).
+        bool sceneGas = false;
+        std::vector<SurfaceObject *> gasObjects;
     };
     VolumeState m_vol;
     QString volumeSource(bool compute, const QString &code) const;
@@ -2620,14 +2616,12 @@ private:
                           QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos);
     // I volumi degli oggetti da disegnare (scena R3, in scena, accesi, col dentro).
     std::vector<SurfaceObject *> objectVolumesToDraw() const;
-    bool ensureVolumeMedium(bool env);
-    QString volumeMediumSource(int kind, const QString &code) const;
-    QString objectVolumeSource(SurfaceObject &o, const QString &code);
-    bool ensureObjectVolumePipeline(SurfaceObject &o);
-    // Le stelle del volume di un oggetto: la passata della composizione, solo dentro di lui.
-    bool ensureObjectVolumeStars(SurfaceObject &o);
-    // I binding del compute di un oggetto: il mezzo da leggere (cur) e l'altro da scrivere.
-    void setObjectVolumeBindings(SurfaceObject &o, int cur);
+    bool ensureObjectVolumeTextures();
+    // I tre programmi del volume di un oggetto: la profondita' del suo interno,
+    // la sua griglia, il gas per pixel (con le stelle, se il codice le da').
+    QString objectVolumeSource(SurfaceObject &o, int kind, const QString &code);
+    bool ensureObjectVolumePrograms(SurfaceObject &o);
+    void setObjectVolumeBindings(SurfaceObject &o);
     void releaseObjectVolume(SurfaceObject &o);
     SurfaceObject *objectAt(int index) const;
     // Dopo gli opachi, dentro il main pass: lo chiude, compone, lo riapre.

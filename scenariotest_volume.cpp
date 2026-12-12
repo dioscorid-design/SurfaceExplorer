@@ -1008,6 +1008,70 @@ void ScenarioTest::runObjectVolumeScenarios()
         gl->setObjectVolumeCode(1, green);
     }
 
+    // DA FUORI, OPACA (segnalato dall'utente, 2026-12-12): il gas e' dentro e la
+    // superficie lo nasconde, quindi l'immagine e' quella senza volume. Prima
+    // il gas stava nelle fette della griglia della scena, spesse mezza unita'
+    // attorno all'oggetto, e quelle a cavallo della superficie le passavano
+    // davanti: chiazze e anelli. Le stelle comprese, piu' d'una distanza e
+    // direzione, l'ortogonale e l'oggetto ingrandito.
+    {
+        gl->setAlpha(1.0f);
+        gl->setObjectVolumeCode(1, QStringLiteral(
+            "vec4 volume(vec3 p) { return vec4(0.0, 3.0, 2.0, 0.6); }\n"
+            "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.5); color = vec3(1.0); return 2.0; }\n"));
+        struct View {
+            const char *name;
+            QVector3D camera;
+            float scale;
+            int projection;
+        };
+        const int before = gl->projectionMode;
+        for (const View &v : { View{ "vicino", QVector3D(0.0f, 0.0f, 1.5f), 1.0f, before },
+                               View{ "a 4", QVector3D(0.0f, 0.0f, 4.0f), 1.0f, before },
+                               View{ "di lato", QVector3D(0.7f, 0.5f, 2.6f), 1.0f, before },
+                               View{ "grande 20", QVector3D(0.0f, 0.0f, 60.0f), 20.0f, before },
+                               View{ "ortogonale", QVector3D(0.0f, 0.0f, 4.0f), 1.0f, int(GLWidget::Ortho4D) } }) {
+            gl->setProjectionMode(v.projection);
+            gl->setObjectScale(v.scale);
+            gl->setCameraPos(v.camera);
+            gl->setObjectVolumeEnabled(1, false);
+            const QImage a = shot(QStringLiteral("object-volume-opaque-off.png"));
+            gl->setObjectVolumeEnabled(1, true);
+            const QImage b = shot(QStringLiteral("object-volume-opaque-%1.png").arg(QLatin1String(v.name)));
+            int different = 0, worst = 0, covered = 0;
+            const QColor bg = a.pixelColor(4, 4);
+            for (int y = 0; y < a.height(); y += 2)
+                for (int x = 0; x < a.width(); x += 2) {
+                    const QColor p = a.pixelColor(x, y), q = b.pixelColor(x, y);
+                    const int d = std::abs(p.red() - q.red()) + std::abs(p.green() - q.green()) + std::abs(p.blue() - q.blue());
+                    if (p != bg) ++covered;
+                    if (d > 6) ++different;
+                    worst = std::max(worst, d);
+                }
+            check(gl->objectVolumeShown(1) && covered > 2000 && different == 0,
+                  QStringLiteral("sfera opaca da fuori (%1): il gas dentro non si vede (%2 punti diversi su %3 della "
+                                 "sfera, scarto massimo %4)")
+                      .arg(QLatin1String(v.name)).arg(different).arg(covered).arg(worst));
+        }
+        gl->setProjectionMode(before);
+        // Trasparente, grande 20 e a 60 dalla camera, oltre Reach (40): il gas
+        // di un oggetto arriva dovunque arrivi l'oggetto. Prima spariva.
+        gl->setAlpha(0.25f);
+        gl->setObjectVolumeCode(1, green);
+        gl->setObjectScale(20.0f);
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 80.0f));
+        gl->setObjectVolumeEnabled(1, false);
+        const QImage farOff = shot(QStringLiteral("object-volume-far-off.png"));
+        gl->setObjectVolumeEnabled(1, true);
+        const QImage farOn = shot(QStringLiteral("object-volume-far-on.png"));
+        const Changed c = changed(farOff, farOn, centre, 0.9 * rDisk, 1.05 * rDisk);
+        check(c.inside > 200 && c.outside == 0,
+              QStringLiteral("sfera trasparente oltre Reach: il suo gas si vede (%1 punti), e solo dentro di lei (%2 fuori)")
+                  .arg(c.inside).arg(c.outside));
+        gl->setObjectScale(1.0f);
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+    }
+
     // Da dentro, la sfera opaca: senza volume la parete, col volume il gas davanti.
     gl->setAlpha(1.0f);
     gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.3f));
