@@ -1016,9 +1016,10 @@ void ScenarioTest::runObjectVolumeScenarios()
     // direzione, l'ortogonale e l'oggetto ingrandito.
     {
         gl->setAlpha(1.0f);
-        gl->setObjectVolumeCode(1, QStringLiteral(
+        const QString gasAndStars = QStringLiteral(
             "vec4 volume(vec3 p) { return vec4(0.0, 3.0, 2.0, 0.6); }\n"
-            "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.5); color = vec3(1.0); return 2.0; }\n"));
+            "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.5); color = vec3(1.0); return 2.0; }\n");
+        gl->setObjectVolumeCode(1, gasAndStars);
         struct View {
             const char *name;
             QVector3D camera;
@@ -1034,8 +1035,16 @@ void ScenarioTest::runObjectVolumeScenarios()
             gl->setProjectionMode(v.projection);
             gl->setObjectScale(v.scale);
             gl->setCameraPos(v.camera);
-            gl->setObjectVolumeEnabled(1, false);
+            // In ortogonale il confronto e' con un volume VUOTO, non spento: un
+            // volume acceso porta il piano vicino a quello della camera
+            // (anyVolumeShown), l'origine dei raggi cambia di un arrotondamento
+            // e qualche pixel radente del contorno (10 su 900000 a 3840x1780)
+            // passa da superficie a fondo o viceversa, gas o non gas.
+            const bool ortho = v.projection == int(GLWidget::Ortho4D);
+            if (ortho) gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0); }\n"));
+            gl->setObjectVolumeEnabled(1, ortho);
             const QImage a = shot(QStringLiteral("object-volume-opaque-off.png"));
+            gl->setObjectVolumeCode(1, gasAndStars);
             gl->setObjectVolumeEnabled(1, true);
             const QImage b = shot(QStringLiteral("object-volume-opaque-%1.png").arg(QLatin1String(v.name)));
             int different = 0, worst = 0, covered = 0;
