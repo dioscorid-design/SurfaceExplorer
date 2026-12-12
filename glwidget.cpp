@@ -9247,6 +9247,7 @@ GLWidget::ObjectMotionHold GLWidget::holdObjectMotion()
     for (const auto &obj : m_objects) {
         SurfaceObject &o = *obj;
         if (o.surfaceAnimating) hold.geometryClock.push_back(&o);
+        o.surfaceClockHeld = o.surfaceAnimating;
         o.surfaceAnimating = false;
     }
     // Le rotazioni: fermo il tick, i GO restano (vedi ObjectMotionHold).
@@ -9262,6 +9263,7 @@ void GLWidget::releaseObjectMotion(const ObjectMotionHold &hold)
         return nullptr;
     };
     resumeObjectRotations();   // chi ha il GO acceso riparte
+    for (const auto &obj : m_objects) obj->surfaceClockHeld = false;
     bool anyClock = false;
     for (const SurfaceObject *p : hold.geometryClock)
         if (SurfaceObject *o = alive(p)) { o->surfaceAnimating = true; anyClock = true; }

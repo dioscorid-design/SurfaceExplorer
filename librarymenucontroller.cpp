@@ -490,6 +490,8 @@ void LibraryMenuController::showMenu(QTreeWidget *senderTree, const QPoint &pos)
 
         if (wasPath4D) m_mainWindow->m_paths->stop(CameraPaths::Path4D);
         if (wasPath3D) m_mainWindow->m_paths->stop(CameraPaths::Path3D);
+        m_mainWindow->m_heldPath4D = wasPath4D;
+        m_mainWindow->m_heldPath3D = wasPath3D;
         heldMotion = m_mainWindow->ui->glWidget->holdObjectMotion();
     }
 
@@ -531,6 +533,7 @@ void LibraryMenuController::showMenu(QTreeWidget *senderTree, const QPoint &pos)
     if (wasTimeAnimating) m_mainWindow->ui->glWidget->startAnimationTimer();
     if (wasPath4D) m_mainWindow->m_paths->start(CameraPaths::Path4D);
     if (wasPath3D) m_mainWindow->m_paths->start(CameraPaths::Path3D);
+    if (!skipMotionHandling) m_mainWindow->m_heldPath4D = m_mainWindow->m_heldPath3D = false;
     m_mainWindow->ui->glWidget->releaseObjectMotion(heldMotion);
     // Il tasto GO dice se ruota l'oggetto selezionato ADESSO.
     if (m_mainWindow->ui->btnStart_2)

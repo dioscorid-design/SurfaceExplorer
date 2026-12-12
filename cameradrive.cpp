@@ -463,15 +463,23 @@ void CameraDrive::extendTo(float t, const DriveControls *live)
     }
 }
 
-void CameraDrive::truncateAt(float t)
+void CameraDrive::truncate(std::vector<State> &track, float t) const
 {
-    if (m_track.empty() || t >= m_track.back().t) return;
-    t = std::max(t, m_track.front().t);
+    if (track.empty() || t >= track.back().t) return;
+    t = std::max(t, track.front().t);
     const State at = stateAt(t);
-    const auto next = std::upper_bound(m_track.begin(), m_track.end(), t,
+    const auto next = std::upper_bound(track.begin(), track.end(), t,
                                        [](float v, const State &s) { return v < s.t; });
-    m_track.erase(next, m_track.end());
-    if (m_track.empty() || m_track.back().t < t) m_track.push_back(at);
+    track.erase(next, track.end());
+    if (track.empty() || track.back().t < t) track.push_back(at);
+}
+
+bool CameraDrive::movedFrom(const State &now, const State &s) const
+{
+    return (curvedTrack() ? !sameMatrix(now.curved, s.curved, 1e-6)
+                          : (now.pos - s.pos).length() > 1e-4f
+                                || std::abs(QQuaternion::dotProduct(now.rot, s.rot)) < 1.0f - 1e-6f)
+           || std::abs(now.observerW - s.observerW) > 1e-5f || std::abs(now.sectionP - s.sectionP) > 1e-5f;
 }
 
 void CameraDrive::apply(const State &s)
@@ -495,12 +503,7 @@ void CameraDrive::adoptExternalMove()
 {
     if (!m_written || m_track.empty() || m_trackSpace != viewSpace()) return;
     const State now = stateFromView(m_view->sceneTime(), m_current);
-    const bool moved = (curvedTrack() ? !sameMatrix(now.curved, m_current.curved, 1e-6)
-                                          : (now.pos - m_current.pos).length() > 1e-4f
-                                                || std::abs(QQuaternion::dotProduct(now.rot, m_current.rot)) < 1.0f - 1e-6f)
-                       || std::abs(now.observerW - m_current.observerW) > 1e-5f
-                       || std::abs(now.sectionP - m_current.sectionP) > 1e-5f;
-    if (!moved) return;
+    if (!movedFrom(now, m_current)) return;
     // Un taglio: la traccia da qui riparte dalla camera com'e', con le
     // velocita' di prima.
     truncateAt(now.t);
@@ -521,6 +524,9 @@ constexpr float kRotTolerance = 2e-4f;
 constexpr float kWTolerance = 3e-4f;
 // Un campione almeno ogni due secondi, anche in linea retta.
 constexpr int kMaxGap = 120;
+
+// Il T a cui la guida era spenta (toJson).
+const char kStoppedAtKey[] = "stoppedAt";
 
 double rounded(double v) { return std::round(v * 1e6) / 1e6; }
 
@@ -623,13 +629,32 @@ CameraDrive::State CameraDrive::poseFromJson(const QJsonArray &a) const
 QJsonObject CameraDrive::toJson() const
 {
     if (!m_owns || m_track.empty()) return QJsonObject();
+    // LA GUIDA SPENTA: il volo fino alla camera di adesso. Su una copia: il Save
+    // non tocca la traccia.
+    const bool stopped = !isOn() && m_trackSpace == viewSpace();
+    const float now = m_view->sceneTime();
+    std::vector<State> tr = m_track;
+    bool cut = false;
+    if (stopped) {
+        const State view = stateFromView(now, State());
+        cut = movedFrom(view, stateAt(now));
+        if (cut && now <= m_track.front().t + 0.5f * kStep) return QJsonObject();
+        if (cut) {
+            truncate(tr, now);
+            tr.push_back(view);
+        }
+    }
+    const auto withStop = [&](QJsonObject flight) {
+        if (stopped) flight[QLatin1String(kStoppedAtKey)] = rounded(now);
+        else flight.remove(QLatin1String(kStoppedAtKey));
+        return flight;
+    };
     // Caricato e mai toccato: com'era nel file (la coda che si allunga da sola
     // rifacendolo e' la stessa fisica senza comandi, la rifa' il prossimo load).
-    if (!m_loadedFlight.isEmpty() && !m_changedSinceLoad) return m_loadedFlight;
+    if (!m_loadedFlight.isEmpty() && !m_changedSinceLoad && !cut) return withStop(m_loadedFlight);
 
     // LO SFOLTIMENTO, in avanti: dall'ultimo campione tenuto si salta finche'
     // l'interpolazione rifa' tutti quelli in mezzo entro la tolleranza.
-    const std::vector<State> &tr = m_track;
     const int n = int(tr.size());
     std::vector<int> keep{ 0 };
     int anchor = 0;
@@ -667,7 +692,14 @@ QJsonObject CameraDrive::toJson() const
     flight[QStringLiteral("space")] = QLatin1String(spaceName(int(m_trackSpace)));
     flight[QStringLiteral("poses")] = poses;
     flight[QStringLiteral("end")] = end;
-    return flight;
+    return withStop(flight);
+}
+
+std::optional<float> CameraDrive::stoppedAt(const QJsonObject &flight)
+{
+    const QJsonValue v = flight.value(QLatin1String(kStoppedAtKey));
+    if (!v.isDouble()) return std::nullopt;
+    return std::max(0.0f, float(v.toDouble()));
 }
 
 bool CameraDrive::loadJson(const QJsonObject &flight)

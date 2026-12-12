@@ -2795,7 +2795,11 @@ void MainWindow::startRecordCameraMotion(const LibraryItem &data)
     // non si rifa': il record riparte coi suoi altri moti.
     if (pick == "drive" && (data.driveFlight.isEmpty() || !m_loadingSceneFile)) pick.clear();
 
-    if (pick == "drive") {
+    if (m_loadingSceneFile && m_sceneCameraStopped) {
+        // La scena era salvata con la camera ferma (stoppedModulesJson): resta
+        // ferma, nella vista salvata; START avvia il moto di allora.
+        m_userStoppedCameraMotion = true;
+    } else if (pick == "drive") {
     } else if (pick == "rotation") {
         if (ui->btnStart_2) ui->btnStart_2->setText("STOP");
         ui->glWidget->resumeMotion();

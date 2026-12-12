@@ -2284,7 +2284,7 @@ void ScenarioTest::runDriveFlightFileScenarios()
     flyShooting(120);
     c.pitchUp = c.rollRight = false;
     flyShooting(60);
-    m_mw->stopDrive();
+    // Salvata con DRIVE ACCESA: riaperta, il volo riparte da solo.
     const int samples = int(drive->track().size());
     PresetSerializer::MotionRunState run;
     const QJsonObject sceneR3 = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive 3D"), run, false);
@@ -2321,6 +2321,76 @@ void ScenarioTest::runDriveFlightFileScenarios()
                                   .value(QStringLiteral("driveFlight")).toObject();
     check(text(again) == text(flight), QStringLiteral("Save della scena 3D riaperta e non toccata: lo stesso volo del file"));
     m_mw->stopDrive();
+
+    // --- SALVATA CON DRIVE SPENTA (segnalato dall'utente, 2026-12-12) ----------
+    // Riaperta: spenta, con la vista che si vedeva, anche se la camera l'ha
+    // spostata l'utente dopo il volo; il cursore T ritrova il volo. Prima il
+    // volo ripartiva da solo dal suo inizio.
+    const auto saveAndReopen = [&](const QString &file) {
+        const QString path = m_outDir + QLatin1Char('/') + file;
+        const bool written = writeJson(path, m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive off"), run, false));
+        if (!loadSurface(kSphere)) return false;
+        m_discardOnPrompt = true;
+        const bool ok = written && m_mw->loadSceneFile(path);
+        m_discardOnPrompt = false;
+        wait(300);
+        return ok;
+    };
+    for (const bool moved : { false, true }) {
+        if (!buildDriveScene(kTorus)) return;
+        m_mw->selectSceneObject(0);
+        m_mw->m_btnDrive->click();
+        shots.clear();
+        c.throttleUp = c.yawLeft = true;
+        flyShooting(150);
+        c.throttleUp = c.yawLeft = false;
+        m_mw->m_btnDrive->click();
+        const float savedT = gl->sceneTime();
+        if (moved) {
+            gl->setCameraPos(QVector3D(0.0f, 0.0f, 40.0f));
+            gl->setCameraYaw(0.0f);
+            gl->setCameraPitch(0.0f);
+            gl->setCameraRoll(0.0f);
+        }
+        const QVector3D p = camPos(), f = camFront();
+        const QByteArray before = text(drive->toJson());
+        const bool ok = saveAndReopen(QStringLiteral("drive-off-%1.json").arg(moved ? 1 : 0));
+        const float posErr = (camPos() - p).length(), frontErr = (camFront() - f).length();
+        const bool off = ok && !m_mw->driveRunning() && m_mw->driveOwnsCamera() && m_mw->m_btnStart->text() == QLatin1String("START");
+        const bool clean = !m_mw->hasUnsavedWork();
+        const float tErr = std::abs(gl->sceneTime() - savedT);
+        const bool same = text(drive->toJson()) == before;
+        float flightErr = 0.0f;
+        for (const Shot &s : shots) {
+            if (s.t > savedT - 0.05f) continue;
+            m_mw->seekSceneTime(s.t);
+            flightErr = std::max({ flightErr, (camPos() - s.pos).length(), (camFront() - s.front).length() });
+        }
+        check(off && clean && same && posErr < 1e-3f && frontErr < 1e-3f && tErr < 1e-3f && flightErr < 2e-3f,
+              QStringLiteral("scena salvata con DRIVE spenta%1: riaperta spenta, master su START (%2), pulita (%3), la "
+                             "vista salvata (scarto %4, %5), T com'era (%6); il cursore ritrova il volo (%7); lo stesso "
+                             "volo al Save dopo (%8)")
+                  .arg(moved ? QStringLiteral(" e la camera spostata") : QString())
+                  .arg(off).arg(clean).arg(posErr).arg(frontErr).arg(tErr).arg(flightErr).arg(same));
+    }
+    // Il RESET e poi la camera spostata: del volo non resta niente, il file non
+    // lo porta, e la vista e' quella salvata.
+    {
+        if (!buildDriveScene(kTorus)) return;
+        m_mw->selectSceneObject(0);
+        m_mw->m_btnDrive->click();
+        c.throttleUp = true;
+        flyShooting(90);
+        c.throttleUp = false;
+        m_mw->m_btnDrive->click();
+        m_mw->seekSceneTime(0.0f);
+        gl->setCameraPos(QVector3D(3.0f, 0.0f, 20.0f));
+        const QVector3D p = camPos();
+        const bool ok = saveAndReopen(QStringLiteral("drive-off-start.json"));
+        check(ok && !m_mw->driveRunning() && !m_mw->driveOwnsCamera() && (camPos() - p).length() < 1e-3f,
+              QStringLiteral("DRIVE spenta, T a 0 e la camera spostata: nessun volo nel file, la vista salvata (scarto %1)")
+                  .arg((camPos() - p).length()));
+    }
 
     // --- UN RECORD COL VOLO (di quando la guida volava con una superficie sola) ---
     // Il volo non si rifa': niente guida, il tasto resta spento.
@@ -2363,7 +2433,6 @@ void ScenarioTest::runDriveFlightFileScenarios()
     c.pitchDown = true;
     flyShooting(100);
     c.pitchDown = false;
-    m_mw->stopDrive();
     const QJsonObject sceneJson = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive H3"), run, false);
     const QJsonObject sceneFlight = sceneJson.value(QStringLiteral("environment")).toObject()
                                         .value(QStringLiteral("driveFlight")).toObject();
@@ -2422,7 +2491,6 @@ void ScenarioTest::runDriveFlightFileScenarios()
     c.pitchUp = true;
     flyShooting(100);
     c.pitchUp = false;
-    m_mw->stopDrive();
     const QJsonObject s3Json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Drive S3"), run, false);
     const QJsonObject s3Flight = s3Json.value(QStringLiteral("environment")).toObject()
                                      .value(QStringLiteral("driveFlight")).toObject();
@@ -2785,4 +2853,206 @@ void ScenarioTest::runDrivePadScenarios()
                   .arg(double(w0)).arg(double(w1)).arg(double(p0)).arg(double(p1)).arg(freed ? 1 : 0)
                   .arg(selectable ? 1 : 0));
     }
+}
+
+// CIO' CHE ERA FERMO AL SAVE DI UNA SCENA resta fermo al load (segnalato
+// dall'utente, 2026-12-12: master su START al Save, su STOP riaprendo): gli
+// orologi di ogni oggetto e dell'ambiente, e il moto della camera, con la vista
+// salvata. Cio' che girava riparte.
+void ScenarioTest::runSceneStoppedScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    m_lines.append(QStringLiteral("== Scena salvata ferma: riaperta ferma =="));
+    const QString kBall = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
+    const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
+    const QString pulsing = QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.2 + 0.1 * sin(t), 0.0, 0.1); }\n");
+    const auto master = [&] { return m_mw->m_btnStart->text(); };
+    const auto reopen = [&](const QString &file, const PresetSerializer::MotionRunState &run) {
+        const QString path = m_outDir + QLatin1Char('/') + file;
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly)) return false;
+        f.write(QJsonDocument(m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Stopped"), run, false)).toJson());
+        f.close();
+        pressNew();
+        m_discardOnPrompt = true;
+        const bool ok = m_mw->loadSceneFile(path);
+        m_discardOnPrompt = false;
+        wait(400);
+        return ok && gl->objectCount() == 3;
+    };
+    const auto camera = [&] { return gl->cameraPlacement().column(3).toVector3D(); };
+
+    // Due oggetti: una sfera col suo volume animato, un toro che ruota; il
+    // volume e lo sfondo della scena animati.
+    if (!buildScene(false, { kBall, kTorus })) return;
+    const auto volumeOn = [&](int k) {
+        m_mw->selectSceneObjectFromUi(k);
+        wait(100);
+        if (!m_mw->editingVolume()) m_mw->m_radioVolume->click();
+        wait(50);
+        m_mw->applyVolumeScript(pulsing);
+        if (!m_mw->ui->chkBoxTexture->isChecked()) m_mw->ui->chkBoxTexture->click();
+        wait(100);
+    };
+    volumeOn(1);
+    m_mw->selectSceneObjectFromUi(2);
+    gl->setSpinSpeed(0.5f);
+    if (!gl->isObjectRotating(2)) m_mw->onStopClicked();
+    volumeOn(0);
+    const auto moving = [&] {
+        return QStringLiteral("volume della scena %1, della sfera %2, toro %3, master %4")
+            .arg(gl->isVolumeAnimating()).arg(gl->objectVolumeAnimating(1)).arg(gl->isObjectRotating(2)).arg(master());
+    };
+    PresetSerializer::MotionRunState run;
+    const bool allBefore = gl->isVolumeAnimating() && gl->objectVolumeAnimating(1) && gl->isObjectRotating(2);
+    bool ok = reopen(QStringLiteral("scene-running.json"), run);
+    check(allBefore && ok && gl->isVolumeAnimating() && gl->objectVolumeAnimating(1) && gl->isObjectRotating(2)
+              && master() == QLatin1String("STOP"),
+          QStringLiteral("salvata in moto: riaperta in moto (%1)").arg(moving()));
+
+    // Il solo volume della sfera fermo.
+    m_mw->selectSceneObjectFromUi(1);
+    m_mw->m_userStoppedVolumeClock = true;
+    m_mw->setEditedVolumeAnimating(false);
+    m_mw->updateMasterButtonState();
+    ok = reopen(QStringLiteral("scene-one-stopped.json"), run);
+    check(ok && gl->isVolumeAnimating() && !gl->objectVolumeAnimating(1) && gl->isObjectRotating(2)
+              && master() == QLatin1String("START"),
+          QStringLiteral("salvata col volume della sfera fermo: fermo solo lui (%1)").arg(moving()));
+
+    // Il master STOP: tutto fermo, e START riparte con tutto.
+    m_mw->m_btnStart->click();   // START: riparte anche la sfera
+    wait(200);
+    m_mw->m_btnStart->click();   // STOP
+    wait(200);
+    const QString stoppedLabel = master();
+    ok = reopen(QStringLiteral("scene-all-stopped.json"), run);
+    const bool still = ok && !gl->isVolumeAnimating() && !gl->objectVolumeAnimating(1) && !gl->isObjectRotating(2)
+                       && master() == QLatin1String("START");
+    const QString how = moving();
+    const bool clean = !m_mw->hasUnsavedWork();
+    m_mw->m_btnStart->click();
+    wait(300);
+    check(stoppedLabel == QLatin1String("START") && still && clean && gl->isVolumeAnimating()
+              && gl->objectVolumeAnimating(1) && gl->isObjectRotating(2) && master() == QLatin1String("STOP"),
+          QStringLiteral("salvata col master su START: riaperta ferma e pulita (%1; %2), e START fa ripartire tutto (%3)")
+              .arg(how).arg(clean).arg(moving()));
+
+    // IL MOTO DELLA CAMERA: le rotazioni dell'ambiente ferme, e un path fermo a
+    // meta', con la vista salvata e non quella del suo inizio.
+    m_mw->selectSceneObject(0);
+    gl->setSpinSpeed(0.5f);
+    if (!gl->isObjectRotating(0)) m_mw->startEnvironmentRotation();
+    wait(200);
+    run.rotating = true;
+    ok = reopen(QStringLiteral("scene-camera-go.json"), run);
+    const bool goes = ok && gl->isObjectRotating(0);
+    m_mw->selectSceneObject(0);
+    if (gl->isObjectRotating(0)) m_mw->onStopClicked();
+    run.rotating = false;
+    ok = reopen(QStringLiteral("scene-camera-stopped.json"), run);
+    check(goes && ok && !gl->isObjectRotating(0) && master() == QLatin1String("START"),
+          QStringLiteral("rotazioni dell'ambiente: in moto riparte (%1), fermo resta fermo (%2)")
+              .arg(goes).arg(!gl->isObjectRotating(0)));
+    m_mw->selectSceneObject(0);
+    gl->setSpinSpeed(0.0f);
+    m_mw->ui->lineX_P3D->setText(QStringLiteral("6*cos(t)"));
+    m_mw->ui->lineY_P3D->setText(QStringLiteral("1"));
+    m_mw->ui->lineZ_P3D->setText(QStringLiteral("6*sin(t)"));
+    m_mw->onDeparture3DClicked();
+    wait(200);
+    run.path3D = true;
+    ok = reopen(QStringLiteral("scene-path-go.json"), run);
+    const bool pathGoes = ok && m_mw->pathRunning(CameraPaths::Path3D);
+    m_mw->selectSceneObject(0);
+    wait(900);
+    if (m_mw->pathRunning(CameraPaths::Path3D)) m_mw->onDeparture3DClicked();
+    const QVector3D halfway = camera();
+    run.path3D = false;
+    ok = reopen(QStringLiteral("scene-path-stopped.json"), run);
+    const float err = (camera() - halfway).length();
+    const bool rests = ok && !m_mw->pathRunning(CameraPaths::Path3D) && master() == QLatin1String("START");
+    m_mw->m_btnStart->click();
+    wait(300);
+    check(pathGoes && rests && (halfway - QVector3D(6.0f, 1.0f, 0.0f)).length() > 0.2f && err < 1e-2f
+              && m_mw->pathRunning(CameraPaths::Path3D),
+          QStringLiteral("path della camera: in corsa riparte (%1); fermo a meta' resta fermo (%2), con la vista salvata "
+                         "(scarto %3), e START lo avvia").arg(pathGoes).arg(rests).arg(err));
+
+    // LA GEOMETRIA ANIMATA (equazione con t) e un FLUSSO GEODETICO animato, fermi
+    // dal loro tasto Run/Stop; la texture di superficie con loro.
+    LibraryManager lm;
+    const LibraryItem breathing = lm.parseJson(
+        m_root + QStringLiteral("/records/Animations/Parametric/Surfaces/Geodesic Flows/Breathing Hyperboloid.json"),
+        LibraryType::Motion);
+    if (!buildScene(false, { QStringLiteral("surfaces/Implicit/3D/Pulsing Sphere and Six Tori.json") })) return;
+    m_mw->addPresetAsObject(breathing, breathing.name);
+    wait(500);
+    const auto clocks = [&] {
+        QStringList l;
+        for (int k = 1; k < gl->objectCount(); ++k) {
+            m_mw->selectSceneObject(k);
+            const MainWindow::MasterActivity a = m_mw->masterActivity();
+            l << QStringLiteral("%1%2").arg(a.eqAvailable ? (a.eqRunning ? "g" : "-") : "").arg(a.texAvailable ? (a.texAnyRunning ? "t" : "-") : "");
+        }
+        m_mw->selectSceneObject(0);
+        return l.join(QLatin1Char(' '));
+    };
+    const QString running = clocks();
+    for (int k = 1; k < gl->objectCount(); ++k) {
+        m_mw->selectSceneObject(k);
+        if (gl->isObjectRotating(k)) m_mw->onStopClicked();
+        m_mw->performEquationsStop();
+        m_mw->m_userStoppedTexClock = true;
+        gl->setSurfaceTextureAnimating(false);
+    }
+    m_mw->selectSceneObject(0);
+    m_mw->updateMasterButtonState();
+    const QString halted = clocks();
+    run = PresetSerializer::MotionRunState();
+    ok = reopen(QStringLiteral("scene-geometry-stopped.json"), run);
+    const QString after = clocks();
+    wait(500);
+    check(ok && running.count(QLatin1Char('g')) == 2 && !halted.contains(QLatin1Char('g')) && after == halted
+              && clocks() == halted,
+          QStringLiteral("geometria animata e flusso geodetico fermi: restano fermi (in moto \"%1\", fermi \"%2\", "
+                         "riaperti \"%3\")").arg(running, halted, after));
+
+    // IL CASO SEGNALATO, col Save vero: la camera dentro una sfera grande,
+    // DRIVE acceso e spento, la camera portata fuori, il master STOP, Save,
+    // un'altra scena, e di nuovo aperta dal file.
+    if (!buildScene(false, { kBall })) return;
+    volumeOn(1);
+    gl->setObjectPosition(QVector3D());
+    gl->setObjectScale(75.0f);
+    volumeOn(0);
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+    m_mw->m_btnDrive->click();
+    m_mw->m_drive->controls().throttleUp = true;
+    wait(600);
+    m_mw->m_drive->controls().throttleUp = false;
+    m_mw->m_btnDrive->click();
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 303.0f));
+    if (master() == QLatin1String("STOP")) m_mw->m_btnStart->click();
+    wait(200);
+    const QVector3D outside = camera();
+    const QString label = master();
+    const QString real = m_outDir + QStringLiteral("/scene-real-save.json");
+    QFile::remove(real);
+    m_acceptNextDialog = true;   // il messaggio della scena
+    m_mw->m_presetSerializer->saveScene(real);
+    m_acceptNextDialog = false;
+    wait(300);
+    const bool saved = QFile::exists(real) && master() == label && !gl->isVolumeAnimating();
+    pressNew();
+    m_discardOnPrompt = true;
+    ok = m_mw->loadSceneFile(real);
+    m_discardOnPrompt = false;
+    wait(500);
+    check(saved && ok && label == QLatin1String("START") && !m_mw->driveRunning() && master() == label
+              && (camera() - outside).length() < 1e-2f,
+          QStringLiteral("sfera col volume, vista da fuori, DRIVE spenta, master su START, Save: riaperta cosi' (DRIVE "
+                         "accesa %1, master %2, camera a %3 dal centro)")
+              .arg(m_mw->driveRunning()).arg(master()).arg(camera().length()));
+    pressNew();
 }

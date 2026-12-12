@@ -33,6 +33,7 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <optional>
 #include <QObject>
 #include <QPointF>
 #include <QRectF>
@@ -251,7 +252,14 @@ public:
     // viene il volo. Un volo caricato e non toccato dal pilota si riscrive
     // identico. In H3 e in S3 le pose sono il riferimento della camera in
     // unita' della scena (come GLWidget::curvedPlacement).
+    // LA GUIDA SPENTA (segnalato dall'utente, 2026-12-12): il volo porta anche
+    // il T a cui era fermo (stoppedAt), e chi lo carica lo rimette li', spento:
+    // prima ogni volo ripartiva da solo dall'inizio. La camera spostata a mano
+    // dopo lo spegnimento e' un taglio a quel T, come per il cursore
+    // (adoptExternalMove): il file porta la vista che si vede. Fermo all'inizio
+    // e spostata: non resta un volo, e il file non lo porta.
     QJsonObject toJson() const;
+    static std::optional<float> stoppedAt(const QJsonObject &flight);
     // Il volo di un file: la guida ne diventa la padrona, spenta (la accende
     // chi carica). Falso, e niente cambia, se il volo e' di un altro spazio o
     // il file e' guasto.
@@ -293,7 +301,10 @@ private:
     // Allunga la traccia fino a t (senza comandi oltre i primi).
     void extendTo(float t, const DriveControls *live);
     // Tronca la traccia a t (il campione a t interpolato, se manca).
-    void truncateAt(float t);
+    void truncateAt(float t) { truncate(m_track, t); }
+    void truncate(std::vector<State> &track, float t) const;
+    // La camera nella vista non e' quella dello stato `s` della traccia.
+    bool movedFrom(const State &now, const State &s) const;
     // Scrive lo stato nella vista.
     void apply(const State &s);
     // Qualcuno ha spostato la camera dall'ultima scrittura: un taglio.

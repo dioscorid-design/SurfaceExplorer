@@ -306,6 +306,7 @@ struct SurfaceObject
     // Ciascuno E' il tempo che il suo modulo mostra (piu' kClockOrigin), e lo
     // avanza solo GLWidget::advanceClocksBy (vedi il commento a m_timeBg).
     bool surfaceAnimating = false;
+    bool surfaceClockHeld = false;   // fermo solo per la durata di un menu (GLWidget::holdObjectMotion)
     float timeGeom = 0.0f;
     float timeTex = 0.0f;
     bool texAnimating = false;

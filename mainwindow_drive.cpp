@@ -430,8 +430,16 @@ void MainWindow::applyDriveFlight(const LibraryItem &d)
     // di S3 in una scena H3) o un file guasto: nessun volo, la camera e'
     // quella salvata.
     if (!m_drive->loadJson(d.driveFlight)) return;
-    m_drive->applyAt(ui->glWidget->sceneTime());
-    if (d.activeMotion == QLatin1String("drive")) startDrive();
+    if (const std::optional<float> at = CameraDrive::stoppedAt(d.driveFlight)) {
+        // Salvato a guida spenta: spenta, al T e con la vista di allora.
+        m_drive->seekTo(*at);
+        m_userStoppedCameraMotion = true;
+        updateViewButtonsEnabled();
+        updateMasterButtonState();
+    } else {
+        m_drive->applyAt(ui->glWidget->sceneTime());
+        if (d.activeMotion == QLatin1String("drive")) startDrive();
+    }
     refreshDriveButton();
     refreshSceneTime();
 }

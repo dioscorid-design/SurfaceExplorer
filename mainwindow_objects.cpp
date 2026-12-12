@@ -1208,9 +1208,14 @@ bool MainWindow::loadSceneFile(const QString &path)
     if (env.name.isEmpty()) return false;
     // Il record e' l'ambiente di una scena: se il cambio di modalita' resetta la
     // scena, l'item da tenere evidenziato e' la scena (m_modeSwitchSourceTree).
+    // Cio' che era fermo al Save (stoppedModulesJson), dell'ambiente e di ogni oggetto.
+    const QJsonArray envStopped = root.value(QStringLiteral("stopped")).toArray();
+    QList<QPair<int, QJsonArray>> objectsStopped;
+    m_sceneCameraStopped = envStopped.contains(QStringLiteral("camera"));
     m_loadingSceneFile = true;
     applyMotionExample(env);   // torna al solo ambiente e lo carica
     m_loadingSceneFile = false;
+    m_sceneCameraStopped = false;
     // La timeline da capo.
     ui->glWidget->setSceneTime(0.0f);
 
@@ -1228,6 +1233,8 @@ bool MainWindow::loadSceneFile(const QString &path)
             asRecord ? LibraryType::Motion : LibraryType::Surface, path);
         if (shape.name.isEmpty()) continue;
         const int objIndex = addPresetAsObject(shape, o.value(QStringLiteral("name")).toString(shape.name));
+        const QJsonArray stopped = o.value(QStringLiteral("stopped")).toArray();
+        if (!stopped.isEmpty()) objectsStopped.append({ objIndex, stopped });
         // La sua voce nella Library, per nome (il file della scena non ha il
         // percorso della Shape): se non c'e' piu', la Library resta com'e'.
         // Il nome e' quello del record incorporato: shape.name e' il nome del
@@ -1384,6 +1391,14 @@ bool MainWindow::loadSceneFile(const QString &path)
         // Il reticolo di una scena 3D, se il file lo ha (solo acceso).
         if (!scene4D) applyFlatSceneJson(root.value(QStringLiteral("r3")).toObject());
     }
+    // Fermo cio' che al Save era fermo, a scena completa (nessun ricalcolo
+    // dopo lo riaccende).
+    for (const auto &s : std::as_const(objectsStopped)) {
+        selectSceneObject(s.first);
+        applyStoppedModules(s.second);
+    }
+    selectSceneObject(0);
+    applyStoppedModules(envStopped);
     // Il volo della guida libera dell'ambiente, nello spazio della scena.
     applyDriveFlight(env);
     refreshObjectsUi();

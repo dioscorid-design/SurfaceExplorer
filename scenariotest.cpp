@@ -2328,6 +2328,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("scene-stopped")) {
+        runSceneStoppedScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("volume-inside-audit")) {
         runVolumeInsideAudit();
         finish();
@@ -4224,6 +4229,7 @@ void ScenarioTest::run()
     runSceneH3Scenarios();
     runSceneS3Scenarios();
     runSceneVolumeScenarios();
+    runSceneStoppedScenarios();
     runHalfSpaceScenarios();
     runSceneSwitchScenarios();
     runStatusBarScenarios();

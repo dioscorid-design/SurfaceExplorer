@@ -2180,6 +2180,7 @@ public:
     void resetAllClocks();
     void setSurfaceAnimating(bool animating);
     bool isSurfaceAnimating() const { return m_obj->surfaceAnimating; }
+    bool isSurfaceClockHeld() const { return m_obj->surfaceClockHeld; }
 
     void setBackgroundTextureAnimating(bool animating);
     void setSurfaceTextureAnimating(bool animating);

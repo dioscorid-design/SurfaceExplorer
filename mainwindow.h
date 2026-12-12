@@ -1,6 +1,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <QJsonArray>
 #include <QMainWindow>
 #include <QSet>
 #include <QLabel>
@@ -1251,7 +1252,8 @@ private:
     void refreshDriveSelectionLock();
     // Il volo di un record o di una scena (LibraryItem::driveFlight): la
     // camera all'inizio del volo, e col moto "drive" la guida riparte, come
-    // il path di un record.
+    // il path di un record. Salvato a guida spenta (CameraDrive::stoppedAt):
+    // spenta, con la vista e il T di allora.
     void applyDriveFlight(const LibraryItem &d);
 
     // ==========================================================
@@ -2181,6 +2183,10 @@ private:
     void resetToSingleObject();
     bool m_loadingAsObject = false;   // dentro addPresetAsObject
     bool m_loadingSceneFile = false;  // dentro loadSceneFile: il record e' l'ambiente
+    bool m_sceneCameraStopped = false;   // e il moto della sua camera era fermo (stoppedModulesJson)
+    // I path della camera tenuti fermi da un menu della Library: per chi salva
+    // da li' sono in corsa.
+    bool m_heldPath4D = false, m_heldPath3D = false;
     // Una scena dalla linguetta Scenes: ambiente e oggetti (vedi il formato in
     // PresetSerializer::buildSceneJson). False se il file non e' una scena.
     bool loadSceneFile(const QString &path);
@@ -3041,6 +3047,16 @@ private:
     // Con un oggetto solo e' masterActivity.
     struct SceneMasterState { bool any = false, all = true; };
     SceneMasterState sceneMasterState() const;
+    // CIO' CHE ERA FERMO nel file di una scena (chiave "stopped" della scena, per
+    // l'ambiente, e di ogni oggetto): i moduli dell'oggetto selezionato che
+    // potevano muoversi e al Save erano fermi. Il load li rimette fermi: prima
+    // ripartiva tutto, e una scena salvata col master su START si riapriva su
+    // STOP (segnalato dall'utente, 2026-12-12). Senza la chiave (i file di
+    // prima, i record) tutto parte, come sempre. Le rotazioni e il path di un
+    // oggetto li portano gia' "motion" e "pathRunning". `cameraMoves`: il moto
+    // della camera dal Save, che durante i suoi dialoghi lo tiene fermo.
+    QJsonArray stoppedModulesJson(bool cameraMoves) const;
+    void applyStoppedModules(const QJsonArray &modules);
     // Le due meta' "oggetto" del master, sull'oggetto selezionato: STOP ferma
     // orologi, texture, flusso geodetico e rotazioni; START li riaccende senza
     // ricompilare (le equazioni restano quelle applicate). Per gli altri oggetti

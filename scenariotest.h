@@ -357,6 +357,9 @@ private:
     void runSceneVolumeScenarios();
     // Il volume dentro un oggetto (2026-12-11), in coda a runSceneVolumeScenarios.
     void runObjectVolumeScenarios();
+    // Cio' che era fermo al Save di una scena resta fermo al load
+    // (scenariotest_drive.cpp): --scenario-only scene-stopped.
+    void runSceneStoppedScenarios();
     // Superfici aperte e chiuse (2026-12-12), in coda; volume-inside-audit: il
     // giudizio su tutte le implicite della libreria, da leggere (non nella suite).
     void runObjectVolumeOpenScenarios();

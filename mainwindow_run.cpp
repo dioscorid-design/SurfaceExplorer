@@ -141,6 +141,51 @@ MainWindow::SceneMasterState MainWindow::sceneMasterState() const
     return st;
 }
 
+QJsonArray MainWindow::stoppedModulesJson(bool cameraMoves) const
+{
+    QJsonArray list;
+    const GLWidget *gl = ui->glWidget;
+    if (!gl) return list;
+    const MasterActivity a = masterActivity();
+    if (a.eqAvailable && !a.eqRunning && !gl->isSurfaceClockHeld()) list.append(QStringLiteral("equations"));
+    if (a.texAvailable && !a.texAnyRunning) list.append(QStringLiteral("texture"));
+    if (a.borderAvailable && !a.borderRunning) list.append(QStringLiteral("border"));
+    if (a.volAvailable && !a.volRunning) list.append(QStringLiteral("volume"));
+    if (gl->selectedObject() == 0) {
+        if (a.bgAvailable && !a.bgRunning) list.append(QStringLiteral("background"));
+        if (a.cameraAvailable && !a.cameraRunning && !cameraMoves) list.append(QStringLiteral("camera"));
+    }
+    return list;
+}
+
+// Ogni modulo col suo Stop: l'orologio e il "fermato dall'utente", che lo
+// protegge dai ricalcoli e che il master START azzera. La camera la tiene ferma
+// l'avvio dei moti del load (m_sceneCameraStopped).
+void MainWindow::applyStoppedModules(const QJsonArray &modules)
+{
+    GLWidget *gl = ui->glWidget;
+    if (!gl || modules.isEmpty()) return;
+    if (modules.contains(QStringLiteral("equations"))) performEquationsStop();
+    if (modules.contains(QStringLiteral("texture"))) {
+        m_userStoppedTexClock = m_userStoppedMeshTexClock = true;
+        gl->setSurfaceTextureAnimating(false);
+        gl->setAllMeshTexturesAnimating(false);
+    }
+    if (modules.contains(QStringLiteral("border"))) {
+        m_userStoppedBorderTexClock = true;
+        gl->setBorderTextureAnimating(false);
+    }
+    if (modules.contains(QStringLiteral("volume"))) {
+        m_userStoppedVolumeClock = true;
+        setEditedVolumeAnimating(false);
+    }
+    if (modules.contains(QStringLiteral("background"))) {
+        m_userStoppedBgClock = true;
+        gl->setBackgroundTextureAnimating(false);
+    }
+    updateMasterButtonState();
+}
+
 void MainWindow::performEquationsStop()
 {
     // Stop del dock Equations: ferma SOLO l'orologio della geometria

@@ -811,7 +811,11 @@ LibraryItem PresetSerializer::captureMotionState(const QString &name, const Moti
     // moto della camera dell'ambiente: "drive", e il volo.
     if (gl->selectedObject() == 0 && mw->driveOwnsCamera()) {
         d.activeMotion = QStringLiteral("drive");
-        if (run.driveFlight) d.driveFlight = mw->m_drive->toJson();
+        if (run.driveFlight) {
+            d.driveFlight = mw->m_drive->toJson();
+            // Spenta all'inizio e la camera spostata: non c'e' un volo da scrivere.
+            if (d.driveFlight.isEmpty()) d.activeMotion = QStringLiteral("none");
+        }
     }
     // IL VOLUME, nel record del selezionato (mainwindow_volume.cpp): per
     // l'ambiente il gas della scena con Reach e Quality, per un oggetto il gas
@@ -999,6 +1003,9 @@ QJsonObject PresetSerializer::buildSceneJson(const QString &name, const MotionRu
     // la scrive solo se e' una Cross Section. La legge loadSceneFile.
     scene["crossSectionP"] = double(gl->crossSectionP());
     scene["environment"] = buildMotionJson(name, run, includeSound && !silent.contains(0));
+    // Cio' che era fermo, dell'ambiente (degli oggetti piu' sotto), solo se c'e'.
+    const QJsonArray envStopped = m_mainWindow->stoppedModulesJson(run.rotating || run.path4D || run.path3D);
+    if (!envStopped.isEmpty()) scene["stopped"] = envStopped;
     // I preset della Library da cui vengono ambiente e oggetti, per ritrovarli
     // nelle linguette (la scena porta comunque la copia completa). L'ambiente
     // solo se viene di un record: la scena stessa non e' la sua sorgente.
@@ -1060,6 +1067,8 @@ QJsonObject PresetSerializer::buildSceneJson(const QString &name, const MotionRu
         if (gl->objectPathSpeed(k, SurfaceEngine::ObjectPath4D) != SurfaceObject::kPathSpeedDefault)
             o["pathSpeed4D"] = gl->objectPathSpeed(k, SurfaceEngine::ObjectPath4D);
         o["motion"] = m_mainWindow->objectMotionJson();
+        const QJsonArray stopped = m_mainWindow->stoppedModulesJson(false);
+        if (!stopped.isEmpty()) o["stopped"] = stopped;
         // L'oggetto come un RECORD: la Shape non porta texture, fasce e moti
         // (se ne perdevano). Il moto della camera, lo sfondo e il suono che il
         // record contiene sono della scena: il load come oggetto li ignora.
@@ -1549,6 +1558,9 @@ void PresetSerializer::saveRecordOrScene(const QString &suggestedPath, bool scen
     bool wasPath4D = m_mainWindow->pathRunning(CameraPaths::Path4D);
     bool wasPath3D = m_mainWindow->pathRunning(CameraPaths::Path3D);
     bool wasTimeAnimating = false;
+    // L'orologio della geometria torna com'era: rimesso acceso comunque, un
+    // Save faceva ripartire la geometria fermata a mano (e la scriveva in moto).
+    const bool wasSurfaceClock = m_mainWindow->ui->glWidget->isSurfaceAnimating();
     // Il moto della camera da scrivere nell'ambiente: le SUE rotazioni. Con un
     // oggetto selezionato wasRotating e' il GO di quell'oggetto (che la scena
     // scrive nel suo "motion").
@@ -1634,7 +1646,7 @@ void PresetSerializer::saveRecordOrScene(const QString &suggestedPath, bool scen
             if (wasPath4D) m_mainWindow->m_paths->start(CameraPaths::Path4D);
             if (wasPath3D) m_mainWindow->m_paths->start(CameraPaths::Path3D);
             if (wasTimeAnimating) {
-                m_mainWindow->ui->glWidget->setSurfaceAnimating(true);
+                m_mainWindow->ui->glWidget->setSurfaceAnimating(wasSurfaceClock);
                 m_mainWindow->ui->glWidget->startAnimationTimer();
             }
             return;
@@ -1649,7 +1661,7 @@ void PresetSerializer::saveRecordOrScene(const QString &suggestedPath, bool scen
     if (wasPath4D) m_mainWindow->m_paths->start(CameraPaths::Path4D);
     if (wasPath3D) m_mainWindow->m_paths->start(CameraPaths::Path3D);
     if (wasTimeAnimating) {
-        m_mainWindow->ui->glWidget->setSurfaceAnimating(true);
+        m_mainWindow->ui->glWidget->setSurfaceAnimating(wasSurfaceClock);
         m_mainWindow->ui->glWidget->startAnimationTimer();
     }
 
@@ -1760,7 +1772,9 @@ void PresetSerializer::saveRecordOrScene(const QString &suggestedPath, bool scen
         // "Includi il suono": includeSound resta true (comportamento classico)
     }
 
-    const MotionRunState runState{envRotating, wasPath4D, wasPath3D};
+    // Dal menu della Library i path sono tenuti fermi dal menu stesso.
+    const MotionRunState runState{envRotating, wasPath4D || m_mainWindow->m_heldPath4D,
+                                  wasPath3D || m_mainWindow->m_heldPath3D};
     const QJsonObject root = scene
         ? buildSceneJson(QFileInfo(fileName).baseName(), runState, includeSound, silentSounds)
         : buildMotionJson(QFileInfo(fileName).baseName(), runState, includeSound);
