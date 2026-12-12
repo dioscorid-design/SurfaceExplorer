@@ -357,6 +357,11 @@ private:
     void runSceneVolumeScenarios();
     // Il volume dentro un oggetto (2026-12-11), in coda a runSceneVolumeScenarios.
     void runObjectVolumeScenarios();
+    // Superfici aperte e chiuse (2026-12-12), in coda; volume-inside-audit: il
+    // giudizio su tutte le implicite della libreria, da leggere (non nella suite).
+    void runObjectVolumeOpenScenarios();
+    void runVolumeInsideAudit();
+    int volumeInsideOf(int index);
     // Il semispazio di H3 (scenariotest_halfspace.cpp). Da sola:
     // --scenario-only half-space.
     void runHalfSpaceScenarios();

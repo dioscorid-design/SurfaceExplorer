@@ -1118,6 +1118,9 @@ public:
     QString objectVolumeError(int index) const;
     // L'oggetto ha un dentro per il gas: ray marching, in una scena R3.
     bool objectVolumeHasInside(int index) const;
+    // Un'implicita APERTA (un piano, un iperboloide, un giroide senza fine, una
+    // superficie a guscio tagliata dal cubo): non chiude niente da riempire.
+    bool objectVolumeOpen(int index) const;
     // Il suo volume si disegna: acceso, con un dentro, in scena, il codice compila.
     bool objectVolumeShown(int index) const;
     // Compila subito il codice col campo dell'oggetto, senza toccare il volume in uso.
@@ -2345,6 +2348,10 @@ signals:
     // da handleTouch, che consuma l'evento e ritorna true, quindi ne' la QLabel
     // ne' un eventFilter sul widget vedono mai un evento di mouse.
     void scenePressedAt(const QPoint &pos);
+    // L'interno di un oggetto di ray marching si e' aperto o chiuso
+    // (objectVolumeHasInside): il radio Volume compare o sparisce. Parte fuori
+    // da render().
+    void objectVolumeInsideChanged();
     // Il fragment shader non compila e le pipeline sono state azzerate: a schermo
     // la superficie SPARISCE. Senza questo segnale l'unica traccia era un
     // qWarning sulla console, invisibile all'utente, che vedeva solo il vuoto.
@@ -2626,6 +2633,17 @@ private:
     SurfaceObject *objectAt(int index) const;
     // Dopo gli opachi, dentro il main pass: lo chiude, compone, lo riapre.
     void composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize);
+    // Aperto o chiuso, per gli oggetti che lo chiedono (selezionato, o col
+    // volume acceso): una lettura asincrona quando cambia il campo.
+    QRhiResourceUpdateBatch *runVolumeInsideProbes(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *updates,
+                                                   const std::vector<UboData> &ubos);
+    void releaseVolumeInside(SurfaceObject &o);
+    void setVolumeInsideBindings(SurfaceObject &o);
+    // Il codice dell'utente da cui nasce il campo di un'implicita, e se legge
+    // il tempo e la texture (nel dubbio si'): chi lo campiona sa quando rifarlo.
+    static QString implicitUserCode(const SurfaceObject &o);
+    static bool implicitCodeReadsTime(const QString &code);
+    static bool implicitCodeReadsTexture(const QString &code);
     void releaseVolumeResources();
 
 

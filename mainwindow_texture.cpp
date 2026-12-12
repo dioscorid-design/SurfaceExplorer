@@ -1219,9 +1219,11 @@ bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
     } else if (data.isVolume && sceneStarted() && (m_sceneSpace == SceneSpace::Space3D || sceneSpaceCurved())) {
         // In una scena R3, H3 o S3 il bersaglio passa da solo al Volume
         // (retargetForTexture): qui si arriva con un oggetto senza dentro.
-        text = QStringLiteral("This object has no inside for a volume.");
-        hint = QStringLiteral("For now a volume fills ray marching objects of an R³ scene. Select the Environment "
-                              "to fill the whole scene.");
+        const bool open = ui->glWidget && ui->glWidget->objectVolumeOpen(ui->glWidget->selectedObject());
+        text = open ? QStringLiteral("This surface is open: it has no inside for a volume.")
+                    : QStringLiteral("This object has no inside for a volume.");
+        hint = QStringLiteral("For now a volume fills closed ray marching surfaces of an R³ scene. Select the "
+                              "Environment to fill the whole scene.");
     } else if (data.isVolume) {
         // Fuori dalle scene R3, H3 e S3.
         text = QStringLiteral("Volume textures fill the space of an R³, H³ or S³ scene.");

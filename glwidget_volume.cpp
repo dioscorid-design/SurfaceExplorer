@@ -1073,12 +1073,15 @@ const char *kObjectInside =
     "#define vol_objectFromEye vu.eyeFromWorld\n"
     "#define vol_objectFromP vu.worldFromEye\n"
     "const float VOL_RAY_FAR = 50.0;\n"   // RAY_T_FAR del ray marcher, unita' dell'oggetto
+    // Il campo, negativo DENTRO: VOL_SIGN e' -1 per un'equazione col segno
+    // rovesciato (VolumeInside::ClosedInverted).
+    "float vol_field(vec3 q) { return VOL_SIGN * rawField(q); }\n"
     "bool vol_inside(vec3 q) {\n"
     "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
     "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
     "    vec3 d = abs(q - (bMax + bMin) * 0.5) - (bMax - bMin) * 0.5;\n"
     "    if (max(d.x, max(d.y, d.z)) > 0.0) return false;\n"
-    "    return rawField(q) < 0.0;\n"
+    "    return vol_field(q) < 0.0;\n"
     "}\n"
     "struct VolObjectRay {\n"
     "    vec3 q0;\n"
@@ -1129,18 +1132,18 @@ const char *kObjectInside =
     "        --budget;\n"
     "        vec3 q = r.q0 + r.qd * z;\n"
     "        const float e = 0.002;\n"
-    "        vec3 g = vec3(rawField(q + vec3(e, 0.0, 0.0)) - f, rawField(q + vec3(0.0, e, 0.0)) - f,\n"
-    "                      rawField(q + vec3(0.0, 0.0, e)) - f);\n"
+    "        vec3 g = vec3(vol_field(q + vec3(e, 0.0, 0.0)) - f, vol_field(q + vec3(0.0, e, 0.0)) - f,\n"
+    "                      vol_field(q + vec3(0.0, 0.0, e)) - f);\n"
     "        float cap = max(0.05, 0.02 * z * r.unit);\n"
     "        float est = 0.7 * abs(f) * e / max(length(g), 1e-30);\n"
     "        float h = est < cap ? max(est, 0.002) : cap;\n"   // anche se est non e' un numero
     "        float zn = min(z + h / r.unit, ze);\n"
-    "        float fn = rawField(r.q0 + r.qd * zn);\n"
+    "        float fn = vol_field(r.q0 + r.qd * zn);\n"
     "        if ((fn < 0.0) != neg) {\n"
     "            float lo = z, hi = zn, flo = f, fhi = fn;\n"
     "            for (int k = 0; k < 8; ++k) {\n"
     "                float m = 0.5 * (lo + hi);\n"
-    "                float fm = rawField(r.q0 + r.qd * m);\n"
+    "                float fm = vol_field(r.q0 + r.qd * m);\n"
     "                if ((fm < 0.0) == neg) { lo = m; flo = fm; } else { hi = m; fhi = fm; }\n"
     "            }\n"
     "            float w = flo / (flo - fhi);\n"
@@ -1183,7 +1186,7 @@ const char *kObjectRangeMain =
     "    VolObjectRay r = vol_objectRay(a, dir);\n"
     "    if (r.ze <= r.zs) return;\n"
     "    float z = r.zs;\n"
-    "    float f = rawField(r.q0 + r.qd * z);\n"
+    "    float f = vol_field(r.q0 + r.qd * z);\n"
     "    if (vol_opaqueObject() && !(f < 0.0)) return;\n"
     "    int budget = VOL_BUDGET;\n"
     "    float first = -1.0;\n"
@@ -1319,7 +1322,7 @@ const char *kObjectComposeMain =
     "    float hi[VOL_PARTS];\n"
     "    int parts = 0;\n"
     "    if (vol_opaqueObject()) {\n"
-    "        if (ze <= r.zs || !(rawField(r.q0 + r.qd * r.zs) < 0.0)) return;\n"
+    "        if (ze <= r.zs || !(vol_field(r.q0 + r.qd * r.zs) < 0.0)) return;\n"
     "        lo[0] = vol_fromCamera(r);\n"
     "        hi[0] = ze;\n"
     "        parts = 1;\n"
@@ -1328,7 +1331,7 @@ const char *kObjectComposeMain =
     "        float z = max(r.zs, rng.x);\n"
     "        ze = min(ze, rng.y);\n"
     "        if (ze <= z) return;\n"
-    "        float f = rawField(r.q0 + r.qd * z);\n"
+    "        float f = vol_field(r.q0 + r.qd * z);\n"
     "        bool inside = f < 0.0;\n"
     "        float start = inside ? (fromStart ? vol_fromCamera(r) : z) : 0.0;\n"
     "        int budget = VOL_BUDGET;\n"
@@ -1415,6 +1418,79 @@ const char *kObjectComposeMain =
     "    }\n"
     "    fragColor = vec4(light, T);\n"
     "}\n";
+
+// UN'IMPLICITA APERTA O CHIUSA (segnalato dall'utente, 2026-12-12): il gas sta
+// dove il campo e' negativo, e dentro una superficie aperta -- un piano, un
+// iperboloide, un giroide senza fine -- quella zona non e' un interno: arriva
+// all'infinito. Il giudizio e' sul campo, non sull'equazione, e vale per script,
+// rilievi e sezioni 4D:
+//  - LONTANO: un punto negativo sulle facce di un cubo di semilato VOL_OPEN_FAR
+//    (poco meno di quanto marcia il raggio), dentro il cubo di taglio. Pieno o
+//    guscio, la superficie non si chiude.
+//  - A GUSCIO (u_renderMode 1) anche un punto negativo sulle facce del cubo di
+//    taglio: li' la superficie e' tagliata e si vede dentro. Nel pieno il
+//    taglio ha il suo coperchio, e chiude.
+// LA PARTE POSITIVA si guarda allo stesso modo: con un meno davanti
+// all'equazione l'interno e' lei. Solo a guscio: nel pieno si disegna la parte
+// negativa, che li' non ha fine. Un bit per parte (1 la negativa, 2 la positiva).
+// UNA GRIGLIA SOLA NON BASTA: un tubo di raggio 0.1 sulla faccia di un cubo di
+// lato 90 sta fra un nodo e l'altro. Da ogni nodo si scende lungo la faccia
+// verso lo zero del campo (Newton, col solo gradiente tangente): trova il tubo
+// da lontano, e il verdetto "aperto" resta sempre un punto negativo vero. La
+// soglia, un millesimo oltre la superficie, lascia chiusa una superficie che il
+// cubo sfiora soltanto.
+constexpr int kOpenProbeNodes = 32;   // per lato di una faccia
+const char *kVolumeOpenMain = R"(
+layout(local_size_x = 64) in;
+layout(std430, binding = %RANGE%) buffer VolObjectOpen { uint open; } openBuf;
+const float VOL_OPEN_FAR = 45.0;
+const float VOL_OPEN_DEPTH = 1e-3;
+void main() {
+    const int n = %NODES%;
+    int id = int(gl_GlobalInvocationID.x);
+    if (id >= 24 * n * n) return;
+    float side = id < 12 * n * n ? 1.0 : -1.0;
+    id = id % (12 * n * n);
+    int face = id / (n * n);
+    bool cut = face >= 6;
+    if (cut) {
+        if (ubuf.u_renderMode != 1) return;
+        face -= 6;
+    }
+    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);
+    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);
+    vec3 lo = max(bMin, vec3(-VOL_OPEN_FAR));
+    vec3 hi = min(bMax, vec3(VOL_OPEN_FAR));
+    if (lo.x >= hi.x || lo.y >= hi.y || lo.z >= hi.z) return;
+    int axis = face / 2;
+    bool upper = (face & 1) == 1;
+    // La faccia: del cubo lontano se il taglio e' oltre, se no del taglio.
+    bool isCut = upper ? bMax[axis] < VOL_OPEN_FAR : bMin[axis] > -VOL_OPEN_FAR;
+    if (isCut != cut) return;
+    int k = id % (n * n);
+    vec2 uv = (vec2(float(k % n), float(k / n)) + 0.5) / float(n);
+    vec3 free = vec3(axis == 0 ? 0.0 : 1.0, axis == 1 ? 0.0 : 1.0, axis == 2 ? 0.0 : 1.0);
+    vec3 w = axis == 0 ? vec3(0.0, uv) : axis == 1 ? vec3(uv.x, 0.0, uv.y) : vec3(uv, 0.0);
+    vec3 at = upper ? hi : lo;
+    vec3 q = mix(at, mix(lo, hi, w), free);
+    for (int i = 0; i < 20; ++i) {
+        float f = side * rawField(q);
+        float e = max(1e-3, 1e-4 * max(abs(q.x), max(abs(q.y), abs(q.z))));
+        vec3 g = vec3(side * rawField(q + vec3(e, 0.0, 0.0)) - f, side * rawField(q + vec3(0.0, e, 0.0)) - f,
+                      side * rawField(q + vec3(0.0, 0.0, e)) - f) / e;
+        float slope = length(g);
+        if (f < 0.0 && -f >= VOL_OPEN_DEPTH * slope) {
+            atomicOr(openBuf.open, side > 0.0 ? 1u : 2u);
+            return;
+        }
+        vec3 gt = g * free;
+        float g2 = dot(gt, gt);
+        if (!(g2 > 0.0) || !(g2 < 1e36)) return;
+        vec3 next = clamp(q - gt * ((f + 2.0 * VOL_OPEN_DEPTH * slope) / g2), lo, hi);
+        q = mix(at, next, free);
+    }
+}
+)";
 
 // LA MISURA DEL VOLUME DI UN OGGETTO (scelta dell'utente, 2026-12-11): le
 // texture Volumes sono fatte per riempire una scena (Nebula: nubi di ~6
@@ -2117,7 +2193,8 @@ std::vector<SurfaceObject *> GLWidget::objectVolumesToDraw() const
     if (m_isFlatView || !m_scene3D || curvedSpace()) return list;
     for (size_t k = 1; k < m_objects.size(); ++k) {
         SurfaceObject &o = *m_objects[k];
-        if (o.volume.enabled && o.engineMode == SurfaceObject::ModeImplicit && o.ubo && isOnStage(o))
+        if (o.volume.enabled && o.engineMode == SurfaceObject::ModeImplicit && o.ubo && isOnStage(o)
+            && o.volumeInside && o.volumeInside->closed())
             list.push_back(&o);
     }
     return list;
@@ -2218,13 +2295,19 @@ QString GLWidget::objectVolumeError(int index) const
 bool GLWidget::objectVolumeHasInside(int index) const
 {
     const SurfaceObject *o = objectAt(index);
-    return o && o->engineMode == SurfaceObject::ModeImplicit && m_scene3D && !curvedSpace();
+    // Finche' la risposta non c'e' (il primo fotogramma) vale chiusa: il dock
+    // non cambia bersaglio per un'attesa.
+    // Una superficie che il tempo apre e chiude (H3 Hyperboloid) il comando lo
+    // tiene: il gas c'e' quando e' chiusa, ma il dock non salta a ogni giro.
+    if (!o || o->engineMode != SurfaceObject::ModeImplicit || !m_scene3D || curvedSpace()) return false;
+    return !objectVolumeOpen(index) || (o->volumeInside->usesTime && o->volumeInside->wasClosed);
 }
 
 bool GLWidget::objectVolumeShown(int index) const
 {
     const SurfaceObject *o = objectAt(index);
-    return o && o->volume.enabled && !o->volume.failed && objectVolumeHasInside(index) && isOnStage(*o)
+    return o && o->volume.enabled && !o->volume.failed && objectVolumeHasInside(index) && !objectVolumeOpen(index)
+           && isOnStage(*o)
            && !m_isFlatView && rhi() && rhi()->isFeatureSupported(QRhi::Compute);
 }
 
@@ -2240,6 +2323,8 @@ QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &
     static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
     const bool stars = draw && userCode.contains(starRe);
     QString src = lib + QLatin1Char('\n');
+    const bool inverted = o.volumeInside && o.volumeInside->state == SurfaceObject::VolumeInside::ClosedInverted;
+    src += inverted ? QStringLiteral("#define VOL_SIGN -1.0\n") : QStringLiteral("#define VOL_SIGN 1.0\n");
     if (stars) src += QStringLiteral("#define HAS_STARS 1\n");
     if (!draw) src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
     src += uboBlockAt(kObjBindUbo);
@@ -2321,7 +2406,9 @@ bool GLWidget::ensureObjectVolumePrograms(SurfaceObject &o)
 {
     SurfaceObject::Volume &v = o.volume;
     const QString key = QString::number(o.implicitPipelineGen)
-                      + QStringLiteral("|%1|").arg(quintptr(m_vol.rpCompose)) + v.code;
+                      + QStringLiteral("|%1|%2|").arg(quintptr(m_vol.rpCompose))
+                            .arg(o.volumeInside && o.volumeInside->state == SurfaceObject::VolumeInside::ClosedInverted)
+                      + v.code;
     if (v.builtFor == key) return v.ready;
     releaseObjectVolume(o);
     v.builtFor = key;
@@ -2414,4 +2501,145 @@ void GLWidget::releaseObjectVolume(SurfaceObject &o)
     v.builtFor.clear();
     v.ready = false;
     m_vol.gasObjects.erase(std::remove(m_vol.gasObjects.begin(), m_vol.gasObjects.end(), &o), m_vol.gasObjects.end());
+}
+
+// =====================================================================
+// APERTA O CHIUSA (kVolumeOpenMain)
+// =====================================================================
+
+bool GLWidget::objectVolumeOpen(int index) const
+{
+    const SurfaceObject *o = objectAt(index);
+    return o && o->engineMode == SurfaceObject::ModeImplicit && o->volumeInside
+           && o->volumeInside->state == SurfaceObject::VolumeInside::Open;
+}
+
+void GLWidget::releaseVolumeInside(SurfaceObject &o)
+{
+    if (!o.volumeInside) return;
+    SurfaceObject::VolumeInside &v = *o.volumeInside;
+    dropResource(v.pipeline);
+    dropResource(v.srb);
+    dropResource(v.buffer);
+    v.gen = -1;
+    v.key.clear();
+}
+
+QRhiResourceUpdateBatch *GLWidget::runVolumeInsideProbes(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *updates,
+                                                         const std::vector<UboData> &ubos)
+{
+    using Inside = SurfaceObject::VolumeInside;
+    if (!m_scene3D || curvedSpace() || !rhi()->isFeatureSupported(QRhi::Compute)) return updates;
+    for (size_t k = 1; k < m_objects.size() && k < ubos.size(); ++k) {
+        SurfaceObject &o = *m_objects[k];
+        if (o.engineMode != SurfaceObject::ModeImplicit || !o.ubo) continue;
+        if (!o.volume.enabled && int(k) != selectedObject()) continue;
+        if (!o.volumeInside) o.volumeInside = std::make_shared<Inside>();
+        Inside &v = *o.volumeInside;
+        if (v.reading) {
+            update();   // una scena ferma non disegnerebbe il fotogramma che porta la lettura
+            continue;
+        }
+        if (v.gen != o.implicitPipelineGen) {
+            releaseVolumeInside(o);
+            v.gen = o.implicitPipelineGen;
+            v.wasClosed = false;
+            const QString code = implicitUserCode(o);
+            v.usesTime = implicitCodeReadsTime(code);
+            v.usesTexture = implicitCodeReadsTexture(code);
+            QString body = QString::fromLatin1(kVolumeOpenMain);
+            body.replace(QStringLiteral("%RANGE%"), QString::number(kObjBindRange));
+            body.replace(QStringLiteral("%NODES%"), QString::number(kOpenProbeNodes));
+            const QString lib = implicitFieldLibrary(createImplicitFragmentShader(o, 0));
+            QShader cs;
+            QString error;
+            v.failed = lib.isEmpty() || !TubeCurveSampler::bakeCompute(rhi(), lib + body, &cs, &error);
+            if (!v.failed) {
+                v.buffer = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 4 * sizeof(quint32));
+                v.srb = rhi()->newShaderResourceBindings();
+                setVolumeInsideBindings(o);
+                v.pipeline = rhi()->newComputePipeline();
+                v.pipeline->setShaderStage({ QRhiShaderStage::Compute, cs });
+                v.pipeline->setShaderResourceBindings(v.srb);
+                v.failed = !v.buffer->create() || !v.srb->create() || !v.pipeline->create();
+            }
+            if (v.failed) {
+                qWarning().noquote() << "Volume dell'oggetto: aperto o chiuso non si sa, vale chiuso:" << error;
+                v.state = Inside::Closed;
+            }
+        }
+        if (v.failed) continue;
+
+        // GLI INGRESSI DEL CAMPO, come nella sonda della guida (runDriveFieldProbe).
+        const UboData &u = ubos[k];
+        QByteArray key;
+        const auto add = [&key](const void *field, size_t bytes) {
+            key.append(reinterpret_cast<const char *>(field), qsizetype(bytes));
+        };
+        add(&u.mathParams, sizeof(QVector4D));
+        add(&u.mathParams2, 3 * sizeof(float));
+        if (v.usesTime) add(&u.time, sizeof(float));
+        add(&u.omega, 3 * sizeof(float));
+        const float *dummy = reinterpret_cast<const float *>(&u.dummyZero);
+        if (v.usesTexture) add(dummy, sizeof(float));
+        add(dummy + 1, 3 * sizeof(float));
+        add(&u.renderMode, sizeof(int));
+        add(&u.x_min, 6 * sizeof(float));   // x_min .. z_max
+        if (key == v.key) continue;
+        v.key = key;
+
+        setVolumeInsideBindings(o);
+        v.srb->updateResources();
+        if (!updates) updates = rhi()->nextResourceUpdateBatch();
+        const quint32 zero[4] = { 0u, 0u, 0u, 0u };
+        updates->uploadStaticBuffer(v.buffer, zero);
+        cb->beginComputePass(updates);
+        updates = nullptr;
+        cb->setComputePipeline(v.pipeline);
+        const QRhiCommandBuffer::DynamicOffset dyn(0, 0);
+        cb->setShaderResources(v.srb, 1, &dyn);
+        cb->dispatch((24 * kOpenProbeNodes * kOpenProbeNodes + 63) / 64, 1, 1);
+        cb->endComputePass();
+
+        // La risposta arriva dentro un fotogramma successivo e si prende fuori
+        // da render, in coda; finche' non arriva vale quella di prima.
+        QRhiResourceUpdateBatch *rb = rhi()->nextResourceUpdateBatch();
+        v.result = {};
+        const int gen = v.gen;
+        const bool shell = u.renderMode == 1;
+        v.result.completed = [this, keep = o.volumeInside, gen, shell] {
+            QMetaObject::invokeMethod(this, [this, keep, gen, shell] {
+                keep->result.completed = nullptr;
+                keep->reading = false;
+                if (gen != keep->gen || size_t(keep->result.data.size()) < sizeof(quint32)) {
+                    keep->key.clear();   // un altro campo nel frattempo: si richiede
+                    update();
+                    return;
+                }
+                quint32 open = 0;
+                std::memcpy(&open, keep->result.data.constData(), sizeof(open));
+                const Inside::State state = !(open & 1u) ? Inside::Closed
+                                          : shell && !(open & 2u) ? Inside::ClosedInverted : Inside::Open;
+                if (state != Inside::Open) keep->wasClosed = true;
+                if (state == keep->state) return;
+                keep->state = state;
+                update();
+                emit objectVolumeInsideChanged();
+            }, Qt::QueuedConnection);
+        };
+        rb->readBackBuffer(v.buffer, 0, sizeof(quint32), &v.result);
+        cb->resourceUpdate(rb);
+        v.reading = true;
+        update();
+    }
+    return updates;
+}
+
+void GLWidget::setVolumeInsideBindings(SurfaceObject &o)
+{
+    using B = QRhiShaderResourceBinding;
+    QRhiTexture *tex = o.surfaceTexture ? o.surfaceTexture : m_dummyTexture;
+    o.volumeInside->srb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
+                                       B::sampledTexture(1, B::ComputeStage, tex, m_sampler),
+                                       B::bufferLoadStore(kObjBindRange, B::ComputeStage, o.volumeInside->buffer) });
 }

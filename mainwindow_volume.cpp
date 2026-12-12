@@ -119,8 +119,8 @@ void MainWindow::setupVolumeControls()
         "The volume: glowing gas and dust. With the Environment selected it fills the space of an R³, H³ or S³ "
         "scene, and the objects sit inside it: the gas between the camera and an object veils it. In H³ and S³ it "
         "shows from inside and, in the views from outside, inside the model. With an object selected the gas fills "
-        "only the inside of that object and moves with it (ray marching objects of an R³ scene); an opaque object "
-        "hides it, so make it transparent or fly inside. Its texture comes from Library > Textures > Volumes: "
+        "only the inside of that object and moves with it (closed ray marching surfaces of an R³ scene); an opaque "
+        "object hides it, so make it transparent or fly inside. Its texture comes from Library > Textures > Volumes: "
         "picking one there selects Volume by itself, and another kind of texture goes back to the target you had. "
         "The colours, the Texture checkbox and the Script dock act on it."));
     ui->horizontalLayoutBackgroundTarget->addWidget(m_radioVolume);
@@ -212,6 +212,9 @@ void MainWindow::setupVolumeControls()
         m_volumeQualityLabel->setText(QString::number(v));
     });
     refreshVolumeControls();
+    // Una superficie di ray marching che si apre o si chiude (costanti, cubo di
+    // taglio, pieno o guscio, tempo): il radio segue.
+    connect(ui->glWidget, &GLWidget::objectVolumeInsideChanged, this, &MainWindow::refreshVolumeTargetAvailability);
 }
 
 void MainWindow::refreshVolumeControls()

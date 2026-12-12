@@ -2328,6 +2328,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("volume-inside-audit")) {
+        runVolumeInsideAudit();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("scene-volume")) {
         runSceneVolumeScenarios();
         finish();

@@ -205,18 +205,6 @@ bool constantField(const QString &equation)
     static const QRegularExpression number(QStringLiteral(R"(^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$)"));
     return s.isEmpty() || number.match(s).hasMatch();
 }
-// Il tempo: t (iTime diventa t, createImplicitFragmentShader).
-bool fieldReadsTime(const QString &code)
-{
-    static const QRegularExpression re(QStringLiteral(R"(\b(t|iTime|u_time)\b)"));
-    return re.match(code).hasMatch();
-}
-// La texture della superficie (i rilievi).
-bool fieldReadsTexture(const QString &code)
-{
-    static const QRegularExpression re(QStringLiteral(R"(\b(tex|iChannel0|texture|textureLod|texelFetch)\b)"));
-    return re.match(code).hasMatch();
-}
 
 
 // La lettura e' arrivata: i nodi nelle parti del collider.
@@ -277,6 +265,26 @@ void finishProbe(DriveProbe &p, int serial)
     ++p.arrived;
 }
 } // namespace
+
+QString GLWidget::implicitUserCode(const SurfaceObject &o)
+{
+    if (o.engine && o.engine->isScriptModeActive()) return o.engine->getScriptCodeGLSL();
+    return o.implicitUsesCrossSection ? o.eqCrossSectionF : o.eqImplicitF;
+}
+
+// Il tempo: t (iTime diventa t, createImplicitFragmentShader).
+bool GLWidget::implicitCodeReadsTime(const QString &code)
+{
+    static const QRegularExpression re(QStringLiteral(R"(\b(t|iTime|u_time)\b)"));
+    return re.match(code).hasMatch();
+}
+
+// La texture della superficie (i rilievi).
+bool GLWidget::implicitCodeReadsTexture(const QString &code)
+{
+    static const QRegularExpression re(QStringLiteral(R"(\b(tex|iChannel0|texture|textureLod|texelFetch)\b)"));
+    return re.match(code).hasMatch();
+}
 
 bool GLWidget::driveCollisionsAvailable() const
 {
@@ -583,11 +591,10 @@ QRhiResourceUpdateBatch *GLWidget::runDriveFieldProbe(SurfaceObject &o, QRhiComm
         // degli orologi), e tempo e orologio della texture fanno rileggere
         // solo se il codice li usa.
         const bool script = o.engine && o.engine->isScriptModeActive();
-        const QString code = script ? o.engine->getScriptCodeGLSL()
-                                    : (o.implicitUsesCrossSection ? o.eqCrossSectionF : o.eqImplicitF);
+        const QString code = implicitUserCode(o);
         probe.fieldEmpty = !script && constantField(code);
-        probe.fieldUsesTime = fieldReadsTime(code);
-        probe.fieldUsesTexture = fieldReadsTexture(code);
+        probe.fieldUsesTime = implicitCodeReadsTime(code);
+        probe.fieldUsesTexture = implicitCodeReadsTexture(code);
     }
     if (probe.failed || probe.fieldEmpty) return resourceUpdates;
     if (probe.reading) {

@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QDir>
+#include <QDirIterator>
 #include <cmath>
 
 void ScenarioTest::runSceneVolumeScenarios()
@@ -725,6 +726,7 @@ void ScenarioTest::runSceneVolumeScenarios()
     }
 
     runObjectVolumeScenarios();
+    runObjectVolumeOpenScenarios();
 
     // NEW: il volume se ne va.
     newScene();
@@ -1144,4 +1146,193 @@ void ScenarioTest::runObjectVolumeScenarios()
     gl->setVolumeEnabled(false);
     gl->setObjectVolumeEnabled(1, false);
     gl->setAlpha(1.0f);
+}
+
+// SUPERFICI APERTE E CHIUSE (segnalato dall'utente, 2026-12-12): il gas riempie
+// solo una superficie chiusa. Aperta: senza fine (gyroid, tubo), o a guscio e
+// tagliata dal cubo; nel pieno il taglio ha il coperchio, e chiude. Con un meno
+// davanti all'equazione (Chain) l'interno e' la parte positiva.
+void ScenarioTest::runObjectVolumeOpenScenarios()
+{
+    using Inside = SurfaceObject::VolumeInside;
+    Ui::MainWindow *ui = m_mw->ui;
+    GLWidget *gl = ui->glWidget;
+    m_lines.append(QStringLiteral("-- il volume dentro un oggetto: superfici aperte e chiuse --"));
+    const auto shot = [&](const QString &file) {
+        wait(250);
+        const QImage img = gl->grabFramebuffer();
+        img.save(m_outDir + QLatin1Char('/') + file);
+        return img;
+    };
+    // I punti che cambiano, sulla superficie e sullo sfondo della prima immagine.
+    const auto changes = [](const QImage &off, const QImage &on, int *onSurface, int *onBackground) {
+        *onSurface = *onBackground = 0;
+        const QColor bg = off.pixelColor(4, 4);
+        for (int y = 0; y < off.height(); y += 3)
+            for (int x = 0; x < off.width(); x += 3) {
+                const QColor p = off.pixelColor(x, y), q = on.pixelColor(x, y);
+                if (std::abs(p.red() - q.red()) + std::abs(p.green() - q.green()) + std::abs(p.blue() - q.blue()) < 12) continue;
+                ++(p == bg ? *onBackground : *onSurface);
+            }
+    };
+    const auto still = [&] {
+        gl->setObjectPosition(QVector3D());
+        gl->setNutationSpeed(0.0f);
+        gl->setPrecessionSpeed(0.0f);
+        gl->setSpinSpeed(0.0f);
+        if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+    };
+    const QString gas = QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.6, 0.0, 0.3); }\n");
+
+    // IL GIUDIZIO, su superfici della Library e su equazioni scritte qui.
+    struct Case { const char *file; int shell; int solid; };
+    for (const Case &c : { Case{ "Torus", Inside::Closed, Inside::Closed },
+                           Case{ "Gyroid", Inside::Open, Inside::Closed },
+                           Case{ "Monkey Saddle", Inside::Open, Inside::Closed },
+                           Case{ "Chain", Inside::ClosedInverted, Inside::Open } }) {
+        if (!buildScene(false, { QStringLiteral("surfaces/Implicit/3D/%1.json").arg(QLatin1String(c.file)) })) return;
+        m_mw->selectSceneObjectFromUi(1);
+        still();
+        m_mw->applyImplicitShellMode(true);
+        const int shell = volumeInsideOf(1);
+        const bool shellRadio = m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget);
+        m_mw->applyImplicitShellMode(false);
+        const int solid = volumeInsideOf(1);
+        const bool solidRadio = m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget);
+        check(shell == c.shell && solid == c.solid && shellRadio == (c.shell != Inside::Open)
+                  && solidRadio == (c.solid != Inside::Open),
+              QStringLiteral("%1: a guscio %2, piena %3 (1 chiusa, 2 chiusa col segno rovesciato, 3 aperta); il radio "
+                             "Volume c'e' quando e' chiusa (%4 %5)")
+                  .arg(QLatin1String(c.file)).arg(shell).arg(solid).arg(shellRadio).arg(solidRadio));
+    }
+
+    // IL SEGNO ROVESCIATO, trasparente: il gas sta nella superficie, non attorno.
+    if (!buildScene(false, { QStringLiteral("surfaces/Implicit/3D/Filament Cube.json") })) return;
+    m_mw->selectSceneObjectFromUi(1);
+    still();
+    m_mw->applyImplicitShellMode(true);
+    gl->setAlpha(0.3f);
+    gl->setObjectScale(1.0f);
+    gl->setRotationQuat(QQuaternion::fromAxisAndAngle(1.0f, 0.4f, 0.0f, 35.0f));
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.5f));
+    gl->setCameraYaw(0.0f);
+    gl->setCameraPitch(0.0f);
+    gl->setCameraRoll(0.0f);
+    const int cube = volumeInsideOf(1);
+    gl->setObjectVolumeCode(1, gas);
+    gl->setObjectVolumeEnabled(1, false);
+    const QImage cubeOff = shot(QStringLiteral("object-volume-inverted-off.png"));
+    gl->setObjectVolumeEnabled(1, true);
+    const QImage cubeOn = shot(QStringLiteral("object-volume-inverted-on.png"));
+    int surface = 0, background = 0;
+    changes(cubeOff, cubeOn, &surface, &background);
+    check(cube == Inside::ClosedInverted && surface > 500 && background == 0,
+          QStringLiteral("Filament Cube, un meno davanti all'equazione: il gas nei suoi fili (%1 punti), niente sullo "
+                         "sfondo (%2)").arg(surface).arg(background));
+
+    // EQUAZIONI: un tubo sottile senza fine (fra un nodo e l'altro della sonda,
+    // lontano), una sfera grande, un toro ai bordi della portata.
+    if (!buildScene(false, { QStringLiteral("surfaces/Implicit/3D/Sphere.json") })) return;
+    m_mw->selectSceneObjectFromUi(1);
+    still();
+    m_mw->applyImplicitShellMode(true);
+    struct Field { const char *eq; int want; };
+    for (const Field &f : { Field{ "x*x + y*y - 0.0025", Inside::Open },
+                            Field{ "-(x*x + z*z - 0.0025)", Inside::Open },
+                            Field{ "(x - y)*(x - y) + z*z - 0.01", Inside::Open },
+                            Field{ "x*x + y*y - z", Inside::Open },
+                            Field{ "x*x + y*y + z*z - 900.0", Inside::Closed },
+                            Field{ "0.0001*(x*x + y*y + z*z - 0.0025)", Inside::Closed },
+                            Field{ "1.0 - x*x - y*y - z*z", Inside::ClosedInverted } }) {
+        gl->setImplicitEquation(QLatin1String(f.eq));
+        const int got = volumeInsideOf(1);
+        check(got == f.want && !gl->objectAt(1)->volumeInside->failed,
+              QStringLiteral("%1 = 0: %2 (atteso %3)").arg(QLatin1String(f.eq)).arg(got).arg(f.want));
+    }
+
+    // APERTA COL VOLUME GIA' ACCESO: l'immagine e' quella senza volume.
+    gl->setImplicitEquation(QStringLiteral("x*x + y*y - 0.25"));
+    volumeInsideOf(1);
+    gl->setAlpha(0.3f);
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+    gl->setCameraYaw(0.0f);
+    gl->setCameraPitch(0.0f);
+    gl->setRotationQuat(QQuaternion::fromAxisAndAngle(1.0f, 0.0f, 0.0f, 60.0f));
+    gl->setObjectVolumeCode(1, gas);
+    gl->setObjectVolumeEnabled(1, false);
+    const QImage tubeOff = shot(QStringLiteral("object-volume-open-off.png"));
+    gl->setObjectVolumeEnabled(1, true);
+    const QImage tubeOn = shot(QStringLiteral("object-volume-open-on.png"));
+    changes(tubeOff, tubeOn, &surface, &background);
+    check(surface == 0 && background == 0 && !gl->objectVolumeShown(1),
+          QStringLiteral("cilindro senza fine col volume acceso: nessun gas (%1 punti cambiati)").arg(surface + background));
+
+    // UNA TEXTURE VOLUMES della Library su una superficie aperta: rifiutata, e
+    // l'avviso dice perche'.
+    QString nebulaFile;
+    for (const LibraryItem &it : m_mw->m_libraryManager.m_textures)
+        if (it.isVolume && it.name == QLatin1String("Nebula")) nebulaFile = it.filePath;
+    if (!nebulaFile.isEmpty()) {
+        gl->setObjectVolumeEnabled(1, false);
+        m_lastPopup.clear();
+        selectTexture(QDir::fromNativeSeparators(nebulaFile).section(QLatin1Char('/'), -3));
+        wait(300);
+        check(m_lastPopup.contains(QLatin1String("This surface is open")) && !m_mw->editingVolume()
+                  && !gl->m_objects[1]->volume.enabled,
+              QStringLiteral("Nebula dalla Library su una superficie aperta: rifiutata, e l'avviso lo dice (%1)")
+                  .arg(m_lastPopup.simplified()));
+    }
+
+    // CHE SI APRE E SI CHIUDE COL TEMPO: il radio resta, il gas segue.
+    gl->setImplicitEquation(QStringLiteral("x*x + y*y + cos(3.0*t)*z*z - 1.0"));
+    gl->setSurfaceAnimating(true);
+    bool open = false, closed = false, radioLost = false;
+    for (int k = 0; k < 80 && !(open && closed && k > 50); ++k) {
+        wait(50);
+        const int state = int(gl->objectAt(1)->volumeInside->state);
+        closed = closed || state == Inside::Closed;
+        if (state == Inside::Open) open = true;
+        if (closed && !m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget)) radioLost = true;
+    }
+    check(open && closed && !radioLost,
+          QStringLiteral("sfera che diventa iperboloide: si apre e si chiude (%1 %2), il radio Volume resta (%3)")
+              .arg(open).arg(closed).arg(!radioLost));
+}
+
+// La risposta della sonda sull'oggetto (SurfaceObject::VolumeInside::State),
+// quando non ce n'e' una in arrivo.
+int ScenarioTest::volumeInsideOf(int index)
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    for (int k = 0; k < 40; ++k) {
+        wait(50);
+        const SurfaceObject *o = gl->objectAt(index);
+        if (k > 2 && o && o->volumeInside && !o->volumeInside->reading) break;
+    }
+    const SurfaceObject *o = gl->objectAt(index);
+    return o && o->volumeInside ? int(o->volumeInside->state) : 0;
+}
+
+void ScenarioTest::runVolumeInsideAudit()
+{
+    static const char *kState[4] = { "?", "chiusa", "chiusa (segno -)", "APERTA" };
+    QDirIterator it(m_root + QStringLiteral("/surfaces/Implicit"), { QStringLiteral("*.json") }, QDir::Files,
+                    QDirIterator::Subdirectories);
+    QStringList files;
+    while (it.hasNext()) files << QDir(m_root).relativeFilePath(it.next());
+    files.sort();
+    GLWidget *gl = m_mw->ui->glWidget;
+    for (const QString &rel : std::as_const(files)) {
+        if (!buildScene(false, { rel })) continue;
+        m_mw->selectSceneObjectFromUi(1);
+        const bool shell = gl->objectAt(1)->renderMode == 1;
+        const QString now = QString::fromLatin1(kState[volumeInsideOf(1)]);
+        gl->grabFramebuffer().scaledToWidth(640, Qt::SmoothTransformation)
+            .save(m_outDir + QStringLiteral("/inside-") + QFileInfo(rel).completeBaseName() + QStringLiteral(".png"));
+        m_mw->applyImplicitShellMode(!shell);
+        const QString other = QString::fromLatin1(kState[volumeInsideOf(1)]);
+        m_lines.append(QStringLiteral("GIUDIZIO %1 | guscio %2 | pieno %3%4")
+                           .arg(rel.mid(18), -52).arg(shell ? now : other).arg(shell ? other : now)
+                           .arg(gl->objectAt(1)->volumeInside->failed ? QStringLiteral(" | NON COMPILA") : QString()));
+    }
 }

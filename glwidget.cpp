@@ -2585,6 +2585,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
 
     // IL VOLUME DELLA SCENA (glwidget_volume.cpp): la griglia del gas, e il
     // main pass nel render target con la profondita' leggibile.
+    if (!m_isFlatView) resourceUpdates = runVolumeInsideProbes(cb, resourceUpdates, objectUbos);
     const bool volumePass = !m_isFlatView && renderVolumeGrid(cb, outputSize, resourceUpdates, objectUbos);
 
     // --- RENDER PASS ---
@@ -2733,6 +2734,7 @@ void GLWidget::releaseObjectResources(SurfaceObject &o)
     releaseSharedEdgePipeline(o);
     releaseDriveProbe(o);
     releaseObjectVolume(o);
+    releaseVolumeInside(o);
     if (o.sharedEdgeTex) {
         o.sharedEdgeTex->destroy();
         delete o.sharedEdgeTex;

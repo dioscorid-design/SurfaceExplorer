@@ -472,6 +472,29 @@ struct SurfaceObject
     };
     Volume volume;
 
+    // IL DENTRO DI UN'IMPLICITA E' CHIUSO? (GLWidget::runVolumeInsideProbe). In
+    // un puntatore condiviso: la lettura asincrona lo tiene vivo anche se
+    // l'oggetto sparisce prima che arrivi.
+    struct VolumeInside {
+        // ClosedInverted: l'interno e' la parte POSITIVA del campo (un meno
+        // davanti all'equazione: Chain, Filament Cube).
+        enum State { Unknown, Closed, ClosedInverted, Open };
+        State state = Unknown;         // l'ultima risposta: vale finche' non arriva la prossima
+        bool wasClosed = false;        // con questa equazione si e' gia' vista chiusa
+        bool closed() const { return state == Closed || state == ClosedInverted; }
+        int gen = -1;                  // la pipeline del marcher da cui nasce (implicitPipelineGen)
+        bool failed = false;           // non compila: il dentro si prende per chiuso
+        bool reading = false;
+        bool usesTime = false;         // cosa legge il campo (GLWidget::implicitCodeReads*)
+        bool usesTexture = false;
+        QByteArray key;                // gli ingressi dell'ultima risposta chiesta
+        QRhiBuffer *buffer = nullptr;
+        QRhiShaderResourceBindings *srb = nullptr;
+        QRhiComputePipeline *pipeline = nullptr;
+        QRhiReadbackResult result;
+    };
+    std::shared_ptr<VolumeInside> volumeInside;
+
     // ==========================================================
     // BORDO: SONDA (vedi GLWidget::borderAvailability)
     // ==========================================================
