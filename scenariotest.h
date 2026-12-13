@@ -359,6 +359,7 @@ private:
     void runObjectVolumeScenarios();
     // Due oggetti col loro volume nel gas della scena: uno dentro l'altro, dietro, infilati.
     void runObjectVolumePairScenarios();
+    void volumeZoomChecks();   // il tasto 3D Texture, sul volume del selezionato
     // Cio' che era fermo al Save di una scena resta fermo al load
     // (scenariotest_drive.cpp): --scenario-only scene-stopped.
     void runSceneStoppedScenarios();

@@ -197,6 +197,18 @@ void MainWindow::setupVolumeControls()
         }
         m_volumeScaleLabel->setText(twoDecimals(m_scene.volume.scale));
     });
+    // LO ZOOM COI GESTI (tasto 3D Texture del dock Script): la Scale esatta, non a
+    // passi del cursore, che la mostra; gli stessi limiti.
+    connect(ui->glWidget, &GLWidget::volumeZoomRequested, this, [this](float factor) {
+        if (!editingVolume()) return;
+        m_scene.volume.scale = std::clamp(m_scene.volume.scale * factor, tenfoldFromSlider(0),
+                                          tenfoldFromSlider(kLogSliderMax));
+        GLWidget *gl = ui->glWidget;
+        const int k = gl->selectedObject();
+        if (k == 0) gl->setVolumeScale(m_scene.volume.scale);
+        else gl->setObjectVolumeScale(k, m_scene.volume.scale);
+        refreshVolumeControls();
+    });
     connect(m_volumeReachSlider, &QSlider::valueChanged, this, [this](int v) {
         m_scene.volumeReach = reachFromSlider(v);
         if (ui->glWidget) ui->glWidget->setVolumeReach(m_scene.volumeReach);
@@ -312,6 +324,23 @@ void MainWindow::enterVolumeTarget()
     updateScriptButtonText();
     syncTextureTreeSelection();
     refreshVolumeControls();
+}
+
+// IL GIRO DEGLI OGGETTI (master START e STOP, scena salvata) li seleziona uno
+// alla volta: su uno senza volume il dock lascia il bersaglio Volume, e tornato
+// al selezionato di prima restava su Background o Shape, con lo zoom del volume
+// spento (trovato il 2026-12-13).
+MainWindow::VolumeTarget MainWindow::volumeTarget() const
+{
+    return { editingVolume(), ui->glWidget && ui->glWidget->volumeZoomMode(), m_targetBeforeVolume };
+}
+
+void MainWindow::restoreVolumeTarget(const VolumeTarget &target)
+{
+    if (!target.editing || !volumeTargetAvailable()) return;
+    if (!editingVolume()) m_radioVolume->click();
+    m_targetBeforeVolume = target.before;
+    if (target.zoom && ui->btnFlatPreview->isEnabled()) ui->btnFlatPreview->setChecked(true);
 }
 
 bool MainWindow::volumeWantsClock() const

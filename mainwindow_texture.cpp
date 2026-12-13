@@ -2278,7 +2278,23 @@ void MainWindow::updateFlatPreviewButton() {
     // updateScriptButtonText (~7496) che finisce qui (~12286). Il tasto diceva
     // "2D" mentre la texture era gia' in 2D, e per uscirne serviva premerlo due
     // volte. Stesso giro per il checkbox texture e per i cambi di ambito.
-    if (!ui->btnFlatPreview->isChecked()) {
+    // ACCESO PER UN ALTRO BERSAGLIO (dalla vista 2D al Volume, o dallo zoom del
+    // volume a una texture): si spegne. Lo spegnimento ripassa di qui.
+    if (ui->btnFlatPreview->isChecked() && ui->glWidget
+        && ui->glWidget->volumeZoomMode() != editingVolume()) {
+        ui->btnFlatPreview->setChecked(false);
+        return;
+    }
+    if (editingVolume()) {
+        const bool onObject = ui->glWidget && ui->glWidget->selectedObject() > 0;
+        ui->btnFlatPreview->setText(!ui->btnFlatPreview->isChecked() ? QStringLiteral("3D Texture")
+                                    : onObject ? QStringLiteral("3D Shape") : QStringLiteral("3D Scene"));
+        ui->btnFlatPreview->setToolTip(QStringLiteral(
+            "When on, the mouse wheel and the pinch zoom the volume (its Scale) instead of the view."));
+    } else {
+        ui->btnFlatPreview->setToolTip(QString());
+    }
+    if (!ui->btnFlatPreview->isChecked() && !editingVolume()) {
         if (bgMode) {
             ui->btnFlatPreview->setText("2D Background");
         } else if (editingBorder()) {
@@ -2313,8 +2329,9 @@ void MainWindow::updateFlatPreviewButton() {
     // La texture deve essere attiva (isTexActive)
     // Se è Background va bene tutto, se è Superficie DEVE essere Parametrica (isParametric)
     bool canBeEnabled = isTextureScriptMode && isTexActive && (bgMode || isParametric);
-    // Il volume e' nello spazio, non su un rettangolo: niente vista 2D.
-    if (editingVolume()) canBeEnabled = false;
+    // Il volume e' nello spazio, non su un rettangolo: niente vista 2D, il tasto
+    // ne accende lo zoom, se il volume c'e'.
+    if (editingVolume()) canBeEnabled = isTextureScriptMode && m_scene.volume.enabled;
 
     ui->btnFlatPreview->setEnabled(canBeEnabled);
 

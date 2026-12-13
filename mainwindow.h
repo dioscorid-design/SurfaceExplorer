@@ -2046,6 +2046,10 @@ private:
     bool retargetForTexture(const LibraryItem &data);
     QAbstractButton *radioForTarget(EditTarget target) const;
     EditTarget m_targetBeforeVolume = EditTarget::Surface;
+    // Il bersaglio Volume (e il suo zoom) attraverso un giro degli oggetti.
+    struct VolumeTarget { bool editing; bool zoom; EditTarget before; };
+    VolumeTarget volumeTarget() const;
+    void restoreVolumeTarget(const VolumeTarget &target);
 
     SceneState m_scene;
 

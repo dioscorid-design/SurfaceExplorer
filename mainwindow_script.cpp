@@ -20,6 +20,15 @@ void MainWindow::setupScriptDock()
     ui->btnFlatPreview->setEnabled(false);
 
     connect(ui->btnFlatPreview, &QPushButton::toggled, this, [this](bool checked){
+        // COL BERSAGLIO VOLUME il tasto e' 3D Texture: la scena resta a schermo, e
+        // rotella e pinch ingrandiscono il gas (GLWidget::setVolumeZoomMode).
+        const bool volumeZoom = checked && editingVolume();
+        const bool wasVolumeZoom = ui->glWidget->volumeZoomMode();
+        ui->glWidget->setVolumeZoomMode(volumeZoom);
+        if (volumeZoom || (!checked && wasVolumeZoom)) {
+            updateFlatPreviewButton();
+            return;
+        }
         if (checked) {
             ui->btnFlatPreview->setText("3D Shape");
             ui->alphaSlider->setEnabled(false); // Blocchiamo solo la trasparenza

@@ -10,6 +10,10 @@
 #include "presetserializer.h"
 
 #include <QElapsedTimer>
+#include <QTouchEvent>
+#include <QWheelEvent>
+#include <QWindow>
+#include <QtGui/private/qeventpoint_p.h>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
@@ -240,7 +244,18 @@ void ScenarioTest::runSceneVolumeScenarios()
     m_mw->m_btnStart->click();
     wait(200);
     check(gl->isVolumeAnimating(), QStringLiteral("master START: il volume riparte"));
+    check(m_mw->editingVolume() && radio->isChecked() && ui->btnFlatPreview->isEnabled(),
+          QStringLiteral("dopo STOP e START del master il bersaglio resta il Volume"));
+    ui->btnFlatPreview->click();
+    m_mw->performMasterStop();
+    m_mw->m_btnStart->click();
+    wait(200);
+    check(gl->volumeZoomMode() && ui->btnFlatPreview->isChecked() && gl->isVolumeAnimating(),
+          QStringLiteral("e lo zoom del volume resta acceso"));
+    ui->btnFlatPreview->click();
     shot(QStringLiteral("scene-volume-script.png"));
+
+    volumeZoomChecks();
 
     // UNA TEXTURE NON VOLUME col bersaglio Volume (richiesta dell'utente,
     // 2026-12-06): il bersaglio torna quello di prima del Volume, e la
@@ -864,6 +879,8 @@ void ScenarioTest::runObjectVolumeScenarios()
               QStringLiteral("selezione: l'ambiente mostra il suo volume, spento, con Reach (%1); la sfera di nuovo il "
                              "suo, acceso e animato (%2)").arg(envView).arg(sphereView));
 
+        volumeZoomChecks();
+
         // Save della scena: il volume nel record della sfera, senza Reach; nessuno nell'ambiente.
         PresetSerializer::MotionRunState run;
         const QJsonObject scene = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Object Volume"), run, false);
@@ -1229,6 +1246,97 @@ void ScenarioTest::runObjectVolumeScenarios()
     gl->setVolumeEnabled(false);
     gl->setObjectVolumeEnabled(1, false);
     gl->setAlpha(1.0f);
+}
+
+// LO ZOOM DEL VOLUME COI GESTI (tasto 3D Texture del dock Script; chiesto
+// dall'utente, 2026-12-13), sul volume acceso del selezionato, col dock Script
+// sulla texture: rotella e pinch cambiano la Scale, non la vista ne' l'oggetto;
+// spento o cambiato bersaglio, la rotella torna della vista.
+void ScenarioTest::volumeZoomChecks()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    Ui::MainWindow *ui = m_mw->ui;
+    const int k = gl->selectedObject();
+    const QString who = k == 0 ? QStringLiteral("ambiente") : QStringLiteral("oggetto");
+    const auto engineScale = [&] { return k == 0 ? gl->volumeScale() : gl->m_objects[size_t(k)]->volume.scale; };
+    const auto wheel = [&](int delta) {
+        const QPointF at(gl->width() / 2.0, gl->height() / 2.0);
+        QWheelEvent e(at, gl->mapToGlobal(at), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                      Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(gl, &e);
+        wait(60);
+    };
+    const auto pinch = [&](double from, double to) {
+        const QPointF c(gl->width() / 2.0, gl->height() / 2.0);
+        const auto send = [&](QEvent::Type type, QEventPoint::State state, double half) {
+            // Il punto medio si sposta anche: non deve trascinare niente.
+            const QPointF drift(half, 0.3 * half);
+            const QPointF a = c + drift - QPointF(half, 0.0), b = c + drift + QPointF(half, 0.0);
+            QEventPoint pa(1, state, a, gl->mapToGlobal(a)), pb(2, state, b, gl->mapToGlobal(b));
+            QMutableEventPoint::setPosition(pa, a);   // il costruttore non scrive position()
+            QMutableEventPoint::setPosition(pb, b);
+            QTouchEvent te(type, nullptr, Qt::NoModifier, { pa, pb });
+            QCoreApplication::sendEvent(gl, &te);
+        };
+        send(QEvent::TouchBegin, QEventPoint::Pressed, from / 2.0);
+        send(QEvent::TouchUpdate, QEventPoint::Updated, to / 2.0);
+        send(QEvent::TouchEnd, QEventPoint::Released, to / 2.0);
+        wait(60);
+    };
+    QPushButton *button = ui->btnFlatPreview;
+    const float scale = m_mw->m_scene.volume.scale;
+    check(button->isEnabled() && !button->isChecked() && button->text() == QLatin1String("3D Texture")
+              && !gl->volumeZoomMode(),
+          QStringLiteral("%1, bersaglio Volume: il tasto dice 3D Texture, acceso e non premuto (\"%2\")").arg(who, button->text()));
+    const QMatrix4x4 view = gl->m_view;
+    const QVector3D camera = gl->m_cameraPos;
+    const float size = gl->objectScaleAt(k);
+    const QVector3D place = gl->m_objects[size_t(k)]->position;
+    button->click();
+    wait(100);
+    wheel(120);
+    wheel(120);
+    const float in = engineScale();
+    const QString label = m_mw->m_volumeScaleLabel->text();
+    wheel(-120);
+    wheel(-120);
+    const float back = engineScale();
+    pinch(200.0, 300.0);
+    const float pinched = engineScale();
+    check(gl->volumeZoomMode() && !gl->isFlatView() && button->text() == (k == 0 ? QLatin1String("3D Scene") : QLatin1String("3D Shape"))
+              && std::abs(in / scale - 1.3225f) < 1e-3f && std::abs(back / scale - 1.0f) < 1e-3f
+              && std::abs(pinched / scale - 1.5f) < 0.02f && label == QString::number(double(in), 'f', 2)
+              && std::abs(m_mw->m_scene.volume.scale - pinched) < 1e-6f,
+          QStringLiteral("%1, 3D Texture premuto: due scatti di rotella Scale %2 -> %3, indietro %4, pinch da 200 a 300 "
+                         "pixel %5; il dock la segue (%6)").arg(who).arg(scale).arg(in).arg(back).arg(pinched).arg(label));
+    const bool still = qFuzzyCompare(gl->m_view, view) && gl->m_cameraPos == camera && gl->objectScaleAt(k) == size
+                       && gl->m_objects[size_t(k)]->position == place;
+    for (int i = 0; i < 40; ++i) gl->requestVolumeZoom(1.3f);
+    const float top = engineScale();
+    for (int i = 0; i < 40; ++i) gl->requestVolumeZoom(0.7f);
+    const float bottom = engineScale();
+    check(still && std::abs(top - 10.0f) < 1e-3f && std::abs(bottom - 0.1f) < 1e-4f,
+          QStringLiteral("%1: camera e oggetto fermi, e la Scale resta fra %2 e %3").arg(who).arg(bottom).arg(top));
+    m_mw->m_volumeScaleSlider->setValue(0);   // gia' li': lo riporta il motore
+    gl->requestVolumeZoom(scale / engineScale());
+    wait(60);
+    // Un altro bersaglio lo spegne; di nuovo il Volume, la rotella e' della vista.
+    QRadioButton *other = k == 0 ? ui->radioBackground : ui->radioSurface;
+    other->click();
+    wait(100);
+    const bool off = !button->isChecked() && !gl->volumeZoomMode() && !gl->isFlatView()
+                     && button->text().startsWith(QLatin1String("2D"));
+    m_mw->m_radioVolume->click();
+    wait(100);
+    const float before = engineScale();
+    wheel(120);
+    const bool viewMoved = gl->m_cameraPos != camera || gl->objectScaleAt(k) != size;
+    check(off && button->text() == QLatin1String("3D Texture") && !button->isChecked() && viewMoved
+              && engineScale() == before && std::abs(before / scale - 1.0f) < 1e-3f,
+          QStringLiteral("%1: cambiato bersaglio il tasto si spegne e torna 2D, e la rotella e' di nuovo della vista").arg(who));
+    gl->setCameraPos(camera);
+    if (k > 0) gl->setObjectScaleAt(k, size);
+    wait(60);
 }
 
 // DUE OGGETTI VUOTI (Density a 0) in un gas della scena uniforme che solo

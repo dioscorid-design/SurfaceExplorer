@@ -1417,12 +1417,14 @@ void MainWindow::markWholeSceneClean()
 {
     GLWidget *gl = ui->glWidget;
     const int selected = gl->selectedObject();
+    const VolumeTarget target = volumeTarget();
     for (int k = 0; k < gl->objectCount(); ++k) {
         if (k == selected) continue;
         selectSceneObject(k);
         markSceneClean();
     }
     selectSceneObject(selected);
+    restoreVolumeTarget(target);
     markSceneClean();
     for (ObjectSession &s : m_objectSessions) s.dirtyAtClose = false;
     m_sceneObjectsChanged = false;

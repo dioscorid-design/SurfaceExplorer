@@ -105,12 +105,14 @@ void MainWindow::forEachOtherObject(const std::function<void()> &fn)
     GLWidget *gl = ui->glWidget;
     if (!gl || gl->objectCount() <= 1) return;
     const int selected = gl->selectedObject();
+    const VolumeTarget target = volumeTarget();
     for (int k = 0; k < gl->objectCount(); ++k) {
         if (k == selected) continue;
         selectSceneObject(k);
         fn();
     }
     selectSceneObject(selected);
+    restoreVolumeTarget(target);
 }
 
 MainWindow::SceneMasterState MainWindow::sceneMasterState() const

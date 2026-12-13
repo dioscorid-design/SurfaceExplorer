@@ -361,11 +361,17 @@ bool InputHandler::handleTouch(QEvent* e)
         // Il gesto del destro (dragView): anche lo SPOSTAMENTO DELLA
         // TRAIETTORIA, alle condizioni del mouse (richiesta dell'utente,
         // 2026-11-26), che viene prima dell'oggetto e della scena.
-        if (!moved.isNull() && dragView(false, true, float(moved.x()), float(moved.y()), false, false))
+        // Non con lo zoom del volume: le dita che lo ingrandiscono non sono mai
+        // simmetriche, e l'oggetto o la scena scivolavano via.
+        if (!moved.isNull() && !m_glWidget->volumeZoomMode()
+            && dragView(false, true, float(moved.x()), float(moved.y()), false, false))
             m_touchMovedView = true;
 
         if (std::abs(deltaDist) > 0.5f) {
-            if (m_glWidget->isFlatView()) {
+            if (m_glWidget->volumeZoomMode()) {
+                // Il volume, come la texture in 2D; a chiederlo e' la scena a sporcarsi.
+                m_glWidget->requestVolumeZoom(1.0f + deltaDist * 0.005f);
+            } else if (m_glWidget->isFlatView()) {
                 // Modalità 2D: ZOOM fluido
                 float currentZoom = m_glWidget->getFlatZoom();
                 // Moltiplicatore per rendere lo zoom scalare (es. 0.005 è la sensibilità)
@@ -402,8 +408,9 @@ bool InputHandler::handleWheel(QWheelEvent* event)
     // La guida: la rotella e' l'acceleratore (uno scatto = 120). Non e' uno
     // zoom: la vista mossa la segnala la guida (CameraDrive::userDrove). La
     // coda d'inerzia del trackpad (ScrollMomentum, dopo aver alzato le dita)
-    // non conta: continuava ad accelerare da sola.
-    if (DriveControls* c = driveControls()) {
+    // non conta: continuava ad accelerare da sola. Con lo zoom del volume acceso
+    // (wheelView) la rotella e' sua: l'acceleratore resta ai tasti.
+    if (DriveControls* c = m_glWidget->volumeZoomMode() ? nullptr : driveControls()) {
         if (event->phase() != Qt::ScrollMomentum) c->wheelSteps += delta / 120.0f;
         return false;
     }
@@ -414,6 +421,13 @@ bool InputHandler::wheelView(float delta, bool continuous, std::optional<QPointF
 {
     if (delta == 0) return false;
 
+    // IL VOLUME (GLWidget::setVolumeZoomMode): 15% a scatto, in proporzione (il
+    // trackpad ne manda molti piccoli). Non e' la vista che si muove: la scena da
+    // salvare la dice la Scale cambiata.
+    if (m_glWidget->volumeZoomMode()) {
+        m_glWidget->requestVolumeZoom(std::pow(1.15f, delta / 120.0f));
+        return false;
+    }
     // --- GESTIONE ZOOM 2D (TEXTURE) ---
     if (m_glWidget->isFlatView()) {
         float currentZoom = m_glWidget->getFlatZoom();

@@ -1522,6 +1522,14 @@ public:
     // dx, dy: pixel del trascinamento; per la rotella dy e' il suo angleDelta.
     void requestPathReshape(PathReshapeGesture gesture, float dx, float dy) { emit pathReshapeRequested(gesture, dx, dy); }
 
+    // LO ZOOM DEL VOLUME (tasto 3D Texture del dock Script; chiesto dall'utente,
+    // 2026-12-13): acceso, rotella, pinch e grilletti del pad cambiano la Scale
+    // del volume del selezionato invece di muovere la camera o l'oggetto. Anche
+    // a path in corsa e durante la guida. Il valore lo tiene MainWindow.
+    void setVolumeZoomMode(bool on) { m_volumeZoomMode = on; }
+    bool volumeZoomMode() const { return m_volumeZoomMode; }
+    void requestVolumeZoom(float factor) { emit volumeZoomRequested(factor); }
+
     // LA GUIDA LIBERA (cameradrive.h). A DRIVE acceso (il cancello, che
     // decide MainWindow) InputHandler scrive i comandi del mouse e dei tasti in
     // `controls`, invece di girare la scena; CameraDrive li legge a ogni passo.
@@ -2397,6 +2405,8 @@ signals:
     // Un gesto del mouse sulla traiettoria del path (PathReshapeGesture, vedi
     // requestPathReshape).
     void pathReshapeRequested(int gesture, float dx, float dy);
+    // Lo zoom del volume (setVolumeZoomMode): la Scale per questo fattore.
+    void volumeZoomRequested(float factor);
     // Il widget ha cambiato misura (finestra ridimensionata, dock aperto o
     // chiuso). MainWindow ricalcola le proporzioni della vista intera
     // (setFullViewAspect); va collegato in coda, a layout dei dock finito.
@@ -2863,6 +2873,7 @@ private:
     // 2D / FLAT VIEW STATE
     // ==========================================================
     bool m_isFlatView = false;
+    bool m_volumeZoomMode = false;
     // true tra beginHiResCapture/endHiResCapture: il color buffer è già fissato
     // alla risoluzione di export, quindi getFrameForVideo NON deve riscalare.
     bool m_hiResCapture = false;
