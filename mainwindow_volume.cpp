@@ -28,6 +28,10 @@ int sliderFromTenfold(float x)
 {
     return std::clamp(qRound(kLogSliderMax / 2 + kLogSliderMax / 2 * std::log10(std::max(x, 1e-3f))), 0, kLogSliderMax);
 }
+// DENSITY ARRIVA A ZERO, all'estremo sinistro: il volume di un oggetto a zero lo
+// tiene vuoto (il gas della scena non ci entra, glwidget_volume.cpp).
+float densityFromSlider(int v) { return v <= 0 ? 0.0f : tenfoldFromSlider(v); }
+int sliderFromDensity(float x) { return x <= 0.0f ? 0 : std::max(1, sliderFromTenfold(x)); }
 constexpr float kReachMin = 2.0f;
 constexpr float kReachMax = 200.0f;
 float reachFromSlider(int v) { return kReachMin * std::pow(kReachMax / kReachMin, float(v) / float(kLogSliderMax)); }
@@ -158,12 +162,13 @@ void MainWindow::setupVolumeControls()
         m_volumeScaleSlider, m_volumeScaleLabel);
     row(QStringLiteral("Reach"),
         QStringLiteral("How far from the camera the gas goes, in scene units, from 2 to 200. Beyond it fades "
-                       "away and the background shows. In S³ at most one turn around the space. It belongs to "
-                       "the scene: the gas inside objects ends there too."),
+                       "away and the background shows. In S³ at most one turn around the space. The gas inside "
+                       "objects does not depend on it."),
         m_volumeReachSlider, m_volumeReachLabel);
     row(QStringLiteral("Density"),
-        QStringLiteral("Thinner or thicker gas, from a tenth to ten times: how much it glows, and how much it "
-                       "veils the objects and the background."),
+        QStringLiteral("Thinner or thicker gas, up to ten times: how much it glows, and how much it veils the "
+                       "objects and the background. At the far left there is none: an object with its own "
+                       "volume is then empty inside, even in the gas of the scene."),
         m_volumeDensitySlider, m_volumeDensityLabel);
     row(QStringLiteral("Quality"),
         QStringLiteral("How fine the gas is computed: higher is sharper and costs more. On phones it starts "
@@ -198,7 +203,7 @@ void MainWindow::setupVolumeControls()
         m_volumeReachLabel->setText(QString::number(double(m_scene.volumeReach), 'f', 1));
     });
     connect(m_volumeDensitySlider, &QSlider::valueChanged, this, [this](int v) {
-        m_scene.volume.density = tenfoldFromSlider(v);
+        m_scene.volume.density = densityFromSlider(v);
         if (GLWidget *gl = ui->glWidget) {
             const int k = gl->selectedObject();
             if (k == 0) gl->setVolumeDensity(m_scene.volume.density);
@@ -226,7 +231,7 @@ void MainWindow::refreshVolumeControls()
                              b4(m_volumeQualitySlider);
         m_volumeScaleSlider->setValue(sliderFromTenfold(m_scene.volume.scale));
         m_volumeReachSlider->setValue(sliderFromReach(m_scene.volumeReach));
-        m_volumeDensitySlider->setValue(sliderFromTenfold(m_scene.volume.density));
+        m_volumeDensitySlider->setValue(sliderFromDensity(m_scene.volume.density));
         m_volumeQualitySlider->setValue(quality);
     }
     m_volumeScaleLabel->setText(twoDecimals(m_scene.volume.scale));

@@ -2609,13 +2609,26 @@ private:
         QRhiTexture *objMedium = nullptr;
         QRhiTexture *objRangeTex = nullptr;
         QSize objMediumSize;
+        // IL GAS DELLA SCENA FUORI DAGLI OGGETTI COL LORO (kHolesFunc): la lista
+        // dei tratti interni di ogni pixel e i programmi che la saltano.
+        // holed: in questo fotogramma.
+        bool holed = false;
+        QRhiTexture *holes = nullptr;
+        QRhiComputePipeline *holedCompute = nullptr;
+        QRhiGraphicsPipeline *holedComposite = nullptr;
+        QRhiShaderResourceBindings *holedCompositeSrb = nullptr;
+        QString holedBuiltFor;
         // Questo fotogramma: il gas della scena c'e', e gli oggetti col gas
         // dal piu' lontano (composeVolume).
         bool sceneGas = false;
         std::vector<SurfaceObject *> gasObjects;
     };
     VolumeState m_vol;
-    QString volumeSource(bool compute, const QString &code) const;
+    QString volumeSource(bool compute, const QString &code, bool holed = false) const;
+    void forgetVolumePrograms();   // si rifanno al prossimo fotogramma
+    bool buildVolumePrograms(bool holed, QRhiComputePipeline *&compute, QRhiGraphicsPipeline *&composite,
+                             QRhiShaderResourceBindings *compositeSrb);
+    bool ensureVolumeHoles(const QSize &outputSize, int layers);
     bool ensureVolumeTargets(const QSize &size);
     bool ensureVolumeGrid(const QSize &outputSize, bool env);
     // Prima del main pass; false = niente volume in questo fotogramma.
@@ -2625,11 +2638,14 @@ private:
     // I volumi degli oggetti da disegnare (scena R3, in scena, accesi, col dentro).
     std::vector<SurfaceObject *> objectVolumesToDraw() const;
     bool ensureObjectVolumeTextures();
-    // I tre programmi del volume di un oggetto: la profondita' del suo interno,
-    // la sua griglia, il gas per pixel (con le stelle, se il codice le da').
+    // I programmi del volume di un oggetto: la profondita' del suo interno, la
+    // sua griglia, il gas per pixel (con le stelle, se il codice le da'), e la
+    // lista dell'interno per il gas della scena (ensureObjectHoles).
     QString objectVolumeSource(SurfaceObject &o, int kind, const QString &code);
     bool ensureObjectVolumePrograms(SurfaceObject &o);
     void setObjectVolumeBindings(SurfaceObject &o);
+    bool ensureObjectHoles(SurfaceObject &o);
+    void setObjectHolesBindings(SurfaceObject &o);
     void releaseObjectVolume(SurfaceObject &o);
     SurfaceObject *objectAt(int index) const;
     // Dopo gli opachi, dentro il main pass: lo chiude, compone, lo riapre.

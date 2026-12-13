@@ -726,6 +726,7 @@ void ScenarioTest::runSceneVolumeScenarios()
     }
 
     runObjectVolumeScenarios();
+    runObjectVolumePairScenarios();
     runObjectVolumeOpenScenarios();
 
     // NEW: il volume se ne va.
@@ -1127,8 +1128,8 @@ void ScenarioTest::runObjectVolumeScenarios()
           QStringLiteral("da dentro la sfera opaca: il gas davanti alla parete (%1 punti cambiano, verde al centro "
                          "%2 -> %3)").arg(c3.inside).arg(midOff.green()).arg(mid.green()));
 
-    // Col volume della scena acceso: fuori dal disco il suo gas, dentro anche
-    // quello della sfera.
+    // Col volume della scena acceso: fuori dal disco il suo gas, dentro quello
+    // della sfera.
     gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
     gl->setAlpha(0.25f);
     gl->setVolumeCode(QString());
@@ -1140,12 +1141,152 @@ void ScenarioTest::runObjectVolumeScenarios()
     const Changed c4 = changed(envOnly, both, centre, 0.9 * rDisk, 1.1 * rDisk);
     const Changed c5 = changed(off, envOnly, centre, 0.0, 1.1 * rDisk);
     check(gl->volumeShown() && c4.inside > 200 && c4.outside == 0 && c5.outside > 200,
-          QStringLiteral("col volume della scena: il suo gas fuori dal disco (%1 punti), quello della sfera si somma "
+          QStringLiteral("col volume della scena: il suo gas fuori dal disco (%1 punti), quello della sfera "
                          "dentro (%2 punti) e non fuori (%3)")
               .arg(c5.outside).arg(c4.inside).arg(c4.outside));
+
+    // IL GAS DELLA SCENA RESTA FUORI DA UN OGGETTO COL SUO VOLUME (chiesto
+    // dall'utente, 2026-12-13): prima i due si mischiavano. Un gas e una stella
+    // della scena che stanno SOLO dentro la sfera: senza il volume della sfera
+    // si vedono, col suo l'immagine e' quella di una scena vuota. (Entro 0.5 dal
+    // centro: in ortogonale una fetta del gas e' spessa 0.6.) Da fuori, da
+    // dentro e in ortogonale.
+    {
+        const QString insideOnly = QStringLiteral(
+            "vec4 volume(vec3 p) { return length(p) < 0.5 ? vec4(2.0, 0.0, 1.0, 1.5) : vec4(0.0); }\n"
+            "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.3); color = vec3(1.0);"
+            " return cell == vec3(0.0) ? 3.0 : 0.0; }\n");
+        const QString nothing = QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0); }\n");
+        const auto different = [](const QImage &a, const QImage &b, int over) {
+            int n = 0;
+            for (int y = 0; y < a.height(); y += 2)
+                for (int x = 0; x < a.width(); x += 2) {
+                    const QColor p = a.pixelColor(x, y), q = b.pixelColor(x, y);
+                    if (std::abs(p.red() - q.red()) + std::abs(p.green() - q.green()) + std::abs(p.blue() - q.blue()) > over) ++n;
+                }
+            return n;
+        };
+        const int projection = gl->projectionMode;
+        struct View {
+            const char *name;
+            float z;
+            int projection;
+            float alpha;
+        };
+        gl->setObjectVolumeCode(1, green);
+        for (const View &v : { View{ "da fuori", 4.0f, projection, 0.25f }, View{ "da dentro", 0.5f, projection, 0.25f },
+                               View{ "da dentro, opaca", 0.5f, projection, 1.0f },
+                               View{ "in ortogonale", 4.0f, int(GLWidget::Ortho4D), 0.25f } }) {
+            gl->setProjectionMode(v.projection);
+            gl->setCameraPos(QVector3D(0.0f, 0.0f, v.z));
+            gl->setAlpha(v.alpha);
+            const QString tag = QString::fromLatin1(v.name).replace(QLatin1Char(' '), QLatin1Char('-')).remove(QLatin1Char(','));
+            gl->setObjectVolumeEnabled(1, true);
+            gl->setVolumeCode(insideOnly);
+            const QImage kept = shot(QStringLiteral("object-volume-apart-%1.png").arg(tag));
+            gl->setVolumeCode(nothing);
+            const QImage empty = shot(QStringLiteral("object-volume-apart-empty.png"));
+            gl->setObjectVolumeEnabled(1, false);
+            const QImage without = shot(QStringLiteral("object-volume-apart-none.png"));
+            gl->setVolumeCode(insideOnly);
+            const QImage mixed = shot(QStringLiteral("object-volume-apart-scene.png"));
+            const int apart = different(kept, empty, 6), seen = different(mixed, without, 30);
+            check(gl->volumeShown() && apart == 0 && seen > 500,
+                  QStringLiteral("gas e stella della scena dentro la sfera, %1: col volume della sfera non ci entrano "
+                                 "(%2 punti diversi dalla scena vuota), senza si' (%3 punti)")
+                      .arg(QLatin1String(v.name)).arg(apart).arg(seen));
+        }
+        gl->setProjectionMode(projection);
+
+        // VUOTO (Density a 0), in un gas della scena uniforme che solo splende:
+        // la luce cala della corda della sfera, 2 sqrt(1 - d^2) (d la distanza
+        // del raggio dal centro), e dietro la sfera il gas c'e' di nuovo.
+        const float reach = gl->volumeReach();
+        gl->setVolumeReach(10.0f);
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+        gl->setAlpha(0.01f);
+        gl->setVolumeCode(QStringLiteral("vec4 volume(vec3 p) { return vec4(0.06, 0.0, 0.0, 0.0); }\n"));
+        const QImage filled = shot(QStringLiteral("object-volume-filled.png"));
+        gl->setObjectVolumeDensity(1, 0.0f);
+        gl->setObjectVolumeEnabled(1, true);
+        const QImage hollow = shot(QStringLiteral("object-volume-hollow.png"));
+        double worst = 0.0;
+        QStringList got;
+        for (const double at : { 0.0, 0.3, 0.6, 0.85 }) {
+            const double angle = std::asin(at / 4.0);
+            const int x = int(centre.x() + half * std::tan(angle) / std::tan(22.5 * M_PI / 180.0)), y = int(centre.y());
+            const double want = 255.0 * 0.06 * 2.0 * std::sqrt(1.0 - at * at);
+            const double lost = filled.pixelColor(x, y).red() - hollow.pixelColor(x, y).red();
+            worst = std::max(worst, std::abs(lost - want));
+            got << QStringLiteral("%1/%2").arg(lost, 0, 'f', 0).arg(want, 0, 'f', 1);
+        }
+        check(worst < 3.0 && filled.pixelColor(int(centre.x()), int(centre.y())).red() < 250,
+              QStringLiteral("sfera vuota nel gas della scena: manca la luce della sua corda, %1").arg(got.join(QStringLiteral(", "))));
+        gl->setObjectVolumeDensity(1, 1.0f);
+        gl->setVolumeReach(reach);
+        gl->setVolumeCode(QString());
+    }
     gl->setVolumeEnabled(false);
     gl->setObjectVolumeEnabled(1, false);
     gl->setAlpha(1.0f);
+}
+
+// DUE OGGETTI VUOTI (Density a 0) in un gas della scena uniforme che solo
+// splende: al centro manca la luce dei tratti dentro l'uno o l'altro, contata una
+// volta sola. La piccola dentro la grande: quanto la grande; dietro: la somma;
+// infilata a meta': l'unione.
+void ScenarioTest::runObjectVolumePairScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    const QString sphere = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
+    if (!buildScene(false, { sphere, sphere })) return;
+    const bool rotating = gl->isObjectRotating(1) || gl->isObjectRotating(2);
+    if (rotating) m_mw->onStopClicked();
+    for (int k = 1; k <= 2; ++k) {
+        m_mw->selectSceneObject(k);
+        gl->setObjectScale(k == 1 ? 1.0f : 0.5f);
+        gl->setObjectPosition(QVector3D());
+        gl->setAlpha(0.01f);
+        m_mw->m_volumeDensitySlider->setValue(0);
+        check(gl->m_objects[size_t(k)]->volume.density == 0.0f && m_mw->m_scene.volume.density == 0.0f
+                  && m_mw->m_volumeDensityLabel->text() == QLatin1String("0.00"),
+              QStringLiteral("sfera %1: Density all'estremo sinistro e' zero").arg(k));
+    }
+    // Dopo le selezioni, che rimettono nel motore i cursori della scena.
+    const float reach = gl->volumeReach();
+    gl->setVolumeReach(10.0f);
+    gl->setVolumeCode(QStringLiteral("vec4 volume(vec3 p) { return vec4(0.06, 0.0, 0.0, 0.0); }\n"));
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+    gl->setCameraYaw(0.0f);
+    gl->setCameraPitch(0.0f);
+    gl->setCameraRoll(0.0f);
+    gl->setVolumeEnabled(true);
+    const auto red = [&](bool hollow, const QString &file) {
+        gl->setObjectVolumeEnabled(1, hollow);
+        gl->setObjectVolumeEnabled(2, hollow);
+        wait(300);
+        const QImage img = gl->grabFramebuffer();
+        img.save(m_outDir + QLatin1Char('/') + file);
+        return img.pixelColor(img.width() / 2, img.height() / 2).red();
+    };
+    struct Pair {
+        const char *name;
+        float z;
+        double inside;
+    };
+    for (const Pair &c : { Pair{ "una dentro l'altra", 0.0f, 2.0 }, Pair{ "una dietro l'altra", -2.5f, 3.0 },
+                           Pair{ "infilate", -1.0f, 2.5 } }) {
+        gl->setObjectPosition(QVector3D(0.0f, 0.0f, c.z));
+        const int lost = red(false, QStringLiteral("object-volume-pair-off.png"))
+                         - red(true, QStringLiteral("object-volume-pair%1.png").arg(int(-10 * c.z)));
+        const double want = 255.0 * 0.06 * c.inside;
+        check(gl->objectVolumeShown(1) && gl->objectVolumeShown(2) && std::abs(lost - want) < 3.5,
+              QStringLiteral("due sfere vuote, %1: manca la luce di %2 unita' (%3, attesa %4)")
+                  .arg(QLatin1String(c.name)).arg(c.inside).arg(lost).arg(want, 0, 'f', 1));
+    }
+    gl->setVolumeEnabled(false);
+    gl->setVolumeReach(reach);
+    gl->setVolumeCode(QString());
 }
 
 // SUPERFICI APERTE E CHIUSE (segnalato dall'utente, 2026-12-12): il gas riempie

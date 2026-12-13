@@ -357,6 +357,8 @@ private:
     void runSceneVolumeScenarios();
     // Il volume dentro un oggetto (2026-12-11), in coda a runSceneVolumeScenarios.
     void runObjectVolumeScenarios();
+    // Due oggetti col loro volume nel gas della scena: uno dentro l'altro, dietro, infilati.
+    void runObjectVolumePairScenarios();
     // Cio' che era fermo al Save di una scena resta fermo al load
     // (scenariotest_drive.cpp): --scenario-only scene-stopped.
     void runSceneStoppedScenarios();

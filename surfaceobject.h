@@ -470,6 +470,14 @@ struct SurfaceObject
         QRhiShaderResourceBindings *composeSrb = nullptr;
         QString builtFor;              // il codice e il campo da cui sono nati i programmi
         bool ready = false;
+        // L'interno tolto al gas della scena (GLWidget::ensureObjectHoles): il
+        // programma, e il posto nella lista in questo fotogramma (-1 = nessuno).
+        QRhiComputePipeline *holes = nullptr;
+        QRhiShaderResourceBindings *holesSrb = nullptr;
+        bool holesFailed = false;
+        int holeSlot = -1;
+        int holeBase = 0;
+        int holeLayers = 0;
     };
     Volume volume;
 
