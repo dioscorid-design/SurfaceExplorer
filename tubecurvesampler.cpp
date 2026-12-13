@@ -46,7 +46,7 @@ void TubeCurveSampler::readComputedBuffer(QRhiResourceUpdateBatch *batch, QRhiBu
     batch->readBackBuffer(buffer, 0, size, result);
 }
 
-bool TubeCurveSampler::bakeCompute(QRhi *rhi, const QString &source, QShader *shader, QString *error)
+bool TubeCurveSampler::bakeStorage(QRhi *rhi, const QString &source, QShader::Stage stage, QShader *shader, QString *error)
 {
     // GIA' COMPILATI, per backend e sorgente: il trasporto dei tubi e i lati
     // coperti del bordo si rifanno a ogni ricompilazione della superficie, e
@@ -57,13 +57,14 @@ bool TubeCurveSampler::bakeCompute(QRhi *rhi, const QString &source, QShader *sh
     const QByteArray utf8 = source.toUtf8();
     QByteArray cacheKey = QCryptographicHash::hash(utf8, QCryptographicHash::Sha1);
     cacheKey.append(char(rhi ? int(rhi->backend()) : -1));
+    cacheKey.append(char(stage));
     if (const auto it = baked.constFind(cacheKey); it != baked.constEnd()) {
         *shader = *it;
         return true;
     }
 
     QShaderBaker baker;
-    baker.setSourceString(utf8, QShader::ComputeStage);
+    baker.setSourceString(utf8, stage);
     baker.setGeneratedShaderVariants({QShader::StandardShader});
     baker.setGeneratedShaders(targetsForBackend(rhi, {
         {QShader::SpirvShader, QShaderVersion(100)},

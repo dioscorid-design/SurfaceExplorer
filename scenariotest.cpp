@@ -2339,6 +2339,16 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("volume-mesh-audit")) {
+        runMeshVolumeAudit();
+        finish();
+        return;
+    }
+    if (m_only == QLatin1String("volume-mesh")) {
+        runMeshVolumeScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("scene-volume")) {
         runSceneVolumeScenarios();
         finish();

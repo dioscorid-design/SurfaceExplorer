@@ -1177,8 +1177,8 @@ const char *kCompositeMain =
     "    fragColor = vec4(col, gas.a);\n"
     "}\n";
 
-// I VOLUMI DEGLI OGGETTI (scelta dell'utente, 2026-12-11; per ora nelle scene
-// R3 e per il ray marching): ognuno ha il suo codice, i suoi colori e cursori,
+// I VOLUMI DEGLI OGGETTI (scelta dell'utente, 2026-12-11; nelle scene R3, il
+// ray marching e dal 2026-12-13 le superfici parametriche, kMeshLists): ognuno ha il suo codice, i suoi colori e cursori,
 // il suo orologio, ed e' fissato all'oggetto. Il gas c'e' dove il campo che il
 // ray marcher disegna (rawField, col blocco dell'oggetto: i suoi cursori, il suo
 // tempo, la sezione 4D) e' negativo, dentro la scatola di taglio.
@@ -1225,6 +1225,7 @@ const char *kCompositeMain =
 const char *kObjectInside =
     "#define vol_objectFromEye vu.eyeFromWorld\n"
     "#define vol_objectFromP vu.worldFromEye\n"
+    "#ifndef VOL_MESH\n"
     "const float VOL_RAY_FAR = 50.0;\n"   // RAY_T_FAR del ray marcher, unita' dell'oggetto
     // Il campo, negativo DENTRO: VOL_SIGN e' -1 per un'equazione col segno
     // rovesciato (VolumeInside::ClosedInverted).
@@ -1314,6 +1315,11 @@ const char *kObjectInside =
     "}\n"
     // I passi della ricerca, per raggio.
     "#define VOL_BUDGET %BUDGET%\n"
+    "#else\n"
+    // Una superficie parametrica: non c'e' un campo che dica dove si e'. Una stella
+    // dentro un tratto del raggio e' dentro.
+    "bool vol_inside(vec3 q) { return true; }\n"
+    "#endif\n"
     "bool vol_opaqueObject() { return vu.extra.w > 0.5; }\n"
     // LE FETTE DELL'OGGETTO fra le due profondita' di rng: a passo
     // esponenziale, uniformi in ortogonale.
@@ -1336,6 +1342,7 @@ const char *kObjectPartsFunc =
     "    vec4 e = vu.invProj * vec4(ndc, 2.0 * d - 1.0, 1.0);\n"
     "    return -e.z / e.w;\n"
     "}\n"
+    "#ifndef VOL_MESH\n"
     "int vol_findParts(VolObjectRay r, vec2 rng, float zOpaque, out float lo[VOL_PARTS], out float hi[VOL_PARTS]) {\n"
     "    for (int i = 0; i < VOL_PARTS; ++i) { lo[i] = 0.0; hi[i] = 0.0; }\n"
     "    float ze = min(r.ze, zOpaque);\n"
@@ -1367,7 +1374,8 @@ const char *kObjectPartsFunc =
     "        start = c;\n"
     "    }\n"
     "    return parts;\n"
-    "}\n";
+    "}\n"
+    "#endif\n";
 
 // LA PROFONDITA' DELL'INTERNO, dal buffer di kObjectRangeMain: allargata di poco
 // (fra una colonna e l'altra l'oggetto puo' sporgere), e con la camera dentro la
@@ -1375,12 +1383,21 @@ const char *kObjectPartsFunc =
 // valore). Vuota (0, 0): nessun interno in vista. Va anche nel texel dell'oggetto
 // in rangeTex, per i disegni: i fragment di GLES possono non leggere i buffer.
 const char *kObjectRangeRead =
-    "layout(std430, binding = %RANGE%) readonly buffer VolObjectRange { uint lo; uint hi; } rangeBuf;\n"
+    "layout(std430, binding = %RANGE%) readonly buffer VolObjectRange { uint lo; uint hi; uint odd; uint even; } rangeBuf;\n"
+    "#ifdef VOL_MESH\n"
+    // La camera e' dentro se quasi ogni raggio attraversa la superficie un numero
+    // dispari di volte. In ortogonale i raggi partono dal piano della camera, che
+    // puo' tagliare l'oggetto: lo dice ogni pixel per se'.
+    "bool vol_cameraInside() { return vol_ortho() ? rangeBuf.odd > 0u : rangeBuf.odd > rangeBuf.even; }\n"
+    "#endif\n"
     "layout(binding = %RANGETEX%, rgba32f) uniform writeonly highp image2D rangeOut;\n"
     "vec2 vol_objectRange(ivec2 xy) {\n"
     "    vec2 rng = vec2(0.0);\n"
     "    if (rangeBuf.hi > 0u && rangeBuf.lo <= rangeBuf.hi) {\n"
     "        rng = vec2(uintBitsToFloat(rangeBuf.lo), uintBitsToFloat(rangeBuf.hi));\n"
+    "#ifdef VOL_MESH\n"
+    "        if (vol_cameraInside()) rng.x = 0.0;\n"
+    "#endif\n"
     "        float pad = 0.03 * (rng.y - rng.x) + 1e-4 * rng.y;\n"
     "        rng = vec2(max(rng.x - pad, vol_ortho() ? 0.0 : 0.01 * rng.y), rng.y + pad);\n"
     "    }\n"
@@ -1403,11 +1420,16 @@ const char *kObjectHolesMain =
     "    float lo[VOL_PARTS];\n"
     "    float hi[VOL_PARTS];\n"
     "    int parts = 0;\n"
-    "    float zOpaque = vol_opaqueDepth(uv, texelFetch(depthTex, xy, 0).r);\n"
+    "    float depth = texelFetch(depthTex, xy, 0).r;\n"
+    "    float zOpaque = vol_opaqueDepth(uv, depth);\n"
     "    if (!(vol_panorama() && panoramaOutside(vol_panoramaAngles(uv)))) {\n"
     "        vec3 a, dir;\n"
     "        vol_eyeRay(uv, a, dir);\n"
+    "#ifdef VOL_MESH\n"
+    "        parts = vol_meshParts(xy, uv, depth, lo, hi);\n"
+    "#else\n"
     "        parts = vol_findParts(vol_objectRay(a, dir), rng, zOpaque, lo, hi);\n"
+    "#endif\n"
     "    }\n"
     "    for (int l = 0; l < layers; ++l) {\n"
     "        vec4 h = vec4(0.0);\n"
@@ -1461,10 +1483,186 @@ const char *kObjectRangeMain =
     "    atomicMax(rangeBuf.hi, floatBitsToUint(max(last, 0.0)));\n"
     "}\n";
 
+// LE SUPERFICI PARAMETRICHE (chiesto dall'utente, 2026-12-13). Non hanno un
+// campo: l'interno si legge dal raggio, che entra ed esce dalla superficie. Una
+// passata della mesh, senza profondita' e senza colore (surface.frag,
+// VOLUME_CROSSINGS), scrive in un buffer la distanza di ogni frammento, in liste
+// per pixel; un compute le ordina e fra un attraversamento e il successivo, a
+// coppie, c'e' l'interno. Da li' tutto e' come per il ray marching: la lista degli
+// interni, la griglia, il gas per pixel.
+//  - LA CAMERA DENTRO: il numero di attraversamenti davanti e' dispari
+//    (vol_cameraInside).
+//  - UNA SUPERFICIE CHE SI ATTRAVERSA, anche non orientabile: la parita' basta, e
+//    le zone coperte due volte risultano fuori. Una superficie percorsa due volte
+//    (v fino a 4 pi) ha attraversamenti doppi alla stessa distanza: si
+//    uniscono (VOL_SAME).
+//  - LE CUCITURE: dove la superficie si richiude i vertici dei due lati possono
+//    differire di un arrotondamento, e un pixel perde o conta due volte un
+//    attraversamento. La sua parita' e' sbagliata, e si prende la lista di un
+//    pixel vicino che l'ha giusta; senza, niente gas.
+// Il buffer: larghezza, altezza, nodi disponibili, nodi usati; una testa per pixel
+// (0 = lista vuota); i nodi, distanza e successivo. Uno solo, gli oggetti lo usano
+// uno dopo l'altro: kMeshClearMain lo svuota.
+constexpr int kMeshNodesPerPixel =
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    2;
+#else
+    3;
+#endif
+const char *kMeshClearMain =
+    "layout(local_size_x = 64) in;\n"
+    "layout(std430, binding = %CROSSINGS%) buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint data[]; } crossings;\n"
+    "void main() {\n"
+    "    uint id = gl_WorkGroupID.y * 65472u + gl_GlobalInvocationID.x;\n"
+    "    if (id == 0u) crossings.count = 0u;\n"
+    "    if (id < crossings.width * crossings.height) crossings.data[id] = 0u;\n"
+    "}\n";
+const char *kMeshLists =
+    "layout(std430, binding = %CROSSINGS%) readonly buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint data[]; } crossings;\n"
+    "const int VOL_CROSS = 2 * VOL_PARTS;\n"
+    // Gli attraversamenti di un pixel dal piu' vicino, i primi VOL_CROSS; quanti
+    // sono in tutto in total.
+    "int vol_readCrossings(ivec2 px, out float z[VOL_CROSS], out int total) {\n"
+    "    for (int i = 0; i < VOL_CROSS; ++i) z[i] = 0.0;\n"
+    "    total = 0;\n"
+    "    int n = 0;\n"
+    "    if (px.x < 0 || px.y < 0 || px.x >= int(crossings.width) || px.y >= int(crossings.height)) return 0;\n"
+    "    uint heads = crossings.width * crossings.height;\n"
+    "    uint at = crossings.data[uint(px.y) * crossings.width + uint(px.x)];\n"
+    "    for (int guard = 0; guard < 64; ++guard) {\n"
+    "        if (at == 0u) break;\n"
+    "        uint node = heads + 2u * (at - 1u);\n"
+    "        float d = uintBitsToFloat(crossings.data[node]);\n"
+    "        at = crossings.data[node + 1u];\n"
+    "        float same = vol_panorama() ? 3e-7 : 4e-6 * max(d, 1.0);\n"
+    "        int i = 0;\n"
+    "        for (; i < n; ++i)\n"
+    "            if (z[i] >= d) break;\n"
+    "        if (i < n && z[i] - d <= same) continue;\n"
+    "        if (i > 0 && d - z[i - 1] <= same) continue;\n"
+    "        ++total;\n"
+    "        if (i >= VOL_CROSS) continue;\n"
+    "        if (n < VOL_CROSS) ++n;\n"
+    "        for (int k = n - 1; k > i; --k) z[k] = z[k - 1];\n"
+    "        z[i] = d;\n"
+    "    }\n"
+    "    if (vol_panorama())\n"
+    "        for (int i = 0; i < n; ++i) z[i] = vol_opaqueDepth(vec2(0.5), z[i]);\n"
+    "    return n;\n"
+    "}\n";
+// La prima e l'ultima profondita', e quanti raggi ne hanno un numero dispari: ogni
+// gruppo fa i suoi conti e li versa una volta.
+const char *kMeshRangeMain =
+    "layout(std430, binding = %RANGE%) buffer VolObjectRange { uint lo; uint hi; uint odd; uint even; } rangeBuf;\n"
+    "shared uint g_lo;\n"
+    "shared uint g_hi;\n"
+    "shared uint g_odd;\n"
+    "shared uint g_even;\n"
+    "void main() {\n"
+    "    if (gl_LocalInvocationIndex == 0u) { g_lo = 0x7f7fffffu; g_hi = 0u; g_odd = 0u; g_even = 0u; }\n"
+    "    memoryBarrierShared();\n"
+    "    barrier();\n"
+    "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
+    "    if (xy.x < int(vu.view.x) && xy.y < int(vu.view.y)) {\n"
+    "        float z[VOL_CROSS];\n"
+    "        int total;\n"
+    "        int n = vol_readCrossings(xy, z, total);\n"
+    "        if (n > 0) {\n"
+    "            atomicMin(g_lo, floatBitsToUint(max(z[0], 0.0)));\n"
+    "            atomicMax(g_hi, floatBitsToUint(max(z[n - 1], 0.0)));\n"
+    "        }\n"
+    "        if ((total & 1) == 1) atomicAdd(g_odd, 1u); else atomicAdd(g_even, 1u);\n"
+    "    }\n"
+    "    memoryBarrierShared();\n"
+    "    barrier();\n"
+    "    if (gl_LocalInvocationIndex == 0u) {\n"
+    "        if (g_hi > 0u) { atomicMin(rangeBuf.lo, g_lo); atomicMax(rangeBuf.hi, g_hi); }\n"
+    "        atomicAdd(rangeBuf.odd, g_odd);\n"
+    "        atomicAdd(rangeBuf.even, g_even);\n"
+    "    }\n"
+    "}\n";
+// I TRATTI DENTRO LA MESH, per la lista degli interni (kObjectHolesMain).
+const char *kMeshParts =
+    "int vol_meshParts(ivec2 xy, vec2 uv, float depth, out float lo[VOL_PARTS], out float hi[VOL_PARTS]) {\n"
+    "    for (int i = 0; i < VOL_PARTS; ++i) { lo[i] = 0.0; hi[i] = 0.0; }\n"
+    "    float z[VOL_CROSS];\n"
+    "    int total;\n"
+    "    int n = vol_readCrossings(xy, z, total);\n"
+    "    const ivec2 near[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),\n"
+    "                                   ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
+    "    bool odd = (total & 1) == 1;\n"
+    "    bool inside = odd;\n"
+    "    if (!vol_ortho()) {\n"
+    "        inside = vol_cameraInside();\n"
+    "    } else if (odd) {\n"
+    // In ortogonale non c'e' un dentro o fuori della camera: una fessura e' un
+    // pixel dispari fra vicini che, quasi tutti, non lo sono.
+    "        int others = 0;\n"
+    "        for (int k = 0; k < 8; ++k) {\n"
+    "            float unused[VOL_CROSS];\n"
+    "            int count;\n"
+    "            vol_readCrossings(xy + near[k], unused, count);\n"
+    "            if ((count & 1) == 0) ++others;\n"
+    "        }\n"
+    "        inside = others < 6;\n"
+    "    }\n"
+    // Opaca: da fuori si vede la sua superficie e basta (sul contorno le due
+    // passate della mesh possono non coprire gli stessi pixel), da dentro il
+    // tratto fino alla parete.
+    "    bool opaqueObject = vol_opaqueObject();\n"
+    "    if (opaqueObject && !inside) return 0;\n"
+    "    if (odd != inside) {\n"
+    "        bool found = false;\n"
+    "        for (int k = 0; k < 8; ++k) {\n"
+    "            n = vol_readCrossings(xy + near[k], z, total);\n"
+    "            if (n > 0 && ((total & 1) == 1) == inside) { found = true; break; }\n"
+    "        }\n"
+    "        if (!found) return 0;\n"
+    "    }\n"
+    // L'opaco a schermo puo' essere la parete stessa: la sua profondita', a 24
+    // bit, lontano sbaglia di qualche centesimo.
+    "    float zOpaque = vol_opaqueDepth(uv, depth);\n"
+    "    float wall = depth < 1.0 ? vol_opaqueDepth(uv, max(depth - 3e-7, 0.0)) : zOpaque;\n"
+    "    int parts = 0;\n"
+    "    float from = 0.0;\n"
+    "    for (int i = 0; i < n && parts < VOL_PARTS; ++i) {\n"
+    "        if (inside) {\n"
+    "            lo[parts] = from;\n"
+    "            hi[parts] = min(z[i], zOpaque);\n"
+    "            ++parts;\n"
+    "            if (opaqueObject || z[i] >= wall) break;\n"
+    "        } else {\n"
+    "            from = z[i];\n"
+    "            if (from >= wall) break;\n"
+    "        }\n"
+    "        inside = !inside;\n"
+    "    }\n"
+    "    return parts;\n"
+    "}\n";
+
 // 2. LA GRIGLIA DELL'OGGETTO, fra le due profondita' (vol_objectRange). Il
-// codice si valuta solo nella scatola di taglio e accanto.
+// codice si valuta solo nella scatola di taglio e accanto; di una superficie
+// parametrica, che non ha una scatola, dove la lista degli interni dice che c'e'
+// qualcosa, in quella colonna e accanto (le celle vicine servono a interpolare).
 const char *kObjectMediumMain =
     "layout(binding = %MEDIUM%, rgba16f) uniform writeonly highp image3D mediumOut;\n"
+    "#ifdef VOL_MESH\n"
+    "layout(binding = %HOLES%) uniform highp sampler2DArray holesTex;\n"
+    "vec2 vol_columnReach(ivec2 xy, vec2 cell) {\n"
+    "    vec2 reach = vec2(1e30, -1e30);\n"
+    "    int layers = int(vu.holes.w + 0.5);\n"
+    "    for (int j = -3; j <= 3; ++j)\n"
+    "        for (int i = -3; i <= 3; ++i) {\n"
+    "            ivec2 px = ivec2(clamp((vec2(xy) + 0.5 + 0.5 * vec2(float(i), float(j))) * cell, vec2(0.0), vu.view.xy - 1.0));\n"
+    "            for (int l = 0; l < layers; ++l) {\n"
+    "                vec4 h = texelFetch(holesTex, ivec3(px, int(vu.holes.z + 0.5) + l), 0);\n"
+    "                if (h.y <= h.x) break;\n"
+    "                reach = vec2(min(reach.x, h.x), max(reach.y, max(h.y, h.w)));\n"
+    "            }\n"
+    "        }\n"
+    "    return reach;\n"
+    "}\n"
+    "#endif\n"
     "void main() {\n"
     "    ivec3 g = ivec3(vu.grid.xyz);\n"
     "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
@@ -1476,18 +1674,29 @@ const char *kObjectMediumMain =
     "    vol_eyeRay(uv, a, dir);\n"
     "    float alongRay = vol_alongRay(dir);\n"
     "    float perScene = length(vol_objectFromEye[0].xyz);\n"
+    "#ifdef VOL_MESH\n"
+    "    vec2 reach = vol_columnReach(xy, vu.view.xy / vec2(g.xy));\n"
+    "    float first = reach.y < reach.x ? 1e30 : vol_objectSliceOf(rng, mix(rng.x, rng.y, clamp(reach.x, 0.0, 1.0))) - 1.5;\n"
+    "    float last = reach.y < reach.x ? -1e30 : vol_objectSliceOf(rng, mix(rng.x, rng.y, clamp(reach.y, 0.0, 1.0))) + 1.5;\n"
+    "#else\n"
     "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
     "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
+    "#endif\n"
     "    for (int k = 0; k < g.z; ++k) {\n"
     "        float z0 = vol_objectDepthAt(rng, float(k));\n"
     "        float z1 = vol_objectDepthAt(rng, float(k + 1));\n"
     "        float zm = vol_objectDepthAt(rng, float(k) + 0.5);\n"
     "        vec3 eyeP = vol_rayPoint(a, dir, zm);\n"
     "        float cell = max((z1 - z0) * alongRay, (vol_ortho() ? 1.0 : zm) * vu.view.w);\n"
+    "#ifdef VOL_MESH\n"
+    "        bool here = float(k) + 1.0 >= first && float(k) <= last;\n"
+    "#else\n"
     "        vec3 q = (vol_objectFromEye * vec4(eyeP, 1.0)).xyz;\n"
     "        vec3 d = abs(q - (bMax + bMin) * 0.5) - (bMax - bMin) * 0.5;\n"
+    "        bool here = max(d.x, max(d.y, d.z)) <= 2.0 * cell * perScene;\n"
+    "#endif\n"
     "        vec4 v = vec4(0.0);\n"
-    "        if (max(d.x, max(d.y, d.z)) <= 2.0 * cell * perScene) {\n"
+    "        if (here) {\n"
     "            footprint = cell * vu.range.w;\n"
     "            v = max(volume((vu.sceneFromEye * vec4(eyeP, 1.0)).xyz), vec4(0.0)) * (vu.extra.x * vu.range.w);\n"
     "        }\n"
@@ -1560,7 +1769,9 @@ const char *kObjectComposeMain =
     "            ++parts;\n"
     "        }\n"
     "    } else {\n"
+    "#ifndef VOL_MESH\n"
     "        parts = vol_findParts(vol_objectRay(a, dir), rng, zOpaque, lo, hi);\n"
+    "#endif\n"
     "    }\n"
     "    if (parts == 0) return;\n"
     "    bool sceneGas = vu.view.z > 0.5;\n"
@@ -1747,7 +1958,10 @@ constexpr int kObjBindUbo = 5;        // il blocco del volume
 constexpr int kObjBindRange = 6;      // la profondita' dell'interno (buffer, nei compute)
 constexpr int kObjBindDepth = 6;      // la profondita' della scena (nel disegno)
 constexpr int kObjBindMedium = 7;     // la griglia dell'oggetto
+constexpr int kObjBindCrossings = 8;  // gli attraversamenti di una mesh (nei compute)
 constexpr int kObjBindFroxels = 9;    // la griglia della scena
+// Nella passata della mesh (surface.frag, VOLUME_CROSSINGS), dopo i suoi 0..5.
+constexpr int kMeshBindCrossings = 6;
 // Nella composizione della scena (VOL_HOLED): dopo blocco, profondita' e griglia.
 constexpr int kEnvBindHoles = 3;
 constexpr int kEnvBindRangeTex = 4;
@@ -1963,6 +2177,8 @@ void GLWidget::releaseVolumeResources()
     dropResource(m_vol.objMedium);
     dropResource(m_vol.objRangeTex);
     dropResource(m_vol.holes);
+    dropResource(m_vol.crossings);
+    m_vol.crossingsSize = QSize();
     dropResource(m_vol.holedCompute);
     dropResource(m_vol.holedComposite);
     dropResource(m_vol.holedCompositeSrb);
@@ -2194,10 +2410,8 @@ bool GLWidget::buildVolumePrograms(bool holed, QRhiComputePipeline *&compute, QR
     return true;
 }
 
-// IL GAS DELLA SCENA FUORI DAGLI OGGETTI (kHolesFunc): la lista degli interni
-// per quegli strati e i programmi che la leggono. Senza (layers = 0) la lista e'
-// di un texel: i disegni degli oggetti la legano comunque. false = il gas della
-// scena resta dappertutto.
+// LA LISTA DEGLI INTERNI per quegli strati. Senza (layers = 0) e' di un texel: i
+// disegni degli oggetti la legano comunque.
 bool GLWidget::ensureVolumeHoles(const QSize &outputSize, int layers)
 {
     const QSize size = layers > 0 ? outputSize : QSize(1, 1);
@@ -2212,7 +2426,13 @@ bool GLWidget::ensureVolumeHoles(const QSize &outputSize, int layers)
             return false;
         }
     }
-    if (layers == 0) return true;
+    return true;
+}
+
+// IL GAS DELLA SCENA FUORI DAGLI OGGETTI (kHolesFunc): i programmi della scena che
+// leggono la lista. false = il gas della scena resta dappertutto.
+bool GLWidget::ensureHoledPrograms()
+{
     using B = QRhiShaderResourceBinding;
     const bool fresh = !m_vol.holedCompositeSrb;
     if (fresh) m_vol.holedCompositeSrb = rhi()->newShaderResourceBindings();
@@ -2393,7 +2613,9 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     std::vector<SurfaceObject *> ready;
     if (!objs.empty() && ensureObjectVolumeTextures() && (m_vol.holes || ensureVolumeHoles(outputSize, 0)))
         for (SurfaceObject *o : objs)
-            if (ensureObjectVolumePrograms(*o)) ready.push_back(o);
+            if (ensureObjectVolumePrograms(*o)
+                && (o->engineMode == SurfaceObject::ModeImplicit || (ensureCrossings(outputSize) && ensureMeshCrossings(*o))))
+                ready.push_back(o);
     const auto depthOf = [this](const SurfaceObject *o) { return (m_view * o->model).map(QVector3D()).z(); };
     std::stable_sort(ready.begin(), ready.end(),
                      [&](const SurfaceObject *a, const SurfaceObject *b) { return depthOf(a) < depthOf(b); });
@@ -2401,23 +2623,27 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     // La lista degli interni, col volume della scena: i posti ai piu' vicini.
     int places = 0, layers = 0;
     for (SurfaceObject *o : ready) o->volume.holeSlot = -1;
-    if (envOn) {
-        for (auto it = ready.rbegin(); it != ready.rend() && places < kHoleObjects; ++it) {
-            SurfaceObject::Volume &v = (*it)->volume;
-            if (!ensureObjectHoles(**it)) continue;
-            v.holeSlot = places++;
-            v.holeBase = layers;
-            v.holeLayers = hasTransparentPart(**it) ? kHoleLayers : 1;
-            layers += v.holeLayers;
-        }
+    // Una superficie parametrica ne ha bisogno comunque: i suoi tratti sono li'.
+    for (auto it = ready.rbegin(); it != ready.rend() && places < kHoleObjects; ++it) {
+        SurfaceObject &o = **it;
+        const bool mesh = o.engineMode != SurfaceObject::ModeImplicit;
+        if ((!envOn && !mesh) || !ensureObjectHoles(o)) continue;
+        o.volume.holeSlot = places++;
+        o.volume.holeBase = layers;
+        o.volume.holeLayers = volumeSeeThrough(o) ? kHoleLayers : 1;
+        layers += o.volume.holeLayers;
     }
     if (!ready.empty()) {
-        m_vol.holed = ensureVolumeHoles(outputSize, layers) && layers > 0;
-        if (!m_vol.holes) ready.clear();
-    }
-    if (!m_vol.holed) {
-        places = 0;
-        for (SurfaceObject *o : ready) o->volume.holeSlot = -1;
+        const bool listed = ensureVolumeHoles(outputSize, layers) && layers > 0;
+        m_vol.holed = envOn && listed && ensureHoledPrograms();
+        if (!listed) {
+            places = 0;
+            for (SurfaceObject *o : ready) o->volume.holeSlot = -1;
+        }
+        // Senza la lista una mesh non ha tratti da riempire.
+        ready.erase(std::remove_if(ready.begin(), ready.end(), [this](SurfaceObject *o) {
+            return !m_vol.holes || (o->engineMode != SurfaceObject::ModeImplicit && o->volume.holeSlot < 0);
+        }), ready.end());
     }
     u.holes[1] = float(places);
     updates->updateDynamicBuffer(m_vol.ubo, 0, sizeof(u), &u);
@@ -2459,8 +2685,12 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
         uo.holes[0] = float(listed ? o->volume.holeSlot : kHoleObjects);
         uo.holes[2] = listed ? float(o->volume.holeBase) : -1.0f;
         uo.holes[3] = listed ? float(o->volume.holeLayers) : 0.0f;
-        uo.extra[3] = hasTransparentPart(*o) ? 0.0f : 1.0f;
+        uo.extra[3] = volumeSeeThrough(*o) ? 0.0f : 1.0f;
         updates->updateDynamicBuffer(o->volume.ubo, 0, sizeof(uo), &uo);
+        if (o->engineMode != SurfaceObject::ModeImplicit) {
+            const quint32 header[4] = { quint32(outputSize.width()), quint32(outputSize.height()), m_vol.crossingsNodes, 0u };
+            updates->uploadStaticBuffer(m_vol.crossings, 0, sizeof(header), header);
+        }
         // La profondita' dell'interno riparte da (massimo, 0).
         const quint32 emptyRange[4] = { 0x7f7fffffu, 0u, 0u, 0u };
         updates->uploadStaticBuffer(o->volume.rangeBuf, emptyRange);
@@ -2497,11 +2727,18 @@ void GLWidget::composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize)
     };
     // La profondita' dell'interno di ogni oggetto col gas, e la lista dei suoi
     // tratti: prima del gas della scena, che li salta.
+    const int pixelsX = (outputSize.width() + kGroup - 1) / kGroup;
+    const int pixelsY = (outputSize.height() + kGroup - 1) / kGroup;
     for (SurfaceObject *o : m_vol.gasObjects) {
-        compute(o->volume.range, o->volume.rangeSrb, groupsX, groupsY);
-        if (o->volume.holeSlot >= 0)
-            compute(o->volume.holes, o->volume.holesSrb, (outputSize.width() + kGroup - 1) / kGroup,
-                    (outputSize.height() + kGroup - 1) / kGroup);
+        const bool mesh = o->engineMode != SurfaceObject::ModeImplicit;
+        if (mesh) {
+            // Un'invocazione per testa, 1023 gruppi di 64 per riga (kMeshClearMain).
+            const int heads = outputSize.width() * outputSize.height();
+            compute(o->volume.clear, o->volume.clearSrb, std::min(1023, (heads + 63) / 64), (heads + 65471) / 65472);
+            drawMeshCrossings(*o, cb, outputSize);
+        }
+        compute(o->volume.range, o->volume.rangeSrb, mesh ? pixelsX : groupsX, mesh ? pixelsY : groupsY);
+        if (o->volume.holeSlot >= 0) compute(o->volume.holes, o->volume.holesSrb, pixelsX, pixelsY);
     }
     if (m_vol.sceneGas) {
         cb->beginPass(m_vol.rtCompose, QColor(0, 0, 0, 0), { 1.0f, 0 });
@@ -2540,11 +2777,55 @@ std::vector<SurfaceObject *> GLWidget::objectVolumesToDraw() const
     if (m_isFlatView || !m_scene3D || curvedSpace()) return list;
     for (size_t k = 1; k < m_objects.size(); ++k) {
         SurfaceObject &o = *m_objects[k];
-        if (o.volume.enabled && o.engineMode == SurfaceObject::ModeImplicit && o.ubo && isOnStage(o)
-            && o.volumeInside && o.volumeInside->closed())
+        if (!o.volume.enabled || !o.ubo || !isOnStage(o)) continue;
+        using Inside = SurfaceObject::VolumeInside;
+        const Inside::State state = volumeInsideState(o);
+        // Di una superficie parametrica non ancora saputa il gas si disegna: se e'
+        // aperta la parita' non torna, e resta quasi vuota per qualche fotogramma.
+        if (state == Inside::Closed || state == Inside::ClosedInverted
+            || (state == Inside::Unknown && o.engineMode != SurfaceObject::ModeImplicit))
             list.push_back(&o);
     }
     return list;
+}
+
+// CHIUSO O APERTO. Il ray marching lo chiede alla sua sonda (runVolumeInsideProbes).
+// Una superficie parametrica e' chiusa se non ha un bordo da disegnare: la sonda
+// dei lati coperti (borderAvailability), o i conti della CPU per un flusso
+// geodetico. Un tubo, se si chiude la sua curva, in ogni sua copia.
+SurfaceObject::VolumeInside::State GLWidget::volumeInsideState(const SurfaceObject &o) const
+{
+    using Inside = SurfaceObject::VolumeInside;
+    if (o.engineMode == SurfaceObject::ModeImplicit) return o.volumeInside ? o.volumeInside->state : Inside::Unknown;
+    if (!o.engine || o.indexCount <= 0) return Inside::Open;
+    if (o.isCustomMesh) {
+        if (o.borderEdgeWidth <= 0) return Inside::Unknown;
+        const float *info = o.borderEdgeData.data() + size_t(8) * o.borderEdgeWidth * 4;
+        for (int side = 0; side < 4; ++side)
+            if (info[4 + side] < 0.5f) return Inside::Open;
+        return Inside::Closed;
+    }
+    if (o.engine->isTubeModeActive()) {
+        for (const MeshPart &p : o.engine->getMeshParts())
+            if (!p.uClosed) return Inside::Open;
+        return Inside::Closed;
+    }
+    switch (o.borderAvailability) {
+    case BorderAvailability::None: return Inside::Closed;
+    case BorderAvailability::Visible: return Inside::Open;
+    case BorderAvailability::Unknown: break;
+    }
+    return Inside::Unknown;
+}
+
+// Si vede dentro: trasparente, o (una superficie parametrica) a fil di ferro.
+bool GLWidget::volumeSeeThrough(const SurfaceObject &o) const
+{
+    if (hasTransparentPart(o)) return true;
+    if (o.engineMode == SurfaceObject::ModeImplicit || !o.engine) return false;
+    for (const MeshPart &p : o.engine->getMeshParts())
+        if (effectivePartRenderMode(o, p) == 2) return true;
+    return o.renderMode == 2;
 }
 
 bool GLWidget::anyVolumeShown() const
@@ -2646,7 +2927,8 @@ bool GLWidget::objectVolumeHasInside(int index) const
     // non cambia bersaglio per un'attesa.
     // Una superficie che il tempo apre e chiude (H3 Hyperboloid) il comando lo
     // tiene: il gas c'e' quando e' chiusa, ma il dock non salta a ogni giro.
-    if (!o || o->engineMode != SurfaceObject::ModeImplicit || !m_scene3D || curvedSpace()) return false;
+    if (!o || !m_scene3D || curvedSpace()) return false;
+    if (o->engineMode != SurfaceObject::ModeImplicit) return !objectVolumeOpen(index);
     return !objectVolumeOpen(index) || (o->volumeInside->usesTime && o->volumeInside->wasClosed);
 }
 
@@ -2663,7 +2945,9 @@ bool GLWidget::objectVolumeShown(int index) const
 // cio' che il codice trova, il codice e il main (kObjectInside).
 QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &code)
 {
-    const QString lib = implicitFieldLibrary(createImplicitFragmentShader(o, 0));
+    const bool mesh = o.engineMode != SurfaceObject::ModeImplicit;
+    const QString lib = mesh ? QStringLiteral("#version 450\n#define VOL_MESH 1\n") + panoramaShaderCode() + halfSpaceShaderCode()
+                             : implicitFieldLibrary(createImplicitFragmentShader(o, 0));
     if (lib.isEmpty()) return QString();
     const QString userCode = code.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : code;
     const bool draw = kind == ObjectCompose;
@@ -2678,7 +2962,7 @@ QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &
     // Panorama e semispazio li porta gia' il campo (createImplicitFragmentShader).
     src += QString::fromLatin1(kRayFunc);
     src += QString::fromLatin1(kObjectInside).replace(QStringLiteral("%BUDGET%"), QString::number(kObjectVolumeBudget));
-    if (draw || kind == ObjectHoles)
+    if (draw || mesh || kind == ObjectHoles)
         src += QString::fromLatin1(kObjectPartsFunc).replace(QStringLiteral("%PARTS%"), QString::number(kObjectParts));
     if (kind == ObjectMedium || stars) {
         src += QString::fromLatin1(kPrelude);
@@ -2686,7 +2970,10 @@ QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &
     }
     QString body;
     if (kind == ObjectMedium || kind == ObjectHoles) body = QString::fromLatin1(kObjectRangeRead);
-    body += QString::fromLatin1(kind == ObjectRange ? kObjectRangeMain
+    if (mesh && (kind == ObjectRange || kind == ObjectHoles)) body += QString::fromLatin1(kMeshLists);
+    if (mesh && kind == ObjectHoles) body += QString::fromLatin1(kMeshParts);
+    body.replace(QStringLiteral("%CROSSINGS%"), QString::number(kObjBindCrossings));
+    body += QString::fromLatin1(kind == ObjectRange ? (mesh ? kMeshRangeMain : kObjectRangeMain)
                                 : kind == ObjectMedium ? kObjectMediumMain
                                 : kind == ObjectHoles ? kObjectHolesMain : kObjectComposeMain);
     body.replace(QStringLiteral("%HOLES_FUNC%"), holesFunc(kObjBindHoles, kObjBindRangeTex));
@@ -2732,6 +3019,19 @@ void GLWidget::setObjectVolumeBindings(SurfaceObject &o)
     using B = QRhiShaderResourceBinding;
     SurfaceObject::Volume &v = o.volume;
     QRhiTexture *tex = o.surfaceTexture ? o.surfaceTexture : m_dummyTexture;
+    if (o.engineMode != SurfaceObject::ModeImplicit) {
+        // Una mesh: niente campo, gli attraversamenti al suo posto.
+        v.rangeSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
+                                  B::uniformBuffer(kObjBindUbo, B::ComputeStage, v.ubo),
+                                  B::bufferLoadStore(kObjBindRange, B::ComputeStage, v.rangeBuf),
+                                  B::bufferLoad(kObjBindCrossings, B::ComputeStage, m_vol.crossings) });
+        v.mediumSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
+                                   B::imageStore(kObjBindRangeTex, B::ComputeStage, m_vol.objRangeTex, 0),
+                                   B::sampledTexture(kObjBindHoles, B::ComputeStage, m_vol.holes, m_vol.nearest),
+                                   B::uniformBuffer(kObjBindUbo, B::ComputeStage, v.ubo),
+                                   B::bufferLoad(kObjBindRange, B::ComputeStage, v.rangeBuf),
+                                   B::imageStore(kObjBindMedium, B::ComputeStage, m_vol.objMedium, 0) });
+    } else {
     v.rangeSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
                               B::sampledTexture(1, B::ComputeStage, tex, m_sampler),
                               B::uniformBuffer(kObjBindUbo, B::ComputeStage, v.ubo),
@@ -2742,6 +3042,7 @@ void GLWidget::setObjectVolumeBindings(SurfaceObject &o)
                                B::bufferLoad(kObjBindRange, B::ComputeStage, v.rangeBuf),
                                B::imageStore(kObjBindMedium, B::ComputeStage, m_vol.objMedium, 0),
                                B::imageStore(kObjBindRangeTex, B::ComputeStage, m_vol.objRangeTex, 0) });
+    }
     v.composeSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::FragmentStage, o.ubo, sizeof(UboData)),
                                 B::sampledTexture(1, B::FragmentStage, tex, m_sampler),
                                 B::uniformBuffer(kObjBindUbo, B::FragmentStage, v.ubo),
@@ -2754,6 +3055,11 @@ void GLWidget::setObjectVolumeBindings(SurfaceObject &o)
         setObjectHolesBindings(o);
         v.holesSrb->updateResources();
     }
+    if (v.crossingsSrb) {
+        setMeshCrossingsBindings(o);
+        v.crossingsSrb->updateResources();
+        v.clearSrb->updateResources();
+    }
     if (!v.ready) return;   // i primi, prima di create()
     v.rangeSrb->updateResources();
     v.mediumSrb->updateResources();
@@ -2765,6 +3071,16 @@ void GLWidget::setObjectHolesBindings(SurfaceObject &o)
     using B = QRhiShaderResourceBinding;
     SurfaceObject::Volume &v = o.volume;
     QRhiTexture *tex = o.surfaceTexture ? o.surfaceTexture : m_dummyTexture;
+    if (o.engineMode != SurfaceObject::ModeImplicit) {
+        v.holesSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
+                                  B::imageStore(kObjBindRangeTex, B::ComputeStage, m_vol.objRangeTex, 0),
+                                  B::imageStore(kObjBindHoles, B::ComputeStage, m_vol.holes, 0),
+                                  B::sampledTexture(kObjBindHolesDepth, B::ComputeStage, m_vol.depth, m_vol.nearest),
+                                  B::uniformBuffer(kObjBindUbo, B::ComputeStage, v.ubo),
+                                  B::bufferLoad(kObjBindRange, B::ComputeStage, v.rangeBuf),
+                                  B::bufferLoad(kObjBindCrossings, B::ComputeStage, m_vol.crossings) });
+        return;
+    }
     v.holesSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
                               B::sampledTexture(1, B::ComputeStage, tex, m_sampler),
                               B::imageStore(kObjBindRangeTex, B::ComputeStage, m_vol.objRangeTex, 0),
@@ -2774,8 +3090,123 @@ void GLWidget::setObjectHolesBindings(SurfaceObject &o)
                               B::bufferLoad(kObjBindRange, B::ComputeStage, v.rangeBuf) });
 }
 
+// GLI ATTRAVERSAMENTI (kMeshLists): il buffer della vista di adesso.
+bool GLWidget::ensureCrossings(const QSize &outputSize)
+{
+    if (m_vol.crossings && m_vol.crossingsSize == outputSize) return true;
+    dropResource(m_vol.crossings);
+    const quint32 pixels = quint32(outputSize.width()) * quint32(outputSize.height());
+    m_vol.crossingsNodes = pixels * kMeshNodesPerPixel;
+    m_vol.crossings = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+                                       (4 + pixels + 2 * m_vol.crossingsNodes) * quint32(sizeof(quint32)));
+    if (!m_vol.crossings->create()) {
+        dropResource(m_vol.crossings);
+        return false;
+    }
+    m_vol.crossingsSize = outputSize;
+    return true;
+}
+
+void GLWidget::setMeshCrossingsBindings(SurfaceObject &o)
+{
+    using B = QRhiShaderResourceBinding;
+    SurfaceObject::Volume &v = o.volume;
+    // Quelli della superficie (ensureDynamicBindings), piu' il buffer.
+    v.crossingsSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::VertexStage | B::FragmentStage, o.ubo, sizeof(UboData)),
+                                  B::sampledTexture(1, B::FragmentStage,
+                                                    o.bindingsDynTexture ? o.bindingsDynTexture : m_dummyTexture, m_sampler),
+                                  tubeFramesBinding(o), borderEdgesBinding(o), sharedEdgesBinding(o), peelPrevBinding(),
+                                  B::bufferLoadStore(kMeshBindCrossings, B::FragmentStage, m_vol.crossings) });
+    v.clearSrb->setBindings({ B::uniformBufferWithDynamicOffset(0, B::ComputeStage, o.ubo, sizeof(UboData)),
+                              B::bufferLoadStore(kObjBindCrossings, B::ComputeStage, m_vol.crossings) });
+}
+
+// La passata della mesh che li scrive, e il compute che svuota le liste. Il vertex
+// e' quello della superficie, compilato per le versioni coi buffer (bakeStorage).
+bool GLWidget::ensureMeshCrossings(SurfaceObject &o)
+{
+    SurfaceObject::Volume &v = o.volume;
+    if (v.crossings) return true;
+    const auto fail = [&](const QString &why) {
+        v.error = why;
+        v.failed = true;
+        v.ready = false;   // non si ritenta finche' la chiave non cambia
+        qWarning().noquote() << "Volume dell'oggetto: gli attraversamenti della mesh non si disegnano:" << why;
+        return false;
+    };
+    if (o.volumeVsSource.isEmpty() || o.peelFsSource.isEmpty()) return fail(QStringLiteral("no surface shader"));
+    QString fsSource = o.peelFsSource;
+    fsSource.replace(QLatin1String("#define PEEL\n"), QLatin1String("#define VOLUME_CROSSINGS\n"));
+    QString clearSource = QStringLiteral("#version 450\n") + QString::fromLatin1(kMeshClearMain);
+    clearSource.replace(QStringLiteral("%CROSSINGS%"), QString::number(kObjBindCrossings));
+    QShader vs, fs, cs;
+    QString error;
+    if (!TubeCurveSampler::bakeStorage(rhi(), o.volumeVsSource, QShader::VertexStage, &vs, &error)
+        || !TubeCurveSampler::bakeStorage(rhi(), fsSource, QShader::FragmentStage, &fs, &error)
+        || !TubeCurveSampler::bakeCompute(rhi(), clearSource, &cs, &error))
+        return fail(error);
+    v.crossingsSrb = rhi()->newShaderResourceBindings();
+    v.clearSrb = rhi()->newShaderResourceBindings();
+    setMeshCrossingsBindings(o);
+    v.clear = rhi()->newComputePipeline();
+    v.clear->setShaderStage({ QRhiShaderStage::Compute, cs });
+    v.clear->setShaderResourceBindings(v.clearSrb);
+    QRhiVertexInputLayout layout;
+    layout.setBindings({ { sizeof(Vertex) } });
+    layout.setAttributes({ { 0, 0, QRhiVertexInputAttribute::Float4, offsetof(Vertex, position) },
+                           { 0, 1, QRhiVertexInputAttribute::Float4, offsetof(Vertex, normal) },
+                           { 0, 2, QRhiVertexInputAttribute::Float2, offsetof(Vertex, texCoord) } });
+    // Nel colore della vista, senza scriverci.
+    QRhiGraphicsPipeline::TargetBlend none;
+    none.colorWrite = {};
+    v.crossings = rhi()->newGraphicsPipeline();
+    v.crossings->setVertexInputLayout(layout);
+    v.crossings->setShaderStages({ { QRhiShaderStage::Vertex, vs }, { QRhiShaderStage::Fragment, fs } });
+    v.crossings->setSampleCount(1);
+    v.crossings->setDepthTest(false);
+    v.crossings->setDepthWrite(false);
+    v.crossings->setCullMode(QRhiGraphicsPipeline::None);
+    v.crossings->setTargetBlends({ none });
+    v.crossings->setShaderResourceBindings(v.crossingsSrb);
+    v.crossings->setRenderPassDescriptor(m_vol.rpCompose);
+    if (!v.crossingsSrb->create() || !v.clearSrb->create() || !v.clear->create() || !v.crossings->create()) {
+        dropResource(v.crossings);
+        dropResource(v.crossingsSrb);
+        dropResource(v.clear);
+        dropResource(v.clearSrb);
+        return fail(QStringLiteral("cannot create the pipeline"));
+    }
+    return true;
+}
+
+// Tutte le parti della mesh, opache, trasparenti o a fil di ferro: la superficie
+// e' una sola (drawObject, il disegno del solido).
+void GLWidget::drawMeshCrossings(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &outputSize)
+{
+    cb->beginPass(m_vol.rtCompose, QColor(0, 0, 0, 0), { 1.0f, 0 });
+    if (o.indexCount > 0 && o.vbo && o.ibo) {
+        cb->setGraphicsPipeline(o.volume.crossings);
+        cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
+        const QRhiCommandBuffer::VertexInput vertices(o.vbo, 0);
+        const std::vector<MeshPart> &parts = o.engine->getMeshParts();
+        const auto draw = [&](quint32 block, int indexOffset, int indexCount, int vertexOffset) {
+            const QRhiCommandBuffer::DynamicOffset ofs(0, block * o.uboBlockStride);
+            cb->setShaderResources(o.volume.crossingsSrb, 1, &ofs);
+            cb->setVertexInput(0, 1, &vertices, o.ibo, quint32(indexOffset * sizeof(unsigned int)), QRhiCommandBuffer::IndexUInt32);
+            cb->drawIndexed(indexCount, 1, 0, vertexOffset);
+        };
+        if (parts.size() > 1) {
+            for (const MeshPart &p : parts)
+                if (p.indexCount > 0) draw(quint32(p.meshIndex), p.indexOffset, p.indexCount, p.vertexOffset);
+        } else {
+            draw(0, 0, o.indexCount, 0);
+        }
+    }
+    cb->endPass();
+}
+
 // Il programma che scrive la lista degli interni di un oggetto: solo quando serve,
-// cioe' col volume della scena acceso. Si butta con gli altri (releaseObjectVolume).
+// cioe' col volume della scena acceso, o per una superficie parametrica. Si butta con gli altri (releaseObjectVolume).
 bool GLWidget::ensureObjectHoles(SurfaceObject &o)
 {
     SurfaceObject::Volume &v = o.volume;
@@ -2808,7 +3239,9 @@ bool GLWidget::ensureObjectHoles(SurfaceObject &o)
 bool GLWidget::ensureObjectVolumePrograms(SurfaceObject &o)
 {
     SurfaceObject::Volume &v = o.volume;
-    const QString key = QString::number(o.implicitPipelineGen)
+    const bool mesh = o.engineMode != SurfaceObject::ModeImplicit;
+    if (mesh && !ensureCrossings(m_vol.targetsSize)) return false;
+    const QString key = (mesh ? QStringLiteral("mesh%1").arg(o.peelSourceGen) : QString::number(o.implicitPipelineGen))
                       + QStringLiteral("|%1|%2|").arg(quintptr(m_vol.rpCompose))
                             .arg(o.volumeInside && o.volumeInside->state == SurfaceObject::VolumeInside::ClosedInverted)
                       + v.code;
@@ -2901,6 +3334,10 @@ void GLWidget::releaseObjectVolume(SurfaceObject &o)
     dropResource(v.composeSrb);
     dropResource(v.holes);
     dropResource(v.holesSrb);
+    dropResource(v.crossings);
+    dropResource(v.crossingsSrb);
+    dropResource(v.clear);
+    dropResource(v.clearSrb);
     v.holesFailed = false;
     dropResource(v.rangeBuf);
     dropResource(v.ubo);
@@ -2916,8 +3353,7 @@ void GLWidget::releaseObjectVolume(SurfaceObject &o)
 bool GLWidget::objectVolumeOpen(int index) const
 {
     const SurfaceObject *o = objectAt(index);
-    return o && o->engineMode == SurfaceObject::ModeImplicit && o->volumeInside
-           && o->volumeInside->state == SurfaceObject::VolumeInside::Open;
+    return o && volumeInsideState(*o) == SurfaceObject::VolumeInside::Open;
 }
 
 void GLWidget::releaseVolumeInside(SurfaceObject &o)
@@ -2938,6 +3374,15 @@ QRhiResourceUpdateBatch *GLWidget::runVolumeInsideProbes(QRhiCommandBuffer *cb, 
     if (!m_scene3D || curvedSpace() || !rhi()->isFeatureSupported(QRhi::Compute)) return updates;
     for (size_t k = 1; k < m_objects.size() && k < ubos.size(); ++k) {
         SurfaceObject &o = *m_objects[k];
+        if (o.engineMode != SurfaceObject::ModeImplicit && int(k) == selectedObject()) {
+            // Una superficie parametrica non ha una sonda sua: si avvisa il dock
+            // quando la risposta cambia (volumeInsideState).
+            const Inside::State state = volumeInsideState(o);
+            if (state != o.volumeMeshState) {
+                o.volumeMeshState = state;
+                QMetaObject::invokeMethod(this, [this] { emit objectVolumeInsideChanged(); }, Qt::QueuedConnection);
+            }
+        }
         if (o.engineMode != SurfaceObject::ModeImplicit || !o.ubo) continue;
         if (!o.volume.enabled && int(k) != selectedObject()) continue;
         if (!o.volumeInside) o.volumeInside = std::make_shared<Inside>();

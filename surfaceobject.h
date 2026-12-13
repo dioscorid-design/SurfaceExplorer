@@ -353,6 +353,7 @@ struct SurfaceObject
     QRhiGraphicsPipeline *pipelinePeel = nullptr;
     QString peelFsSource;
     QShader peelVs;
+    QString volumeVsSource;        // il vertex, per gli attraversamenti del volume (glwidget_volume.cpp)
     int peelSourceGen = 0;
     int peelBuiltGen = -1;
     // BORDO: pipeline proprie, opaca e a linee, con lo stato di pipelineOpaque
@@ -475,6 +476,11 @@ struct SurfaceObject
         QRhiComputePipeline *holes = nullptr;
         QRhiShaderResourceBindings *holesSrb = nullptr;
         bool holesFailed = false;
+        // Una superficie parametrica: la passata che scrive gli attraversamenti.
+        QRhiGraphicsPipeline *crossings = nullptr;
+        QRhiShaderResourceBindings *crossingsSrb = nullptr;
+        QRhiComputePipeline *clear = nullptr;
+        QRhiShaderResourceBindings *clearSrb = nullptr;
         int holeSlot = -1;
         int holeBase = 0;
         int holeLayers = 0;
@@ -503,6 +509,8 @@ struct SurfaceObject
         QRhiReadbackResult result;
     };
     std::shared_ptr<VolumeInside> volumeInside;
+    // Di una superficie parametrica: l'ultimo detto al dock (GLWidget::volumeInsideState).
+    VolumeInside::State volumeMeshState = VolumeInside::Unknown;
 
     // ==========================================================
     // BORDO: SONDA (vedi GLWidget::borderAvailability)

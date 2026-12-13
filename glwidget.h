@@ -1098,9 +1098,10 @@ public:
     float volumeTime() const { return m_vol.time; }
 
     // IL VOLUME DENTRO UN OGGETTO (scelta dell'utente, 2026-12-11; per ora
-    // nelle scene R3 e negli oggetti di ray marching): gas fissato all'oggetto,
-    // che si muove e gira con lui, solo dove l'oggetto ha un dentro (il campo
-    // del ray marching negativo, nella sua scatola di taglio). Lo stesso
+    // nelle scene R3): gas fissato all'oggetto, che si muove e gira con lui, solo
+    // dove l'oggetto ha un dentro (il campo del ray marching negativo, nella sua
+    // scatola di taglio; fra un attraversamento e l'altro di una superficie
+    // parametrica chiusa, dal 2026-12-13). Lo stesso
     // contratto del volume della scena, ma p e' il punto dell'oggetto diviso
     // la sua Scale; Quality e' quella della scena, Reach non conta (il gas
     // arriva dovunque arrivi l'oggetto). index = l'oggetto
@@ -1116,10 +1117,10 @@ public:
     bool objectVolumeAnimating(int index) const;
     float objectVolumeTime(int index) const;
     QString objectVolumeError(int index) const;
-    // L'oggetto ha un dentro per il gas: ray marching, in una scena R3.
+    // L'oggetto ha un dentro per il gas: chiuso, in una scena R3.
     bool objectVolumeHasInside(int index) const;
-    // Un'implicita APERTA (un piano, un iperboloide, un giroide senza fine, una
-    // superficie a guscio tagliata dal cubo): non chiude niente da riempire.
+    // Una superficie APERTA (un piano, un iperboloide, un giroide senza fine, una
+    // a guscio tagliata dal cubo; una parametrica col bordo): niente da riempire.
     bool objectVolumeOpen(int index) const;
     // Il suo volume si disegna: acceso, con un dentro, in scena, il codice compila.
     bool objectVolumeShown(int index) const;
@@ -2624,6 +2625,9 @@ private:
         // holed: in questo fotogramma.
         bool holed = false;
         QRhiTexture *holes = nullptr;
+        QRhiBuffer *crossings = nullptr;      // gli attraversamenti di una mesh (kMeshLists)
+        quint32 crossingsNodes = 0;
+        QSize crossingsSize;
         QRhiComputePipeline *holedCompute = nullptr;
         QRhiGraphicsPipeline *holedComposite = nullptr;
         QRhiShaderResourceBindings *holedCompositeSrb = nullptr;
@@ -2639,6 +2643,16 @@ private:
     bool buildVolumePrograms(bool holed, QRhiComputePipeline *&compute, QRhiGraphicsPipeline *&composite,
                              QRhiShaderResourceBindings *compositeSrb);
     bool ensureVolumeHoles(const QSize &outputSize, int layers);
+    bool ensureHoledPrograms();
+    // L'interno di un oggetto, di ray marching o parametrico: chiuso, aperto, non
+    // ancora saputo.
+    SurfaceObject::VolumeInside::State volumeInsideState(const SurfaceObject &o) const;
+    bool volumeSeeThrough(const SurfaceObject &o) const;
+    // Gli attraversamenti di una superficie parametrica (kMeshLists).
+    bool ensureCrossings(const QSize &outputSize);
+    bool ensureMeshCrossings(SurfaceObject &o);
+    void setMeshCrossingsBindings(SurfaceObject &o);
+    void drawMeshCrossings(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &outputSize);
     bool ensureVolumeTargets(const QSize &size);
     bool ensureVolumeGrid(const QSize &outputSize, bool env);
     // Prima del main pass; false = niente volume in questo fotogramma.

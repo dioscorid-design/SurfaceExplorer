@@ -43,6 +43,14 @@ layout(location = 1) out float PeelDepth;
 layout(binding = 5) uniform sampler2D u_peelPrev;
 #endif
 
+#ifdef VOLUME_CROSSINGS
+// IL VOLUME DENTRO UNA SUPERFICIE PARAMETRICA (glwidget_volume.cpp, kMeshLists):
+// invece del colore, la distanza di OGNI frammento va nella lista del suo pixel
+// (data: prima una testa per pixel, poi i nodi, distanza e successivo). Vive solo in
+// questa variante: il blocco SceneUBO non cambia.
+layout(std430, binding = 6) buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint data[]; } crossings;
+#endif
+
 layout(std140, binding = 0) uniform SceneUBO {
     mat4 u_mvpMatrix;
     mat4 u_mvMatrix;
@@ -282,6 +290,22 @@ void main() {
     float _cutV = mix(ubuf.v_min, ubuf.v_max, 1.0 - v_texCoord.y);
     if (ubuf.u_isBorder == 0 && cutHere(_cutU, _cutV)) {
         discard;
+    }
+#endif
+
+#ifdef VOLUME_CROSSINGS
+    {
+        // Nel Panorama la profondita' dello schermo (e' gia' la distanza), altrove
+        // quella dell'occhio, esatta anche lontano.
+        const ivec2 px = ivec2(gl_FragCoord.xy);
+        const uint at = atomicAdd(crossings.count, 1u);
+        if (at < crossings.capacity) {
+            const uint node = crossings.width * crossings.height + 2u * at;
+            crossings.data[node] = floatBitsToUint(ubuf.u_projMode == 3 ? gl_FragCoord.z : -v_pos.z);
+            crossings.data[node + 1u] = atomicExchange(crossings.data[uint(px.y) * crossings.width + uint(px.x)], at + 1u);
+        }
+        FragColor = vec4(0.0);
+        return;
     }
 #endif
 

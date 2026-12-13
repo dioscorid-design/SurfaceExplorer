@@ -105,14 +105,14 @@ void ScenarioTest::runSceneVolumeScenarios()
     if (!buildSceneOn(false, kTorus)) return;
     wait(300);
     // Il volume della scena e' quello dell'ambiente (2026-12-11: il bersaglio
-    // Volume agisce sul selezionato); il toro, parametrico, non ha un dentro.
+    // Volume agisce sul selezionato); il toro, chiuso, ha il suo.
     m_mw->selectSceneObjectFromUi(1);
-    wait(150);
-    const bool torusNoVolume = !radio->isVisibleTo(ui->panelBackgroundTarget);
+    wait(1200);   // la sonda del bordo aspetta che la geometria si fermi
+    const bool torusVolume = radio->isVisibleTo(ui->panelBackgroundTarget) && gl->objectVolumeHasInside(1);
     m_mw->selectSceneObjectFromUi(0);
     wait(150);
-    check(torusNoVolume && radio->isVisibleTo(ui->panelBackgroundTarget),
-          QStringLiteral("col toro selezionato il radio Volume non c'e' (nessun dentro), con l'ambiente si'"));
+    check(torusVolume && radio->isVisibleTo(ui->panelBackgroundTarget),
+          QStringLiteral("il radio Volume c'e' col toro selezionato (chiuso) e con l'ambiente"));
 
     // IL CLIC SU VOLUME: il bersaglio, i cursori al posto della forma, la casella.
     const QImage off = shot(QStringLiteral("scene-volume-off.png"));
@@ -313,22 +313,22 @@ void ScenarioTest::runSceneVolumeScenarios()
     m_mw->m_volumeDensitySlider->setValue(100);
     wait(100);
 
-    // Col bersaglio Volume, selezionando il toro (senza dentro) il dock lascia
-    // il Volume (per un oggetto lo sfondo e' spento: la superficie), e il
-    // volume della scena resta; di nuovo l'ambiente, Volume.
+    // Col bersaglio Volume, selezionando il toro (chiuso) il dock mostra il volume
+    // del toro, spento, e quello della scena resta; di nuovo l'ambiente, il suo.
+    // (Una superficie aperta: runMeshVolumeScenarios.)
     radio->click();
     wait(100);
     m_mw->selectSceneObjectFromUi(1);
     wait(200);
-    const bool backToBackground = !m_mw->editingVolume() && !radio->isChecked();
+    const bool onTorus = m_mw->editingVolume() && radio->isChecked() && !ui->chkBoxTexture->isChecked()
+                         && !gl->objectVolumeEnabled(1) && gl->volumeShown();
     m_mw->selectSceneObjectFromUi(0);
     wait(200);
-    radio->click();
-    wait(100);
-    check(backToBackground && m_mw->editingVolume() && m_mw->m_scene.volume.enabled && gl->volumeShown(),
-          QStringLiteral("col Volume, selezionando il toro (senza dentro) il dock lascia il Volume (%1); il volume "
-                         "della scena resta (%2 %3), e con l'ambiente il bersaglio torna Volume (%4)")
-              .arg(backToBackground).arg(m_mw->m_scene.volume.enabled).arg(gl->volumeShown()).arg(m_mw->editingVolume()));
+    check(onTorus && m_mw->editingVolume() && ui->chkBoxTexture->isChecked() && m_mw->m_scene.volume.enabled
+              && gl->volumeShown(),
+          QStringLiteral("col Volume, selezionando il toro il dock mostra il suo volume, spento (%1); quello della "
+                         "scena resta (%2 %3), e con l'ambiente torna il suo")
+              .arg(onTorus).arg(m_mw->m_scene.volume.enabled).arg(gl->volumeShown()));
 
     // CAMBIO DI SPAZIO: in H3 e in S3 il volume resta e si disegna (da dentro;
     // scelte dell'utente, 2026-12-06), il bersaglio Volume resta.
@@ -743,6 +743,7 @@ void ScenarioTest::runSceneVolumeScenarios()
     runObjectVolumeScenarios();
     runObjectVolumePairScenarios();
     runObjectVolumeOpenScenarios();
+    runMeshVolumeScenarios();
 
     // NEW: il volume se ne va.
     newScene();
@@ -1339,6 +1340,264 @@ void ScenarioTest::volumeZoomChecks()
     wait(60);
 }
 
+// IL VOLUME DENTRO UNA SUPERFICIE PARAMETRICA (chiesto dall'utente, 2026-12-13):
+// l'interno si legge dagli attraversamenti del raggio. Un gas uniforme che solo
+// splende fa luce quanto la corda del raggio nell'interno: si misura quella, pixel
+// per pixel, cosi' si vedono anche le righe di una cucitura.
+void ScenarioTest::runMeshVolumeScenarios()
+{
+    using Inside = SurfaceObject::VolumeInside;
+    GLWidget *gl = m_mw->ui->glWidget;
+    Ui::MainWindow *ui = m_mw->ui;
+    m_lines.append(QStringLiteral("-- il volume dentro una superficie parametrica --"));
+    const QString base = QStringLiteral("surfaces/Parametric/");
+    const QString glow = QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.03, 0.0, 0.0); }\n");   // per unita' di p: 0.3 dell'oggetto
+    const auto still = [&] {
+        gl->setNutationSpeed(0.0f);
+        gl->setPrecessionSpeed(0.0f);
+        gl->setSpinSpeed(0.0f);
+        if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+        gl->setObjectPosition(QVector3D());
+        gl->setObjectScale(1.0f);
+        gl->setCameraYaw(0.0f);
+        gl->setCameraPitch(0.0f);
+        gl->setCameraRoll(0.0f);
+    };
+    // La risposta della sonda del bordo: aspetta che la geometria si fermi.
+    const auto inside = [&] {
+        for (int i = 0; i < 40 && gl->volumeInsideState(*gl->m_objects[1]) == Inside::Unknown; ++i) wait(100);
+        wait(100);
+        return int(gl->volumeInsideState(*gl->m_objects[1]));
+    };
+    const auto grab = [&](const QString &file) {
+        wait(250);
+        const QImage img = gl->grabFramebuffer();
+        if (!file.isEmpty()) img.save(m_outDir + QLatin1Char('/') + file);
+        return img;
+    };
+    // La luce del gas (verde, 0..255) in ogni punto: con lui meno con un volume
+    // vuoto (non spento: in ortogonale un volume acceso sposta il piano vicino).
+    const auto light = [&](const QString &file) {
+        const QString code = gl->m_objects[1]->volume.code;
+        gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0); }\n"));
+        gl->setObjectVolumeEnabled(1, true);
+        const QImage off = grab(QString());
+        gl->setObjectVolumeCode(1, code);
+        const QImage on = grab(file);
+        QVector<int> v(off.width() * off.height());
+        for (int y = 0; y < off.height(); ++y)
+            for (int x = 0; x < off.width(); ++x)
+                v[y * off.width() + x] = qGreen(on.pixel(x, y)) - qGreen(off.pixel(x, y));
+        return std::make_pair(off.size(), v);
+    };
+
+    // LA SFERA di raggio 1: la corda a ogni distanza dal centro, da tre direzioni
+    // (la cucitura e i poli davanti, di lato, di sbieco). I limiti del file sono
+    // troncati (6.28318): la cucitura ha davvero una fessura.
+    if (!buildScene(false, { base + QStringLiteral("Surfaces/Equations/R3/Sphere.json") })) return;
+    m_mw->selectSceneObjectFromUi(1);
+    still();
+    check(inside() == Inside::Closed && m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget),
+          QStringLiteral("sfera parametrica: chiusa, col radio Volume"));
+    gl->setObjectVolumeCode(1, glow);
+    gl->setAlpha(0.02f);
+    const double tanHalf = std::tan(22.5 * M_PI / 180.0);
+    struct Pose {
+        const char *name;
+        QVector3D axis;
+        float angle;
+        float z;
+    };
+    for (const Pose &p : { Pose{ "com'e'", QVector3D(1.0f, 0.0f, 0.0f), 0.0f, 4.0f },
+                           Pose{ "di lato", QVector3D(1.0f, 0.0f, 0.0f), 90.0f, 4.0f },
+                           Pose{ "di sbieco", QVector3D(1.0f, 0.7f, 0.2f), 50.0f, 4.0f },
+                           Pose{ "da dentro", QVector3D(1.0f, 0.7f, 0.2f), 50.0f, 0.4f } }) {
+        gl->setRotationQuat(QQuaternion::fromAxisAndAngle(p.axis, p.angle));
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, p.z));
+        const auto l = light(QStringLiteral("mesh-volume-sphere-%1.png").arg(int(p.angle + p.z * 1000)));
+        const int w = l.first.width(), h = l.first.height();
+        int wrong = 0, outside = 0, covered = 0;
+        double worst = 0.0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const double tx = (x + 0.5 - 0.5 * w) / (0.5 * h) * tanHalf, ty = (y + 0.5 - 0.5 * h) / (0.5 * h) * tanHalf;
+                const double n = std::sqrt(1.0 + tx * tx + ty * ty);
+                // La distanza del raggio dal centro, e il piede della perpendicolare.
+                const double along = p.z / n, d2 = double(p.z) * p.z - along * along;
+                double chord = d2 < 1.0 ? 2.0 * std::sqrt(1.0 - d2) : 0.0;
+                if (p.z < 1.0f) chord = along + std::sqrt(std::max(0.0, 1.0 - d2));
+                // Il poligono sta dentro la sfera: sull'orlo la corda vera cala.
+                if (chord > 0.0 && chord < 0.5) continue;
+                // Le pareti, appena visibili, ne tolgono un cinquantesimo ciascuna.
+                const double walls = p.z < 1.0f ? 0.98 : 0.98 * 0.98;
+                const double got = l.second[y * w + x], want = 255.0 * 0.3 * chord * walls;
+                if (chord == 0.0) { if (got > 3) ++outside; continue; }
+                ++covered;
+                worst = std::max(worst, std::abs(got - want));
+                if (std::abs(got - want) > 4.0) ++wrong;
+            }
+        check(covered > 10000 && wrong == 0 && outside == 0,
+              QStringLiteral("sfera parametrica %1: la luce del gas e' quella della corda (%2 punti, %3 sbagliati, scarto "
+                             "massimo %4; fuori %5)")
+                  .arg(QLatin1String(p.name)).arg(covered).arg(wrong).arg(worst, 0, 'f', 1).arg(outside));
+    }
+
+    // OPACA, DA FUORI: il gas non si vede, da vicino, da lontano e in ortogonale.
+    gl->setAlpha(1.0f);
+    gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 3.0, 2.0, 0.6); }\n"
+        "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.5); color = vec3(1.0); return 2.0; }\n"));
+    const int projection = gl->projectionMode;
+    for (const auto &[name, z, scale, mode] : { std::make_tuple("vicino", 1.5f, 1.0f, projection),
+                                                std::make_tuple("a 4", 4.0f, 1.0f, projection),
+                                                std::make_tuple("grande 20, a 60", 60.0f, 20.0f, projection),
+                                                std::make_tuple("ortogonale", 4.0f, 1.0f, int(GLWidget::Ortho4D)) }) {
+        gl->setProjectionMode(mode);
+        gl->setObjectScale(scale);
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, z));
+        const auto l = light(QString());
+        int different = 0, worst = 0;
+        for (int v : l.second) {
+            if (std::abs(v) > 4) ++different;
+            worst = std::max(worst, std::abs(v));
+        }
+        check(different == 0, QStringLiteral("sfera parametrica opaca da fuori (%1): il gas dentro non si vede (%2 punti "
+                                             "diversi, scarto massimo %3)").arg(QLatin1String(name)).arg(different).arg(worst));
+    }
+    gl->setProjectionMode(projection);
+    still();
+
+    // Da dentro, opaca: il gas davanti alla parete. E a fil di ferro, da fuori.
+    const auto lit = [](const std::pair<QSize, QVector<int>> &l) {
+        int n = 0;
+        for (int v : l.second) if (v > 30) ++n;
+        return n;
+    };
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.3f));
+    const int within = lit(light(QStringLiteral("mesh-volume-inside.png")));
+    gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+    ui->radioSurface->click();
+    ui->radioWF->click();
+    const int wires = lit(light(QStringLiteral("mesh-volume-wire.png")));
+    ui->radioPhong->click();
+    check(within > 100000 && wires > 20000,
+          QStringLiteral("sfera parametrica: il gas si vede da dentro l'opaca (%1 punti) e nel fil di ferro (%2)")
+              .arg(within).arg(wires));
+
+    // IL GAS DELLA SCENA resta fuori, come dal ray marching.
+    gl->setAlpha(0.25f);
+    gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 3.0, 0.0, 0.6); }\n"));
+    gl->setObjectVolumeEnabled(1, true);
+    gl->setVolumeScale(1.0f);
+    gl->setVolumeCode(QStringLiteral("vec4 volume(vec3 p) { return length(p) < 0.5 ? vec4(2.0, 0.0, 1.0, 1.5) : vec4(0.0); }\n"));
+    gl->setVolumeEnabled(true);
+    const QImage kept = grab(QStringLiteral("mesh-volume-apart.png"));
+    gl->setVolumeCode(QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0); }\n"));
+    const QImage empty = grab(QString());
+    gl->setVolumeEnabled(false);
+    int mixed = 0;
+    for (int y = 0; y < kept.height(); y += 2)
+        for (int x = 0; x < kept.width(); x += 2)
+            if (std::abs(qRed(kept.pixel(x, y)) - qRed(empty.pixel(x, y))) > 3) ++mixed;
+    check(mixed == 0, QStringLiteral("gas della scena dentro la sfera parametrica: non ci entra (%1 punti diversi)").arg(mixed));
+
+    // NEL PANORAMA e in una CATTURA a 6000 pixel, ben oltre la vista: il gas c'e'.
+    gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+    const bool panorama = gl->panoramaView();
+    const int around = lit(light(QStringLiteral("mesh-volume-panorama.png")));
+    gl->setProjectionMode(projection);
+    const auto green = [&](bool on) {
+        gl->setObjectVolumeEnabled(1, on);
+        gl->beginHiResCapture(6000, 3376);
+        const QImage img = gl->getFrameForVideo(6000, 3376, true);
+        gl->endHiResCapture();
+        wait(200);
+        return img.isNull() ? -1 : qGreen(img.pixel(img.width() / 2, img.height() / 2));
+    };
+    const int gasOff = green(false), gasOn = green(true);
+    check(panorama && around > 3000 && gasOff >= 0 && gasOn > gasOff + 30,
+          QStringLiteral("sfera parametrica: il gas nel Panorama (%1 punti) e in una cattura a 6000x3376 (verde al centro "
+                         "%2 -> %3)").arg(around).arg(gasOff).arg(gasOn));
+
+    // DALLA LIBRARY, salvata e riaperta.
+    {
+        const QVector<LibraryItem> &all = m_mw->m_libraryManager.m_textures;
+        int volume = -1;
+        for (int i = 0; i < all.size(); ++i) if (all[i].isVolume && all[i].name == QLatin1String("Nebula")) volume = i;
+        if (volume >= 0) m_mw->handleTextureSelection(volume);
+        wait(400);
+        const QString code = m_mw->m_scene.volume.code;
+        const bool applied = m_mw->editingVolume() && gl->objectVolumeShown(1) && gl->objectVolumeError(1).isEmpty()
+                             && !code.isEmpty() && gl->m_objects[1]->volume.code == code;
+        PresetSerializer::MotionRunState run;
+        const QJsonObject scene = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Mesh Volume"), run, false);
+        const QString path = m_outDir + QStringLiteral("/mesh-volume.json");
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(scene).toJson());
+        f.close();
+        m_discardOnPrompt = true;
+        const bool loaded = m_mw->loadSceneFile(path);
+        m_discardOnPrompt = false;
+        wait(1500);
+        check(applied && loaded && gl->objectVolumeShown(1) && gl->m_objects[1]->volume.code == code
+                  && !m_mw->hasUnsavedWork(),
+              QStringLiteral("Nebula dalla Library nella sfera parametrica (%1), salvata e riaperta: c'e' (%2)")
+                  .arg(applied).arg(gl->objectVolumeShown(1)));
+    }
+
+    // IL TORO: di taglio due tratti, e nel buco niente.
+    if (!buildScene(false, { base + QStringLiteral("Surfaces/Equations/R3/Torus.json") })) return;
+    m_mw->selectSceneObjectFromUi(1);
+    still();
+    const int torus = inside();
+    gl->setAlpha(0.02f);
+    gl->setObjectVolumeCode(1, glow);
+    QStringList got;
+    bool through = true;
+    for (const float angle : { 0.0f, 90.0f }) {
+        gl->setRotationQuat(QQuaternion::fromAxisAndAngle(1.0f, 0.0f, 0.0f, angle));
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 12.0f));
+        const auto l = light(QStringLiteral("mesh-volume-torus-%1.png").arg(int(angle)));
+        const int mid = l.second[(l.first.height() / 2) * l.first.width() + l.first.width() / 2];
+        got << QStringLiteral("%1 gradi: centro %2, accesi %3").arg(angle).arg(mid).arg(lit(l));
+        through = through && (angle == 0.0f || mid > 20 || mid <= 3);
+    }
+    check(torus == Inside::Closed && through, QStringLiteral("toro parametrico: %1").arg(got.join(QStringLiteral("; "))));
+
+    // APERTE: niente radio, e una texture Volumes si rifiuta. Col Volume, il dock
+    // lascia il bersaglio.
+    int nebula = -1;
+    const QVector<LibraryItem> &tex = m_mw->m_libraryManager.m_textures;
+    for (int i = 0; i < tex.size(); ++i) if (tex[i].isVolume && tex[i].name == QLatin1String("Nebula")) nebula = i;
+    struct Case {
+        const char *file;
+        int state;
+    };
+    for (const Case &c : { Case{ "Surfaces/Equations/R3/Enneper.json", Inside::Open },
+                           Case{ "Surfaces/Equations/R3/Oloid.json", Inside::Closed },
+                           Case{ "Surfaces/Equations/Non-orientables/Klein Bottle 3D.json", Inside::Closed },
+                           Case{ "Surfaces/Tubes/Trefoil Tube.json", Inside::Closed },
+                           Case{ "Solid Curves/Single Curves/Open Helix.json", Inside::Open },
+                           Case{ "Solid Curves/Single Curves/Trefoil Knot.json", Inside::Closed },
+                           Case{ "Surfaces/Multi Meshes/Nested Tori.json", Inside::Closed } }) {
+        if (!buildScene(false, { base + QLatin1String(c.file) })) continue;
+        m_mw->selectSceneObjectFromUi(0);
+        wait(100);
+        m_mw->m_radioVolume->click();
+        m_mw->selectSceneObjectFromUi(1);
+        const int state = inside();
+        wait(200);
+        const bool radio = m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget);
+        m_lastPopup.clear();
+        if (c.state == Inside::Open && nebula >= 0) m_mw->handleTextureSelection(nebula);
+        wait(200);
+        const bool refused = m_lastPopup.contains(QLatin1String("This surface is open"));
+        check(state == c.state && radio == (state != Inside::Open) && m_mw->editingVolume() == radio
+                  && refused == (c.state == Inside::Open),
+              QStringLiteral("%1: %2 (1 chiusa, 3 aperta), radio Volume %3, texture Volumes rifiutata %4")
+                  .arg(QLatin1String(c.file)).arg(state).arg(radio).arg(refused));
+    }
+}
+
 // DUE OGGETTI VUOTI (Density a 0) in un gas della scena uniforme che solo
 // splende: al centro manca la luce dei tratti dentro l'uno o l'altro, contata una
 // volta sola. La piccola dentro la grande: quanto la grande; dietro: la somma;
@@ -1564,6 +1823,73 @@ int ScenarioTest::volumeInsideOf(int index)
     }
     const SurfaceObject *o = gl->objectAt(index);
     return o && o->volumeInside ? int(o->volumeInside->state) : 0;
+}
+
+// LA STESSA COSA per le superfici PARAMETRICHE, tubi e multi-mesh compresi: il
+// giudizio, e quanto tornano gli attraversamenti. Con un gas uniforme la luce
+// varia piano: un pixel lontano da quella di tutti i suoi vicini e' una riga
+// di una cucitura. Le immagini in mesh-*.png.
+void ScenarioTest::runMeshVolumeAudit()
+{
+    using Inside = SurfaceObject::VolumeInside;
+    static const char *kState[4] = { "non si sa", "chiusa", "?", "APERTA" };
+    QDirIterator it(m_root + QStringLiteral("/surfaces/Parametric"), { QStringLiteral("*.json") }, QDir::Files,
+                    QDirIterator::Subdirectories);
+    QStringList files;
+    while (it.hasNext()) files << QDir(m_root).relativeFilePath(it.next());
+    files.sort();
+    GLWidget *gl = m_mw->ui->glWidget;
+    for (const QString &rel : std::as_const(files)) {
+        m_lastPopup.clear();
+        pressNew();
+        m_discardOnPrompt = true;
+        m_mw->startScene(MainWindow::SceneSpace::Space3D);
+        wait(200);
+        m_discardOnPrompt = false;
+        m_mw->addShapeToScene(shapePath(rel));
+        wait(500);
+        const QString name = rel.mid(20);
+        if (gl->objectCount() != 2) { m_lines.append(QStringLiteral("GIUDIZIO %1 | non entra in una scena R3").arg(name, -60)); continue; }
+        m_mw->selectSceneObjectFromUi(1);
+        const bool animated = m_mw->masterActivity().anyRunning();
+        m_mw->performMasterStop();
+        for (int i = 0; i < 40 && gl->volumeInsideState(*gl->m_objects[1]) == Inside::Unknown; ++i) wait(100);
+        const int state = gl->volumeInsideState(*gl->m_objects[1]);
+        QString seams;
+        if (state != Inside::Open) {
+            gl->setAlpha(0.02f);
+            gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.05, 0.0, 0.0); }\n"));
+            wait(300);
+            const QImage off = gl->grabFramebuffer();
+            gl->setObjectVolumeEnabled(1, true);
+            wait(300);
+            const QImage on = gl->grabFramebuffer();
+            const int w = off.width(), h = off.height();
+            const auto at = [&](int x, int y) { return qGreen(on.pixel(x, y)) - qGreen(off.pixel(x, y)); };
+            int lit = 0, odd = 0;
+            for (int y = 1; y < h - 1; ++y)
+                for (int x = 1; x < w - 1; ++x) {
+                    const int v = at(x, y);
+                    if (v > 2) ++lit;
+                    int lo = 1000, hi = -1000;
+                    for (int j = -1; j <= 1; ++j)
+                        for (int i = -1; i <= 1; ++i) {
+                            if (!i && !j) continue;
+                            const int q = at(x + i, y + j);
+                            lo = std::min(lo, q);
+                            hi = std::max(hi, q);
+                        }
+                    if (v < lo - 6 || v > hi + 6) ++odd;
+                }
+            seams = QStringLiteral(" | accesi %1 | fuori posto %2 (%3 per mille)").arg(lit, 7).arg(odd, 6)
+                        .arg(lit ? 1000.0 * odd / lit : 0.0, 0, 'f', 2);
+            on.scaledToWidth(640, Qt::SmoothTransformation)
+                .save(m_outDir + QStringLiteral("/mesh-") + QFileInfo(rel).completeBaseName() + QStringLiteral(".png"));
+            if (!gl->objectVolumeError(1).isEmpty()) seams += QStringLiteral(" | ERRORE ") + gl->objectVolumeError(1);
+        }
+        m_lines.append(QStringLiteral("GIUDIZIO %1 | %2%3%4").arg(name, -60).arg(QLatin1String(kState[state]), -9).arg(seams)
+                           .arg(animated ? QStringLiteral(" | animata") : QString()));
+    }
 }
 
 void ScenarioTest::runVolumeInsideAudit()

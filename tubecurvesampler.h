@@ -20,7 +20,6 @@ class QRhi;
 class QRhiBuffer;
 class QRhiResourceUpdateBatch;
 struct QRhiReadbackResult;
-class QShader;
 
 class TubeCurveSampler
 {
@@ -37,7 +36,13 @@ public:
     // precisione alta forzata nelle varianti GLSL ES. Lo usano anche il
     // trasporto della sezione dei tubi e i lati coperti del bordo (GLWidget).
     // Gli shader gia' compilati si riprendono dalla memoria.
-    static bool bakeCompute(QRhi *rhi, const QString &source, QShader *shader, QString *error = nullptr);
+    static bool bakeCompute(QRhi *rhi, const QString &source, QShader *shader, QString *error = nullptr)
+    { return bakeStorage(rhi, source, QShader::ComputeStage, shader, error); }
+    // Lo stesso per un altro stadio: un fragment che scrive in un buffer (e il
+    // suo vertex, che in GLSL ES deve avere la stessa versione) chiede le
+    // versioni dei compute, non quelle di GLWidget::bakeShader.
+    static bool bakeStorage(QRhi *rhi, const QString &source, QShader::Stage stage, QShader *shader,
+                            QString *error = nullptr);
 
     // LA LETTURA DI UN BUFFER SCRITTO DA UN COMPUTE: l'unico modo di farla. Su
     // OpenGL QRhi legge i buffer senza barriera (6.12: QRhiGles2,

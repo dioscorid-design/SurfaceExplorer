@@ -359,6 +359,10 @@ private:
     void runObjectVolumeScenarios();
     // Due oggetti col loro volume nel gas della scena: uno dentro l'altro, dietro, infilati.
     void runObjectVolumePairScenarios();
+    // Il volume dentro una superficie parametrica, e il giudizio su tutta la libreria
+    // (--scenario-only volume-mesh-audit).
+    void runMeshVolumeScenarios();
+    void runMeshVolumeAudit();
     void volumeZoomChecks();   // il tasto 3D Texture, sul volume del selezionato
     // Cio' che era fermo al Save di una scena resta fermo al load
     // (scenariotest_drive.cpp): --scenario-only scene-stopped.

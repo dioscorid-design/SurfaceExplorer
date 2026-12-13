@@ -814,6 +814,7 @@ void GLWidget::setBorderAvailability(SurfaceObject &o, BorderAvailability a)
 {
     if (a == o.borderAvailability) return;
     o.borderAvailability = a;
+    if (o.volume.enabled) update();   // chiusa o aperta: il gas dentro compare o sparisce
     // Il dock riallinea il radio Border dell'oggetto SELEZIONATO.
     if (&o == m_obj) emit borderAvailabilityChanged();
 }
@@ -12043,6 +12044,7 @@ void GLWidget::buildPipeline(SurfaceObject &o) {
     o.peelFsSource = fsSource;
     o.peelFsSource.insert(fsSource.indexOf(QLatin1Char('\n')) + 1, QStringLiteral("#define PEEL\n"));
     o.peelVs = vs;
+    o.volumeVsSource = vsSource;
     ++o.peelSourceGen;
     freePipe(o.wireframePipeline);
     freePipe(o.borderPipelineOpaque);
