@@ -2472,9 +2472,6 @@ private:
     // oggetto fisso selezionato: quando la selezione entra o esce da un fisso,
     // applySceneEnvironmentGating rifa' le regole con updateRenderState.
     bool m_fixedSelectionGated = false;
-    // Lo sfondo come bersaglio della texture l'ha scelto l'ambiente: tornando
-    // su un oggetto si torna sulla sua superficie.
-    bool m_backgroundForcedByEnvironment = false;
     bool m_refreshingObjects = false;   // refreshObjectsUi scrive i widget
     void setupObjectsDock();
     // Allinea elenco, posizione, tasti e selettore agli oggetti della scena.

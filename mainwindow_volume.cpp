@@ -294,6 +294,7 @@ bool MainWindow::retargetForTexture(const LibraryItem &data)
     EditTarget to = m_targetBeforeVolume == EditTarget::Volume ? EditTarget::Surface : m_targetBeforeVolume;
     if (!data.isImage && data.isImplicitMode && to != EditTarget::Surface) to = EditTarget::Surface;
     QAbstractButton *radio = radioForTarget(to);
+    if (!radio || !radio->isEnabled()) radio = ui->radioSurface;   // su un oggetto lo sfondo e' spento
     if (!radio || !radio->isEnabled()) radio = ui->radioBackground;
     if (!radio) return false;
     radio->click();

@@ -1126,7 +1126,8 @@ QStringList ScenarioTest::surfaceControlsProblems()
         // una scena, dove non c'e' superficie a cui tornare).
         { "radio Surface",      ui->radioSurface,    !sceneEnvironment },
         { "radio Border",       ui->radioBorder,     !rm && !closed && !sceneEnvironment },
-        { "radio Background",   ui->radioBackground, true },
+        // Lo sfondo di una scena e' dell'ambiente (2026-12-13).
+        { "radio Background",   ui->radioBackground, !m_mw->sceneStarted() || sceneEnvironment },
         { "Base",               ui->radioBasic,      !onBg },
         { "Phong",              ui->radioPhong,      !onBg },
         { "Wireframe",          ui->radioWF,         !onBg && !rm },
@@ -12210,11 +12211,14 @@ void ScenarioTest::runSceneSpaceScenarios()
     Ui::MainWindow *ui = m_mw->ui;
     check(!ui->panelEquations->isEnabled() && !ui->radioSurface->isEnabled() && m_mw->editingBackground(),
           QStringLiteral("ambiente della scena: equazioni spente, Surface spento, bersaglio Background"));
+    check(ui->radioBackground->isEnabled() && ui->radioBackground->toolTip().isEmpty(),
+          QStringLiteral("ambiente della scena: Background acceso"));
     check(!m_mw->ensureSurfaceForTexture() && m_mw->isSceneEmpty(),
           QStringLiteral("ambiente della scena: nessuna superficie di default per una texture"));
     newScene();
-    check(slotShows(QString()) && ui->panelEquations->isEnabled() && ui->radioSurface->isEnabled(),
-          QStringLiteral("NEW chiude la scena: torna il tasto, equazioni e Surface di nuovo accesi"));
+    check(slotShows(QString()) && ui->panelEquations->isEnabled() && ui->radioSurface->isEnabled()
+              && ui->radioBackground->isEnabled(),
+          QStringLiteral("NEW chiude la scena: torna il tasto, equazioni, Surface e Background di nuovo accesi"));
 
     // In ray marching il NEW resta nella sua linguetta; Scene porta l'ambiente
     // vuoto in parametrico, in 3D come in 4D.
@@ -12242,6 +12246,20 @@ void ScenarioTest::runSceneSpaceScenarios()
           QStringLiteral("scena 3D: la sfera parametrica entra rigida, niente rotazioni 4D"));
     check(ui->panelEquations->isEnabled() && ui->radioSurface->isEnabled() && !m_mw->editingBackground(),
           QStringLiteral("selezionato l'oggetto: equazioni accese, bersaglio la sua superficie"));
+    // LO SFONDO SOLO CON L'AMBIENTE (chiesto dall'utente, 2026-12-13), anche se
+    // Background l'aveva scelto l'utente e non la selezione dell'ambiente.
+    ui->radioBackground->click();
+    check(!ui->radioBackground->isEnabled() && !m_mw->editingBackground() && ui->radioSurface->isChecked()
+              && ui->radioBackground->toolTip().contains(QLatin1String("Environment")),
+          QStringLiteral("selezionato l'oggetto: Background spento, col tooltip che dice dove andare"));
+    m_mw->selectSceneObject(0);
+    if (m_mw->m_radioVolume->isVisibleTo(ui->panelBackgroundTarget)) m_mw->m_radioVolume->click();
+    ui->radioBackground->click();
+    check(ui->radioBackground->isEnabled() && m_mw->editingBackground(),
+          QStringLiteral("di nuovo l'ambiente: Background acceso, anche scelto a mano dopo il Volume"));
+    m_mw->selectSceneObject(1);
+    check(!ui->radioBackground->isEnabled() && !m_mw->editingBackground() && ui->radioSurface->isChecked(),
+          QStringLiteral("e sull'oggetto il bersaglio torna la sua superficie"));
     m_mw->selectSceneObject(0);
     check(!m_mw->environment4DUsable() && !ui->btnOmegaPlus->isEnabled() && m_mw->editingBackground(),
           QStringLiteral("scena 3D senza Cross Section: l'ambiente non ha moti 4D; bersaglio di nuovo lo sfondo"));

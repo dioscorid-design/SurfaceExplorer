@@ -987,7 +987,7 @@ bool MainWindow::selectedObjectFixed() const
 // (refreshObjectsUi, refreshSceneTimeSlider, refreshPathControls).
 void MainWindow::applySceneEnvironmentGating()
 {
-    if (!ui->glWidget || !ui->panelEquations) return;
+    if (!ui->glWidget || !ui->panelEquations || !ui->radioBackground || !ui->radioSurface) return;
     const bool environment = sceneEnvironmentSelected();
     const bool fixed = selectedObjectFixed();
     const bool locked = environment || fixed;
@@ -1011,18 +1011,24 @@ void MainWindow::applySceneEnvironmentGating()
         ui->radioSurface->setToolTip(environment
             ? QStringLiteral("The environment of a scene has no surface: its texture is the background.")
             : QString());
+    // LO SFONDO E' DELL'AMBIENTE (chiesto dall'utente, 2026-12-13): con un
+    // oggetto selezionato il radio Background e' spento, e il bersaglio passa
+    // alla sua superficie. Fuori dalle scene resta acceso: una superficie sola ha
+    // il suo sfondo, e non c'e' un ambiente da selezionare.
+    const bool background = !sceneStarted() || environment;
+    ui->radioBackground->setToolTip(background ? QString()
+        : QStringLiteral("The background belongs to the environment: select the Environment to edit it."));
     bool clicked = false;
-    if (environment && !editingSceneLayer() && ui->radioBackground) {
-        // Il clic vero, per la transizione del dock (script, colori, Library).
+    // I clic veri, per la transizione del dock (script, colori, Library).
+    if (background) ui->radioBackground->setEnabled(true);
+    if (environment && !editingSceneLayer()) {
         ui->radioBackground->click();
-        m_backgroundForcedByEnvironment = true;
         clicked = true;
-    } else if (!environment && m_backgroundForcedByEnvironment) {
-        // Tornando su un oggetto, il bersaglio torna la sua superficie: lo
-        // sfondo l'aveva scelto l'ambiente, non l'utente.
-        m_backgroundForcedByEnvironment = false;
-        if (editingBackground() && ui->radioSurface) { ui->radioSurface->click(); clicked = true; }
+    } else if (!background && editingBackground()) {
+        ui->radioSurface->click();
+        clicked = true;
     }
+    if (!background) ui->radioBackground->setEnabled(false);
     // GO e velocita' di rotazione del dock 3D: su un oggetto fisso spenti (le
     // 4D le spegne updateRotation4DControls, via selectedRotates4D). Nessun'altra
     // regola li tocca, quindi qui si riaccendono anche.
