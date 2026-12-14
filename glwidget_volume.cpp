@@ -1209,7 +1209,7 @@ const char *kCompositeMain =
 
 // I VOLUMI DEGLI OGGETTI (scelta dell'utente, 2026-12-11; nelle scene R3, il
 // ray marching e dal 2026-12-13 le superfici parametriche, kMeshLists; in H3 e
-// S3 dal 2026-12-14, per ora il ray marching: kObjectInside, VOL_CURVED): ognuno ha il suo codice, i suoi colori e cursori,
+// S3 dal 2026-12-14, in S3 per ora il ray marching: VOL_CURVED): ognuno ha il suo codice, i suoi colori e cursori,
 // il suo orologio, ed e' fissato all'oggetto. Il gas c'e' dove il campo che il
 // ray marcher disegna (rawField, col blocco dell'oggetto: i suoi cursori, il suo
 // tempo, la sezione 4D) e' negativo, dentro la scatola di taglio.
@@ -1256,24 +1256,14 @@ const char *kCompositeMain =
 const char *kObjectInside =
     "#define vol_objectFromEye vu.eyeFromWorld\n"
     "#define vol_objectFromP vu.worldFromEye\n"
-    "#ifndef VOL_MESH\n"
-    "const float VOL_RAY_FAR = 50.0;\n"   // RAY_T_FAR del ray marcher, unita' dell'oggetto
-    // Il campo, negativo DENTRO: VOL_SIGN e' -1 per un'equazione col segno
-    // rovesciato (VolumeInside::ClosedInverted).
     "#ifdef VOL_CURVED\n"
     // NELLA SCENA CURVA il raggio nell'oggetto non e' una retta: e' quello del marcher
     // (RAY_AT, raymarch_template.txt), col suo parametro w, unita' dell'oggetto lungo
-    // il raggio. Si cerca in w, e fuori di qui valgono le profondita' z di ogni vista
+    // il raggio. Vale anche per le mesh, che hanno le stesse matrici
+    // (GLWidget::curvedRayLibrary). Si cerca in w, e fuori di qui valgono le profondita' z di ogni vista
     // (vol_zOf, vol_wOf): la distanza dalla camera, o da fuori la profondita' del
-    // modello. La scatola di taglio sta nel campo: il raggio la attraversa dove vuole.
-    "float vol_boxDistance(vec3 q) {\n"
-    "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
-    "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
-    "    vec3 d = abs(q - (bMax + bMin) * 0.5) - (bMax - bMin) * 0.5;\n"
-    "    return max(d.x, max(d.y, d.z));\n"
-    "}\n"
-    "float vol_field(vec3 q) { return max(VOL_SIGN * rawField(q), vol_boxDistance(q)); }\n"
-    "bool vol_inside(vec3 q) { return vol_field(q) < 0.0; }\n"
+    // modello. La scatola di taglio sta nel campo (vol_boxDistance): il raggio la attraversa
+    // dove vuole.
     "struct VolObjectRay {\n"
     "    float unit;\n"
     "    float zs;\n"
@@ -1342,6 +1332,25 @@ const char *kObjectInside =
     "#ifdef VOL_OUTSIDE\n"
     "float vol_zOf(VolObjectRay r, float w) { return -vol_columnZ(r.q, -w * r.sigma); }\n"
     "float vol_wOf(VolObjectRay r, float z) { return -vol_columnS(r.q, -z) / r.sigma; }\n"
+    "#else\n"
+    "float vol_zOf(VolObjectRay r, float w) { return w * r.sigma * vu.curved.z; }\n"
+    "float vol_wOf(VolObjectRay r, float z) { return z / (r.sigma * vu.curved.z); }\n"
+    "#endif\n"
+    "#endif\n"
+    "#ifndef VOL_MESH\n"
+    "const float VOL_RAY_FAR = 50.0;\n"   // RAY_T_FAR del ray marcher, unita' dell'oggetto
+    // Il campo, negativo DENTRO: VOL_SIGN e' -1 per un'equazione col segno
+    // rovesciato (VolumeInside::ClosedInverted).
+    "#ifdef VOL_CURVED\n"
+    "float vol_boxDistance(vec3 q) {\n"
+    "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
+    "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
+    "    vec3 d = abs(q - (bMax + bMin) * 0.5) - (bMax - bMin) * 0.5;\n"
+    "    return max(d.x, max(d.y, d.z));\n"
+    "}\n"
+    "float vol_field(vec3 q) { return max(VOL_SIGN * rawField(q), vol_boxDistance(q)); }\n"
+    "bool vol_inside(vec3 q) { return vol_field(q) < 0.0; }\n"
+    "#ifdef VOL_OUTSIDE\n"
     // Il passo piu' lungo cresce lontano dal centro dell'oggetto, e dove il modello
     // rimpicciolisce tutto (verso il bordo) con la grandezza di qualche pixel.
     "float vol_stepCap(VolObjectRay r, float w, vec3 q) {\n"
@@ -1349,8 +1358,6 @@ const char *kObjectInside =
     "    return max(0.05, max(0.05 * length(q), 4.0 * pixel));\n"
     "}\n"
     "#else\n"
-    "float vol_zOf(VolObjectRay r, float w) { return w * r.sigma * vu.curved.z; }\n"
-    "float vol_wOf(VolObjectRay r, float z) { return z / (r.sigma * vu.curved.z); }\n"
     // In S3 lontano dalla camera puo' voler dire di nuovo vicino (l'altra immagine):
     // conta la distanza dal centro dell'oggetto.
     "float vol_stepCap(VolObjectRay r, float w, vec3 q) {\n"
@@ -1559,7 +1566,12 @@ const char *kObjectRangeRead =
     // La camera e' dentro se quasi ogni raggio attraversa la superficie un numero
     // dispari di volte. In ortogonale i raggi partono dal piano della camera, che
     // puo' tagliare l'oggetto: lo dice ogni pixel per se'.
-    "bool vol_cameraInside() { return vol_ortho() ? rangeBuf.odd > 0u : rangeBuf.odd > rangeBuf.even; }\n"
+    "bool vol_cameraInside() {\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "    return false;\n"   // da fuori la colonna viene da oltre lo spazio
+    "#endif\n"
+    "    return vol_ortho() ? rangeBuf.odd > 0u : rangeBuf.odd > rangeBuf.even;\n"
+    "}\n"
     "#endif\n"
     "layout(binding = %RANGETEX%, rgba32f) uniform writeonly highp image2D rangeOut;\n"
     "vec2 vol_objectRange(ivec2 xy) {\n"
@@ -1691,6 +1703,19 @@ const char *kMeshClearMain =
 const char *kMeshLists =
     "layout(std430, binding = %CROSSINGS%) readonly buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint data[]; } crossings;\n"
     "const int VOL_CROSS = 2 * VOL_PARTS;\n"
+    // La profondita' di un attraversamento da cio' che ha scritto la mesh
+    // (surface.frag, crossingDepth).
+    "float vol_crossingDepth(ivec2 px, float d) {\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    vec3 a, dir;\n"
+    "    vol_eyeRay((vec2(px) + 0.5) / vu.view.xy, a, dir);\n"
+    "    return (vol_hsA(a.xy) - d) / vol_hsSin();\n"
+    "#elif defined(VOL_CURVED) && !defined(VOL_OUTSIDE)\n"
+    "    return d * vu.curved.z;\n"
+    "#else\n"
+    "    return d;\n"
+    "#endif\n"
+    "}\n"
     // Gli attraversamenti di un pixel dal piu' vicino, i primi VOL_CROSS; quanti
     // sono in tutto in total.
     "int vol_readCrossings(ivec2 px, out float z[VOL_CROSS], out int total) {\n"
@@ -1703,9 +1728,13 @@ const char *kMeshLists =
     "    for (int guard = 0; guard < 64; ++guard) {\n"
     "        if (at == 0u) break;\n"
     "        uint node = heads + 2u * (at - 1u);\n"
-    "        float d = uintBitsToFloat(crossings.data[node]);\n"
+    "        float d = vol_crossingDepth(px, uintBitsToFloat(crossings.data[node]));\n"
     "        at = crossings.data[node + 1u];\n"
+    "#ifdef VOL_CURVED\n"
+    "        float same = 2e-5 * max(abs(d), 1.0);\n"   // sinh, log: piu' arrotondamenti
+    "#else\n"
     "        float same = vol_panorama() ? 3e-7 : 4e-6 * max(d, 1.0);\n"
+    "#endif\n"
     "        int i = 0;\n"
     "        for (; i < n; ++i)\n"
     "            if (z[i] >= d) break;\n"
@@ -1730,7 +1759,7 @@ const char *kMeshRangeMain =
     "shared uint g_odd;\n"
     "shared uint g_even;\n"
     "void main() {\n"
-    "    if (gl_LocalInvocationIndex == 0u) { g_lo = 0x7f7fffffu; g_hi = 0u; g_odd = 0u; g_even = 0u; }\n"
+    "    if (gl_LocalInvocationIndex == 0u) { g_lo = 0xffffffffu; g_hi = 0u; g_odd = 0u; g_even = 0u; }\n"
     "    memoryBarrierShared();\n"
     "    barrier();\n"
     "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
@@ -1739,8 +1768,8 @@ const char *kMeshRangeMain =
     "        int total;\n"
     "        int n = vol_readCrossings(xy, z, total);\n"
     "        if (n > 0) {\n"
-    "            atomicMin(g_lo, floatBitsToUint(max(z[0], 0.0)));\n"
-    "            atomicMax(g_hi, floatBitsToUint(max(z[n - 1], 0.0)));\n"
+    "            atomicMin(g_lo, vol_key(z[0]));\n"
+    "            atomicMax(g_hi, vol_key(z[n - 1]));\n"
     "        }\n"
     "        if ((total & 1) == 1) atomicAdd(g_odd, 1u); else atomicAdd(g_even, 1u);\n"
     "    }\n"
@@ -1763,7 +1792,12 @@ const char *kMeshParts =
     "                                   ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
     "    bool odd = (total & 1) == 1;\n"
     "    bool inside = odd;\n"
-    "    if (!vol_ortho()) {\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "    const bool cut = false;\n"
+    "#else\n"
+    "    bool cut = vol_ortho();\n"   // il piano della camera puo' tagliare l'oggetto
+    "#endif\n"
+    "    if (!cut) {\n"
     "        inside = vol_cameraInside();\n"
     "    } else if (odd) {\n"
     // In ortogonale non c'e' un dentro o fuori della camera: una fessura e' un
@@ -1834,7 +1868,7 @@ const char *kObjectMediumMain =
     "    return reach;\n"
     "}\n"
     "#endif\n"
-    "#if !defined(VOL_CURVED) || defined(VOL_MESH)\n"
+    "#ifndef VOL_CURVED\n"
     "void main() {\n"
     "    ivec3 g = ivec3(vu.grid.xyz);\n"
     "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
@@ -1890,6 +1924,11 @@ const char *kObjectMediumMain =
     "    vol_eyeRay(uv, a, dir);\n"
     "    VolObjectRay r = vol_objectRay(a, dir);\n"
     "    float pPerObject = 1.0 / vol_objectFromP[0][0];\n"
+    "#ifdef VOL_MESH\n"
+    "    vec2 reach = vol_columnReach(xy, vu.view.xy / vec2(g.xy));\n"
+    "    float first = reach.y < reach.x ? 1e30 : vol_objectSliceOf(rng, mix(rng.x, rng.y, clamp(reach.x, 0.0, 1.0))) - 1.5;\n"
+    "    float last = reach.y < reach.x ? -1e30 : vol_objectSliceOf(rng, mix(rng.x, rng.y, clamp(reach.y, 0.0, 1.0))) + 1.5;\n"
+    "#endif\n"
     "    for (int k = 0; k < g.z; ++k) {\n"
     "        float z0 = vol_objectDepthAt(rng, float(k));\n"
     "        float z1 = vol_objectDepthAt(rng, float(k + 1));\n"
@@ -1906,7 +1945,12 @@ const char *kObjectMediumMain =
     "            const int n = 1;\n"
     "#endif\n"
     "            vec3 q = vol_rayAt(r, vol_wOf(r, zm));\n"
-    "            if (vol_boxDistance(q) <= 2.0 * cell / pPerObject) {\n"
+    "#ifdef VOL_MESH\n"
+    "            bool here = float(k) + 1.0 >= first && float(k) <= last;\n"
+    "#else\n"
+    "            bool here = vol_boxDistance(q) <= 2.0 * cell / pPerObject;\n"
+    "#endif\n"
+    "            if (here) {\n"
     "                footprint = cell;\n"
     "                for (int i = 0; i < n; ++i) {\n"
     "                    if (n > 1) q = vol_rayAt(r, vol_wOf(r, mix(z0, z1, (float(i) + 0.5) / float(n))));\n"
@@ -3162,11 +3206,11 @@ SurfaceObject *GLWidget::objectAt(int index) const
     return index > 0 && index < int(m_objects.size()) ? m_objects[size_t(index)].get() : nullptr;
 }
 
-// Il volume di un oggetto nello spazio di adesso: in R3 tutti, in H3 e S3 per ora
-// il ray marching.
+// Il volume di un oggetto nello spazio di adesso: in R3 e H3 tutti, in S3 per ora il
+// ray marching.
 bool GLWidget::volumeSpaceSupports(const SurfaceObject &o) const
 {
-    return !curvedSpace() || o.engineMode == SurfaceObject::ModeImplicit;
+    return !m_spherical || o.engineMode == SurfaceObject::ModeImplicit;
 }
 
 std::vector<SurfaceObject *> GLWidget::objectVolumesToDraw() const
@@ -3339,13 +3383,29 @@ bool GLWidget::objectVolumeShown(int index) const
            && !m_isFlatView && rhi() && rhi()->isFeatureSupported(QRhi::Compute);
 }
 
+// IL RAGGIO CURVO NELL'OGGETTO, per una mesh: la parte del ray marcher che precede il
+// campo (blocco, h3SetupRay o s3SetupRay, RAY_AT), che le matrici dell'oggetto,
+// le stesse per le mesh, bastano a far girare.
+QString GLWidget::curvedRayLibrary(SurfaceObject &o)
+{
+    const bool inner = o.raymarchHasInner;   // createImplicitFragmentShader lo riscrive
+    QString src = implicitFieldLibrary(createImplicitFragmentShader(o, 0));
+    o.raymarchHasInner = inner;
+    for (const QString &end : { QStringLiteral("float getCustomImplicit(vec3 pos) {"), QStringLiteral("float rawField(vec3 pos) {") })
+        if (const qsizetype at = src.indexOf(end); at >= 0) src.truncate(at);
+    src.remove(QStringLiteral("layout(binding=1) uniform sampler2D tex;"));   // non legata per una mesh
+    return src;
+}
+
 // I PROGRAMMI DI UN OGGETTO: il campo del suo ray marcher (la stessa parte che
 // legge la sonda della guida), poi il blocco del volume, il raggio, il dentro,
 // cio' che il codice trova, il codice e il main (kObjectInside).
 QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &code)
 {
     const bool mesh = o.engineMode != SurfaceObject::ModeImplicit;
-    const QString lib = mesh ? QStringLiteral("#version 450\n#define VOL_MESH 1\n") + panoramaShaderCode() + halfSpaceShaderCode()
+    const QString lib = mesh ? (curvedSpace() ? curvedRayLibrary(o)
+                                              : QStringLiteral("#version 450\n") + panoramaShaderCode() + halfSpaceShaderCode())
+                                   + QStringLiteral("\n#define VOL_MESH 1\n")
                              : implicitFieldLibrary(createImplicitFragmentShader(o, 0));
     if (lib.isEmpty()) return QString();
     const QString userCode = code.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : code;

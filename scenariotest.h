@@ -365,6 +365,9 @@ private:
     // Il volume dentro un oggetto nelle scene curve (2026-12-14), anche in coda a
     // scene-volume; da solo con --scenario-only volume-curved.
     void runCurvedObjectVolumeScenarios();
+    // Una sfera di raggio 1, di ray marching o parametrica (mesh).
+    void curvedSphereVolumeChecks(bool mesh);
+    void curvedMeshKindsVolumeChecks();
     void runMeshVolumeAudit();
     void volumeZoomChecks();   // il tasto 3D Texture, sul volume del selezionato
     // Cio' che era fermo al Save di una scena resta fermo al load

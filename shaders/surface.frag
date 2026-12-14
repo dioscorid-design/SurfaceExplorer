@@ -243,6 +243,35 @@ vec3 sphericalFog(vec3 c) {
 #endif
 }
 
+#ifdef VOLUME_CROSSINGS
+// La distanza di un attraversamento, come la rilegge vol_crossingDepth
+// (glwidget_volume.cpp). Nel Panorama la profondita' dello schermo (e' gia' la
+// distanza), in R3 quella dell'occhio, esatta anche lontano. Nella scena curva, dal
+// punto del modello in R^4 (v_pos ne e' la parte spaziale): da dentro la distanza
+// lungo il raggio, in raggi; da fuori la profondita' del modello, e nel semispazio
+// l'altezza sul pavimento.
+float crossingDepth() {
+    if (ubuf.u_projMode == 3) return gl_FragCoord.z;
+#if defined(HYPERBOLIC)
+    float m = max(abs(v_pos.x), max(abs(v_pos.y), abs(v_pos.z)));
+    if (ubuf.u_projMode == 1) {
+        if (m < 1.0e-20) return 0.0;
+        float ln = length(v_pos / m);
+        return m * ln < 1.0e4 ? log(m * ln + sqrt(m * ln * m * ln + 1.0)) : log(2.0 * ln) + log(m);
+    }
+    float w = sqrt(1.0 + dot(v_pos, v_pos));
+    if (ubuf.u_projMode == 2)
+        return 1.0 / (v_pos.y > 0.0 ? (1.0 + v_pos.x * v_pos.x + v_pos.z * v_pos.z) / (w + v_pos.y) : w - v_pos.y);
+    return -v_pos.z / (1.0 + w);
+#elif defined(SPHERICAL)
+    if (ubuf.u_projMode == 1) return v_spherical.x;
+    return -v_pos.z;
+#else
+    return -v_pos.z;
+#endif
+}
+#endif
+
 // --- MAIN (LOGICA DI ILLUMINAZIONE CALIBRATA) ---
 void main() {
     // PANORAMA 360: le copie per la cucitura dietro la camera (surface.vert,
@@ -295,13 +324,11 @@ void main() {
 
 #ifdef VOLUME_CROSSINGS
     {
-        // Nel Panorama la profondita' dello schermo (e' gia' la distanza), altrove
-        // quella dell'occhio, esatta anche lontano.
         const ivec2 px = ivec2(gl_FragCoord.xy);
         const uint at = atomicAdd(crossings.count, 1u);
         if (at < crossings.capacity) {
             const uint node = crossings.width * crossings.height + 2u * at;
-            crossings.data[node] = floatBitsToUint(ubuf.u_projMode == 3 ? gl_FragCoord.z : -v_pos.z);
+            crossings.data[node] = floatBitsToUint(crossingDepth());
             crossings.data[node + 1u] = atomicExchange(crossings.data[uint(px.y) * crossings.width + uint(px.x)], at + 1u);
         }
         FragColor = vec4(0.0);

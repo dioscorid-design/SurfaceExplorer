@@ -2666,7 +2666,7 @@ private:
     // ubos: i blocchi degli oggetti di questo fotogramma (i cursori).
     bool renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
                           QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos);
-    // Lo spazio della scena ha il volume di questo oggetto (R3; in H3 e S3 il ray marching).
+    // Lo spazio della scena ha il volume di questo oggetto (in S3 per ora il solo ray marching).
     bool volumeSpaceSupports(const SurfaceObject &o) const;
     // Quante immagini di un oggetto si vedono: due in S3 da dentro.
     int volumeImageCount() const { return curvedView() == CurvedView::Inside && m_spherical ? 2 : 1; }
@@ -2677,6 +2677,7 @@ private:
     // sua griglia, il gas per pixel (con le stelle, se il codice le da'), e la
     // lista dell'interno per il gas della scena (ensureObjectHoles).
     QString objectVolumeSource(SurfaceObject &o, int kind, const QString &code);
+    QString curvedRayLibrary(SurfaceObject &o);
     bool ensureObjectVolumePrograms(SurfaceObject &o);
     void setObjectVolumeBindings(SurfaceObject &o);
     bool ensureObjectHoles(SurfaceObject &o);
