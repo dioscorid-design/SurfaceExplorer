@@ -1505,6 +1505,20 @@ void ScenarioTest::runMeshVolumeScenarios()
     gl->setProjectionMode(GLWidget::PerspectiveWide4D);
     const bool panorama = gl->panoramaView();
     const int around = lit(light(QStringLiteral("mesh-volume-panorama.png")));
+    // Da dentro: il gas e' in ogni direzione, anche sulla cucitura dietro la camera
+    // (i bordi sinistro e destro), dove i triangoli li disegnano le altre due copie.
+    {
+        const QVector3D camera = gl->getCameraPos();
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.4f));
+        const auto l = light(QStringLiteral("mesh-volume-panorama-inside.png"));
+        gl->setCameraPos(camera);
+        const int w = l.first.width(), h = l.first.height();
+        int dark = 0, seen = 0;
+        for (int y = h / 3; y < 2 * h / 3; ++y)
+            for (int x = 0; x < w; ++x) { ++seen; if (l.second[y * w + x] < 10) ++dark; }
+        check(dark == 0, QStringLiteral("sfera parametrica, Panorama da dentro: il gas in ogni direzione (%1 punti senza su %2)")
+                             .arg(dark).arg(seen));
+    }
     gl->setProjectionMode(projection);
     const auto green = [&](bool on) {
         gl->setObjectVolumeEnabled(1, on);

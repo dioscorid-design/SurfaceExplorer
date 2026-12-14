@@ -3597,11 +3597,13 @@ void GLWidget::drawMeshCrossings(SurfaceObject &o, QRhiCommandBuffer *cb, const 
         cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
         const QRhiCommandBuffer::VertexInput vertices(o.vbo, 0);
         const std::vector<MeshPart> &parts = o.engine->getMeshParts();
+        // Le copie della superficie: nel Panorama quelle per la cucitura dietro la camera.
+        const quint32 images = objectImageCount(o);
         const auto draw = [&](quint32 block, int indexOffset, int indexCount, int vertexOffset) {
             const QRhiCommandBuffer::DynamicOffset ofs(0, block * o.uboBlockStride);
             cb->setShaderResources(o.volume.crossingsSrb, 1, &ofs);
             cb->setVertexInput(0, 1, &vertices, o.ibo, quint32(indexOffset * sizeof(unsigned int)), QRhiCommandBuffer::IndexUInt32);
-            cb->drawIndexed(indexCount, 1, 0, vertexOffset);
+            cb->drawIndexed(indexCount, images, 0, vertexOffset);
         };
         if (parts.size() > 1) {
             for (const MeshPart &p : parts)
