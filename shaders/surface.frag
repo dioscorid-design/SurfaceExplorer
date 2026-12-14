@@ -251,6 +251,9 @@ vec3 sphericalFog(vec3 c) {
 // lungo il raggio, in raggi; da fuori la profondita' del modello, e nel semispazio
 // l'altezza sul pavimento.
 float crossingDepth() {
+#ifdef VOLUME_MAP
+    return v_spherical.x;   // la mappa dell'interno (surface.vert, sphericalClip)
+#endif
     if (ubuf.u_projMode == 3) return gl_FragCoord.z;
 #if defined(HYPERBOLIC)
     float m = max(abs(v_pos.x), max(abs(v_pos.y), abs(v_pos.z)));

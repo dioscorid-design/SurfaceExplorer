@@ -1117,7 +1117,7 @@ public:
     bool objectVolumeAnimating(int index) const;
     float objectVolumeTime(int index) const;
     QString objectVolumeError(int index) const;
-    // L'oggetto ha un dentro per il gas: chiuso, in una scena che li ha (volumeSpaceSupports).
+    // L'oggetto ha un dentro per il gas: chiuso, in una scena R3, H3 o S3.
     bool objectVolumeHasInside(int index) const;
     // Una superficie APERTA (un piano, un iperboloide, un giroide senza fine, una
     // a guscio tagliata dal cubo; una parametrica col bordo): niente da riempire.
@@ -2628,6 +2628,8 @@ private:
         QRhiBuffer *crossings = nullptr;      // gli attraversamenti di una mesh (kMeshLists)
         quint32 crossingsNodes = 0;
         QSize crossingsSize;
+        QRhiBuffer *map = nullptr;            // la mappa dell'interno di una mesh, in S3 (kMeshMap)
+        int mapSize = 0;
         QRhiComputePipeline *holedCompute = nullptr;
         QRhiGraphicsPipeline *holedComposite = nullptr;
         QRhiShaderResourceBindings *holedCompositeSrb = nullptr;
@@ -2659,15 +2661,14 @@ private:
     bool ensureCrossings(const QSize &outputSize);
     bool ensureMeshCrossings(SurfaceObject &o);
     void setMeshCrossingsBindings(SurfaceObject &o);
-    void drawMeshCrossings(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &outputSize);
+    // map: nella mappa dell'interno (S3, kMeshMap) invece che nella vista.
+    void drawMeshCrossings(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &outputSize, bool map);
     bool ensureVolumeTargets(const QSize &size);
     bool ensureVolumeGrid(const QSize &outputSize, bool env);
     // Prima del main pass; false = niente volume in questo fotogramma.
     // ubos: i blocchi degli oggetti di questo fotogramma (i cursori).
     bool renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
                           QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos);
-    // Lo spazio della scena ha il volume di questo oggetto (in S3 per ora il solo ray marching).
-    bool volumeSpaceSupports(const SurfaceObject &o) const;
     // Quante immagini di un oggetto si vedono: due in S3 da dentro.
     int volumeImageCount() const { return curvedView() == CurvedView::Inside && m_spherical ? 2 : 1; }
     // I volumi degli oggetti da disegnare (in scena, accesi, col dentro).

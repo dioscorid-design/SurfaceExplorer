@@ -468,6 +468,17 @@ vec4 sceneViewNormal(vec3 p, vec3 n) {
 // (la divisione la fa la proiezione ortogonale, che lascia w com'e'), o la
 // palla della carta ortogonale di questa istanza, col lato per il fragment.
 vec4 sphericalClip(vec4 P) {
+#ifdef VOLUME_MAP
+    // LA MAPPA DELL'INTERNO (glwidget_volume.cpp, kMeshMap): non la vista, il punto
+    // nelle coordinate dell'oggetto, ciascuna portata in (-1, 1): x e y sullo
+    // schermo, z nella lista del pixel. Si disegna la sola istanza 0.
+    vec4 local = transpose(ubuf.u_mvMatrix) * P;
+    float len = length(local.xyz);
+    vec3 m = len > 1.0e-12 ? inverse(mat3(ubuf.u_mMatrix)) * (local.xyz * (atan(len, local.w) / len)) : vec3(0.0);
+    m /= 1.0 + abs(m);
+    g_spherical = vec2(m.z, 1.0);
+    return vec4(m.xy, 0.5, 1.0);
+#endif
     g_spherical = vec2(0.0, 1.0);
     if (sphericalChart()) {
         g_spherical.y = (sphericalImage() > 0.5) ? -P.w : P.w;

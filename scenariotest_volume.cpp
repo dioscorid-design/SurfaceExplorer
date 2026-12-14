@@ -1965,7 +1965,7 @@ void ScenarioTest::curvedMeshKindsVolumeChecks()
         if (gl->isObjectRotating(1)) m_mw->onStopClicked();
         for (int i = 0; i < 40 && gl->volumeInsideState(*gl->m_objects[1]) == Inside::Unknown; ++i) wait(100);
         const float scale = gl->m_objects[1]->scale;
-        for (const Space space : { Space::Space3D, Space::SpaceH3 }) {
+        for (const Space space : { Space::Space3D, Space::SpaceH3, Space::SpaceS3 }) {
             const bool r3 = space == Space::Space3D;
             if (!r3) m_mw->switchSceneSpace(space);
             wait(400);
@@ -2000,7 +2000,8 @@ void ScenarioTest::curvedMeshKindsVolumeChecks()
                         if (qGreen(on.pixel(x, y)) > qGreen(off.pixel(x, y)) + 6) ++lit;
                         if (off.pixel(x, y) != bg) ++drawn;
                     }
-                good = good && gl->objectVolumeShown(1) && gl->objectVolumeError(1).isEmpty() && lit > 50 && lit <= drawn + drawn / 20;
+                good = good && gl->objectVolumeShown(1) && gl->objectVolumeError(1).isEmpty() && lit > std::max(5, drawn / 100)
+                       && lit <= drawn + drawn / 20;
                 got << QStringLiteral("%1 su %2").arg(lit).arg(drawn);
             }
             gl->setProjectionMode(GLWidget::Perspective4D);
@@ -2045,7 +2046,7 @@ void ScenarioTest::curvedSphereVolumeChecks(bool mesh)
     wait(400);
     gl->setObjectScale(3.0f);
 
-    for (const Space space : mesh ? QList<Space>{ Space::SpaceH3 } : QList<Space>{ Space::SpaceH3, Space::SpaceS3 }) {
+    for (const Space space : { Space::SpaceH3, Space::SpaceS3 }) {
     const bool s3 = space == Space::SpaceS3;
     const QString sp = (mesh ? QStringLiteral("mesh, ") : QString()) + (s3 ? QStringLiteral("S3") : QStringLiteral("H3"));
     m_mw->switchSceneSpace(space);
@@ -2088,8 +2089,14 @@ void ScenarioTest::curvedSphereVolumeChecks(bool mesh)
         { "Perspective, dietro la camera", GLWidget::Perspective4D, QVector3D(0.0f, 0.0f, 0.6f), QVector3D(0.6f, 0.3f, 8.0f), 2.5f },
         { "Perspective, nella nebbia", GLWidget::Perspective4D, QVector3D(0.0f, 0.0f, 1.4f), QVector3D(), 2.5f, 0.3 },
         { "Perspective, da dentro", GLWidget::Perspective4D, QVector3D(0.1f, 0.0f, 0.3f), QVector3D(), 3.0f },
+        // La sfera attorno all'antipodo della camera: si vede in ogni direzione.
+        { "Perspective, attorno all'antipodo", GLWidget::Perspective4D, QVector3D(0.0f, 0.0f, 1.0f),
+          QVector3D(0.3f, 0.0f, float((1.0 - M_PI) * radius)), 2.5f },
         { "Stereographic", GLWidget::PerspectiveWide4D, QVector3D(0.0f, 0.0f, 1.5f), QVector3D(), 3.0f },
         { "Stereographic, di lato", GLWidget::PerspectiveWide4D, QVector3D(0.3f, 0.2f, 1.5f), side, 3.0f },
+        // E attorno all'antipodo del centro della scena, all'infinito del modello.
+        { "Stereographic, all'infinito", GLWidget::PerspectiveWide4D, QVector3D(0.0f, 0.0f, 2.6f),
+          QVector3D(0.0f, 0.3f, float(-0.95 * M_PI * radius)), 5.0f },
         { "Orthogonal", GLWidget::Ortho4D, QVector3D(0.0f, 0.0f, 1.5f), QVector3D(), 3.0f },
         { "Orthogonal, fra le due palle", GLWidget::Ortho4D, QVector3D(0.0f, 0.0f, 1.5f), QVector3D(5.5f, 1.0f, 1.0f), 3.0f },
     };
@@ -2163,9 +2170,15 @@ void ScenarioTest::curvedSphereVolumeChecks(bool mesh)
                     const double k = std::cos(rho), r2 = ex * ex + ey * ey;
                     const double A = c.w + k, B = c.z, D = 2.0 * (c.x * ex + c.y * ey) + c.w * (1.0 - r2) - k * (1.0 + r2);
                     const double disc = B * B + A * D;   // -A z^2 + 2 B z + D > 0
+                    const double g = std::sqrt(1.0 + r2), root = std::sqrt(std::max(0.0, disc));
                     if (A > 0.0 && disc > 0.0) {
-                        const double g = std::sqrt(1.0 + r2), root = std::sqrt(disc);
                         len = 2.0 / g * (std::atan((B + root) / A / g) - std::atan((B - root) / A / g));
+                    } else if (A < 0.0) {
+                        // Attorno all'antipodo del centro: tutta la colonna (fino a 50, dove finisce
+                        // il modello), meno il pezzo fra le due radici.
+                        open = true;
+                        len = 4.0 / g * std::atan(50.0 / g);
+                        if (disc > 0.0) len -= 2.0 / g * (std::atan((B - root) / A / g) - std::atan((B + root) / A / g));
                     }
                 } else if (ball) {
                     const double h2 = r * r - (ex - cx) * (ex - cx) - (ey - cy) * (ey - cy);

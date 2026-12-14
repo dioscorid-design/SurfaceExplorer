@@ -492,6 +492,11 @@ struct SurfaceObject
         QRhiShaderResourceBindings *crossingsSrb = nullptr;
         QRhiComputePipeline *clear = nullptr;
         QRhiShaderResourceBindings *clearSrb = nullptr;
+        // In S3 anche la mappa dell'interno (kMeshMap): la stessa passata nelle
+        // coordinate dell'oggetto, in un buffer suo.
+        QRhiGraphicsPipeline *map = nullptr;
+        QRhiShaderResourceBindings *mapSrb = nullptr;
+        QRhiShaderResourceBindings *mapClearSrb = nullptr;
     };
     Volume volume;
 

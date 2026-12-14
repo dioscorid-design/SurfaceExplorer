@@ -7,8 +7,8 @@
 // disegna da dentro e da fuori). DENTRO UN OGGETTO (2026-12-11): col
 // bersaglio Volume e un oggetto selezionato il volume e' il suo, il gas solo
 // dentro di lui e fissato a lui, con Scale e Density sue; Reach e Quality
-// restano della scena (si vedono con l'ambiente selezionato). Per ora gli
-// oggetti chiusi, in S3 solo di ray marching. Il disegno e' in glwidget_volume.cpp.
+// restano della scena (si vedono con l'ambiente selezionato). Gli
+// oggetti chiusi, di ray marching e parametrici. Il disegno e' in glwidget_volume.cpp.
 // Parte della classe MainWindow divisa per argomento (mainwindow_p.h).
 #include "mainwindow_p.h"
 
@@ -123,7 +123,7 @@ void MainWindow::setupVolumeControls()
         "The volume: glowing gas and dust. With the Environment selected it fills the space of an R³, H³ or S³ "
         "scene, and the objects sit inside it: the gas between the camera and an object veils it. In H³ and S³ it "
         "shows from inside and, in the views from outside, inside the model. With an object selected the gas fills "
-        "only the inside of that object and moves with it (closed surfaces; in S³ only ray marching ones); an opaque "
+        "only the inside of that object and moves with it (closed surfaces); an opaque "
         "object hides it, so make it transparent or fly inside. Its texture comes from Library > Textures > Volumes: "
         "picking one there selects Volume by itself, and another kind of texture goes back to the target you had. "
         "The colours, the Texture checkbox and the Script dock act on it."));
