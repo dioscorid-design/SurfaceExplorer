@@ -522,6 +522,17 @@ struct SurfaceObject
         QRhiReadbackResult result;
     };
     std::shared_ptr<VolumeInside> volumeInside;
+    // UNA SUPERFICIE PARAMETRICA CHE SI COPRE DUE VOLTE (GLWidget::readMeshPairs): quanto e'
+    // profonda nella vista, e se le sue pareti sono doppie. In un puntatore condiviso,
+    // come sopra.
+    struct VolumePairs {
+        float extent = 0.0f;
+        bool doubled = false;
+        float share = 0.0f;      // in quanti pixel le pareti sono a coppie (0..1)
+        bool reading = false;
+        QRhiReadbackResult result;
+    };
+    std::shared_ptr<VolumePairs> volumePairs;
     // Di una superficie parametrica: l'ultimo detto al dock (GLWidget::volumeInsideState).
     VolumeInside::State volumeMeshState = VolumeInside::Unknown;
 

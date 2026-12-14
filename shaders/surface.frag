@@ -48,7 +48,7 @@ layout(binding = 5) uniform sampler2D u_peelPrev;
 // invece del colore, la distanza di OGNI frammento va nella lista del suo pixel
 // (data: prima una testa per pixel, poi i nodi, distanza e successivo). Vive solo in
 // questa variante: il blocco SceneUBO non cambia.
-layout(std430, binding = 6) buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint data[]; } crossings;
+layout(std430, binding = 6) buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint peak; uint data[]; } crossings;
 #endif
 
 layout(std140, binding = 0) uniform SceneUBO {

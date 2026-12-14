@@ -368,7 +368,9 @@ private:
     // Una sfera di raggio 1, di ray marching o parametrica (mesh).
     void curvedSphereVolumeChecks(bool mesh);
     void curvedMeshKindsVolumeChecks();
-    void runMeshVolumeAudit();
+    void curvedTorusVolumeChecks();     // da sola con --scenario-only volume-torus
+    void curvedBigMeshVolumeChecks();   // da sola con --scenario-only volume-big
+    void runMeshVolumeAudit(bool spherical = false);   // volume-mesh-audit, volume-mesh-audit-s3
     void volumeZoomChecks();   // il tasto 3D Texture, sul volume del selezionato
     // Cio' che era fermo al Save di una scena resta fermo al load
     // (scenariotest_drive.cpp): --scenario-only scene-stopped.

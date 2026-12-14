@@ -2627,6 +2627,10 @@ private:
         QRhiTexture *holes = nullptr;
         QRhiBuffer *crossings = nullptr;      // gli attraversamenti di una mesh (kMeshLists)
         quint32 crossingsNodes = 0;
+        float crossingsPerPixel = 0.0f;       // quanti ne servono a pixel, misurati (readCrossingsPeak)
+        float crossingsPeak = 0.0f;           // l'ultima misura
+        int crossingsIdle = 0;                // da quante misure ne bastano molti meno
+        std::shared_ptr<QRhiReadbackResult> crossingsRead;   // la misura in arrivo
         QSize crossingsSize;
         QRhiBuffer *map = nullptr;            // la mappa dell'interno di una mesh, in S3 (kMeshMap)
         int mapSize = 0;
@@ -2659,6 +2663,8 @@ private:
     bool volumeSeeThrough(const SurfaceObject &o) const;
     // Gli attraversamenti di una superficie parametrica (kMeshLists).
     bool ensureCrossings(const QSize &outputSize);
+    void readCrossingsPeak(QRhiCommandBuffer *cb);
+    void readMeshPairs(SurfaceObject &o, QRhiCommandBuffer *cb);
     bool ensureMeshCrossings(SurfaceObject &o);
     void setMeshCrossingsBindings(SurfaceObject &o);
     // map: nella mappa dell'interno (S3, kMeshMap) invece che nella vista.

@@ -1683,10 +1683,15 @@ const char *kObjectRangeMain =
 //    differire di un arrotondamento, e un pixel perde o conta due volte un
 //    attraversamento. La sua parita' e' sbagliata, e si prende la lista di un
 //    pixel vicino che l'ha giusta; senza, niente gas.
-// Il buffer: larghezza, altezza, nodi disponibili, nodi usati; una testa per pixel
-// (0 = lista vuota); i nodi, distanza e successivo. Uno solo, gli oggetti lo usano
-// uno dopo l'altro: kMeshClearMain lo svuota.
-constexpr int kMeshNodesPerPixel =
+// Il buffer: larghezza, altezza, nodi disponibili, nodi usati, il massimo usato nel
+// fotogramma; una testa per pixel (0 = lista vuota); i nodi, distanza e successivo. Uno
+// solo, gli oggetti lo usano uno dopo l'altro: kMeshClearMain lo svuota.
+// QUANTI NODI non si sa prima: dipende dalla figura e da dove la si guarda (segnalato
+// dall'utente, 2026-12-14: da dentro una figura grande in S3 non bastavano, le pareti
+// disegnate per ultime non ci stavano e mancava il gas a blocchi di 16 pixel, quelli
+// in cui la GPU divide lo schermo). Il conteggio va avanti anche oltre lo spazio: si
+// rilegge (readCrossingsPeak), e il buffer cresce prima di riempirsi.
+constexpr float kMeshNodesPerPixel =
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     2;
 #else
@@ -1694,14 +1699,14 @@ constexpr int kMeshNodesPerPixel =
 #endif
 const char *kMeshClearMain =
     "layout(local_size_x = 64) in;\n"
-    "layout(std430, binding = %CROSSINGS%) buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint data[]; } crossings;\n"
+    "layout(std430, binding = %CROSSINGS%) buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint peak; uint data[]; } crossings;\n"
     "void main() {\n"
     "    uint id = gl_WorkGroupID.y * 65472u + gl_GlobalInvocationID.x;\n"
-    "    if (id == 0u) crossings.count = 0u;\n"
+    "    if (id == 0u) { crossings.peak = max(crossings.peak, crossings.count); crossings.count = 0u; }\n"
     "    if (id < crossings.width * crossings.height) crossings.data[id] = 0u;\n"
     "}\n";
 const char *kMeshLists =
-    "layout(std430, binding = %CROSSINGS%) readonly buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint data[]; } crossings;\n"
+    "layout(std430, binding = %CROSSINGS%) readonly buffer VolCrossings { uint width; uint height; uint capacity; uint count; uint peak; uint data[]; } crossings;\n"
     "const int VOL_CROSS = 2 * VOL_PARTS;\n"
     // La profondita' di un attraversamento da cio' che ha scritto la mesh
     // (surface.frag, crossingDepth).
@@ -1716,6 +1721,16 @@ const char *kMeshLists =
     "    return d;\n"
     "#endif\n"
     "}\n"
+    // UNA SUPERFICIE CHE SI COPRE DUE VOLTE con vertici diversi (Spheroid: u fa quasi due
+    // volte il giro; segnalato dall'utente, 2026-12-14): le sue pareti arrivano a coppie
+    // quasi alla stessa distanza, e la parita' direbbe che dentro non c'e' niente. Quando
+    // lo si e' riconosciuto (kMeshRangeMain, GLWidget::readMeshPairs) col2.w e' la
+    // distanza entro cui due attraversamenti sono la stessa parete; negativo = la
+    // figura non e' doppia, e il valore serve solo a riconoscerla. vol_merge: quella
+    // in uso, che vol_meshParts prova a cambiare dove i conti non tornano (di striscio
+    // le due copie si scostano di piu').
+    "float vol_merge = 0.0;\n"
+    "bool vol_doubled() { return vu.col2.w > 0.0; }\n"
     // Gli attraversamenti di un pixel dal piu' vicino, i primi VOL_CROSS; quanti
     // sono in tutto in total.
     "int vol_readCrossings(ivec2 px, out float z[VOL_CROSS], out int total) {\n"
@@ -1739,6 +1754,7 @@ const char *kMeshLists =
     "#else\n"
     "        float same = vol_panorama() ? 3e-7 : 4e-6 * max(d, 1.0);\n"
     "#endif\n"
+    "        same = max(same, vol_merge);\n"
     "        int i = 0;\n"
     "        for (; i < n; ++i)\n"
     "            if (z[i] >= d) break;\n"
@@ -1755,9 +1771,12 @@ const char *kMeshLists =
     "    return n;\n"
     "}\n";
 // La prima e l'ultima profondita', e quanti raggi ne hanno un numero dispari: ogni
-// gruppo fa i suoi conti e li versa una volta.
+// gruppo fa i suoi conti e li versa una volta. Un pixel ogni 16, anche i conti per
+// riconoscere una superficie doppia: fra quali profondita' sta la mesh, e in quanti
+// pixel le pareti sono a coppie (piu' vicine di |col2.w|).
 const char *kMeshRangeMain =
-    "layout(std430, binding = %RANGE%) buffer VolObjectRange { uint lo; uint hi; uint odd; uint even; } rangeBuf;\n"
+    "layout(std430, binding = %RANGE%) buffer VolObjectRange { uint lo; uint hi; uint odd; uint even;"
+    " uint rawLo; uint rawHi; uint paired; uint counted; } rangeBuf;\n"
     "shared uint g_lo;\n"
     "shared uint g_hi;\n"
     "shared uint g_odd;\n"
@@ -1768,6 +1787,22 @@ const char *kMeshRangeMain =
     "    barrier();\n"
     "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
     "    if (xy.x < int(vu.view.x) && xy.y < int(vu.view.y)) {\n"
+    "        if ((xy.x & 3) == 1 && (xy.y & 3) == 1) {\n"
+    "            float c[VOL_CROSS];\n"
+    "            int all;\n"
+    "            vol_merge = 0.0;\n"
+    "            int m = vol_readCrossings(xy, c, all);\n"
+    "            if (m > 0) {\n"
+    "                int close = 0;\n"
+    "                for (int i = 0; i < m; ++i)\n"
+    "                    if ((i > 0 && c[i] - c[i - 1] < abs(vu.col2.w)) || (i + 1 < m && c[i + 1] - c[i] < abs(vu.col2.w))) ++close;\n"
+    "                atomicMin(rangeBuf.rawLo, vol_key(c[0]));\n"
+    "                atomicMax(rangeBuf.rawHi, vol_key(c[m - 1]));\n"
+    "                atomicAdd(rangeBuf.counted, 1u);\n"
+    "                if (5 * close >= 3 * m) atomicAdd(rangeBuf.paired, 1u);\n"
+    "            }\n"
+    "        }\n"
+    "        vol_merge = max(vu.col2.w, 0.0);\n"
     "#ifdef VOL_SPHERICAL\n"
     // I tratti interni, che possono cominciare e finire senza un attraversamento.
     "        float lo[VOL_PARTS];\n"
@@ -1814,11 +1849,14 @@ constexpr int kMapSize = 256;
 #else
 constexpr int kMapSize = 512;
 #endif
-constexpr int kMapNodesPerPixel = 4;
+constexpr int kMapNodesPerPixel = 12;
 const char *kMeshMap =
-    "layout(std430, binding = %MAP%) readonly buffer VolMap { uint width; uint height; uint capacity; uint count; uint data[]; } volMap;\n"
+    "layout(std430, binding = %MAP%) readonly buffer VolMap { uint width; uint height; uint capacity; uint count; uint peak; uint data[]; } volMap;\n"
     "const int VOL_MAP_CROSS = 24;\n"
-    "int vol_mapBelow(ivec2 px, float z, out int total) {\n"
+    // same: fra due attraversamenti della stessa parete, unita' dell'oggetto (la mappa le
+    // comprime lontano dal centro, vol_mapOut le rende); 0 = solo quelli coincidenti.
+    "float vol_mapOut(float c) { return c / max(1.0 - abs(c), 1e-6); }\n"
+    "int vol_mapBelow(ivec2 px, float z, float same, out int total) {\n"
     "    float at[VOL_MAP_CROSS];\n"
     "    int n = 0;\n"
     "    total = 0;\n"
@@ -1832,7 +1870,7 @@ const char *kMeshMap =
     "        node = volMap.data[k + 1u];\n"
     "        bool seen = false;\n"
     "        for (int i = 0; i < n; ++i)\n"
-    "            if (abs(at[i] - d) <= 2e-6) seen = true;\n"
+    "            if (abs(at[i] - d) <= 2e-6 || abs(vol_mapOut(at[i]) - vol_mapOut(d)) < same) seen = true;\n"
     "        if (seen) continue;\n"
     "        at[n] = d;\n"
     "        ++n;\n"
@@ -1848,12 +1886,29 @@ const char *kMeshMap =
     "    ivec2 px = clamp(ivec2(floor(p)), ivec2(0), ivec2(size - 1));\n"
     "    const ivec2 near[9] = ivec2[9](ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),\n"
     "                                   ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
-    // Una superficie chiusa si attraversa un numero pari di volte: se no e' una fessura.
+    // Una superficie chiusa si attraversa un numero pari di volte: se no e' una fessura. Di
+    // una doppia, con le coppie unite, una punta sottile puo' ingannare una casella: si
+    // votano tutte e nove.
+    "    int votes = 0;\n"
+    "    float same = max(vu.col2.w, 0.0) * vu.range.w * vol_objectFromP[0][0];\n"
+    "#ifdef VOL_TWO_BALLS\n"
+    "    same *= vu.curved.z;\n"
+    "#elif defined(VOL_OUTSIDE)\n"
+    "    same *= 2.0 * vu.curved.z;\n"
+    "#endif\n"
     "    for (int k = 0; k < 9; ++k) {\n"
     "        int total;\n"
-    "        int below = vol_mapBelow(clamp(px + near[k], ivec2(0), ivec2(size - 1)), c.z, total);\n"
-    "        if ((total & 1) == 0) return (below & 1) == 1;\n"
+    "        ivec2 at = clamp(px + near[k], ivec2(0), ivec2(size - 1));\n"
+    "        int below = vol_mapBelow(at, c.z, same, total);\n"
+    "        if (!vol_doubled()) {\n"
+    "            if ((total & 1) == 0) return (below & 1) == 1;\n"
+    "            continue;\n"
+    "        }\n"
+    "        for (int f = 0; f < 2 && (total & 1) == 1; ++f)\n"
+    "            below = vol_mapBelow(at, c.z, f == 0 ? 4.0 * same : 0.25 * same, total);\n"
+    "        if ((total & 1) == 0) votes += (below & 1) == 1 ? 1 : -1;\n"
     "    }\n"
+    "    if (vol_doubled()) return votes > 0;\n"
     "    return false;\n"
     "}\n"
     // Un vuoto e' tutto dentro o tutto fuori: tre punti, a maggioranza. Uno solo, nel mezzo,
@@ -1916,7 +1971,16 @@ const char *kMeshMap =
     "    float z[VOL_CROSS];\n"
     "    int n;\n"
     "    bool inside;\n"
+    "    vol_merge = max(vu.col2.w, 0.0);\n"
     "    int sure = vol_meshStart(xy, r, span, z, n, inside);\n"
+    "    for (int k = 0; k < 3 && sure < 2 && vol_doubled(); ++k) {\n"
+    "        vol_merge = vu.col2.w * (k == 0 ? 4.0 : k == 1 ? 0.25 : 16.0);\n"
+    "        sure = vol_meshStart(xy, r, span, z, n, inside);\n"
+    "    }\n"
+    "    if (sure < 2) {\n"
+    "        vol_merge = max(vu.col2.w, 0.0);\n"
+    "        sure = vol_meshStart(xy, r, span, z, n, inside);\n"
+    "    }\n"
     "    if (sure < 2) {\n"
     "        const ivec2 near[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),\n"
     "                                       ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
@@ -1954,6 +2018,7 @@ const char *kMeshParts =
     "    for (int i = 0; i < VOL_PARTS; ++i) { lo[i] = 0.0; hi[i] = 0.0; }\n"
     "    float z[VOL_CROSS];\n"
     "    int total;\n"
+    "    vol_merge = max(vu.col2.w, 0.0);\n"
     "    int n = vol_readCrossings(xy, z, total);\n"
     "    const ivec2 near[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),\n"
     "                                   ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
@@ -1985,7 +2050,13 @@ const char *kMeshParts =
     "    if (opaqueObject && !inside) return 0;\n"
     "    if (odd != inside) {\n"
     "        bool found = false;\n"
-    "        for (int k = 0; k < 8; ++k) {\n"
+    "        for (int k = 0; k < 3 && vol_doubled(); ++k) {\n"
+    "            vol_merge = vu.col2.w * (k == 0 ? 4.0 : k == 1 ? 0.25 : 16.0);\n"
+    "            n = vol_readCrossings(xy, z, total);\n"
+    "            if (((total & 1) == 1) == inside) { found = true; break; }\n"
+    "        }\n"
+    "        if (!found) vol_merge = max(vu.col2.w, 0.0);\n"
+    "        for (int k = 0; k < 8 && !found; ++k) {\n"
     "            n = vol_readCrossings(xy + near[k], z, total);\n"
     "            if (n > 0 && ((total & 1) == 1) == inside) { found = true; break; }\n"
     "        }\n"
@@ -2517,6 +2588,15 @@ constexpr int kObjBindRange = 6;      // la profondita' dell'interno (buffer, ne
 constexpr int kObjBindDepth = 6;      // la profondita' della scena (nel disegno)
 constexpr int kObjBindMedium = 7;     // la griglia dell'oggetto
 constexpr int kObjBindCrossings = 8;  // gli attraversamenti di una mesh (nei compute)
+// L'intestazione di un buffer di attraversamenti (kMeshLists), in parole; e quanto
+// possono occupare i suoi nodi.
+constexpr int kCrossingsHeader = 5;
+constexpr int kRangeWords = 8;        // il buffer della profondita' dell'interno (kMeshRangeMain)
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+constexpr quint64 kCrossingsMaxBytes = 256ull << 20;
+#else
+constexpr quint64 kCrossingsMaxBytes = 1536ull << 20;
+#endif
 constexpr int kObjBindFroxels = 9;    // la griglia della scena
 constexpr int kObjBindMap = 10;       // la mappa dell'interno di una mesh in S3 (nei compute)
 // Nella passata della mesh (surface.frag, VOLUME_CROSSINGS), dopo i suoi 0..5.
@@ -3292,6 +3372,8 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
         uo.col2[0] = o->volume.col2.x(); uo.col2[1] = o->volume.col2.y(); uo.col2[2] = o->volume.col2.z();
         uo.extra[0] = o->volume.density;
         uo.view[2] = m_vol.holed ? 1.0f : 0.0f;
+        // La distanza fra le due copie di una superficie doppia (vol_merge).
+        if (const auto &p = o->volumePairs) uo.col2[3] = 0.01f * p->extent * (p->doubled ? 1.0f : -1.0f);
         // L'immagine di S3: 1 il mezzo giro vicino, 2 quello lontano, 0 tutto il raggio.
         uo.col1[3] = o->volume.imageCount > 1 ? float(gas.image + 1) : 0.0f;
         const bool listed = view.holeSlot >= 0;
@@ -3301,20 +3383,28 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
         uo.extra[3] = volumeSeeThrough(*o) ? 0.0f : 1.0f;
         updates->updateDynamicBuffer(view.ubo, 0, sizeof(uo), &uo);
         if (o->engineMode != SurfaceObject::ModeImplicit) {
-            const quint32 header[4] = { quint32(outputSize.width()), quint32(outputSize.height()), m_vol.crossingsNodes, 0u };
+            const quint32 header[kCrossingsHeader] = { quint32(outputSize.width()), quint32(outputSize.height()),
+                                                       m_vol.crossingsNodes, 0u, 0u };
             updates->uploadStaticBuffer(m_vol.crossings, 0, sizeof(header), header);
             if (m_vol.map) {
                 const quint32 side = quint32(m_vol.mapSize);
-                const quint32 mapHeader[4] = { side, side, side * side * kMapNodesPerPixel, 0u };
+                const quint32 mapHeader[kCrossingsHeader] = { side, side, side * side * kMapNodesPerPixel, 0u, 0u };
                 updates->uploadStaticBuffer(m_vol.map, 0, sizeof(mapHeader), mapHeader);
             }
         }
         // La profondita' dell'interno riparte da (massimo, 0).
-        const quint32 emptyRange[4] = { 0xffffffffu, 0u, 0u, 0u };
-        updates->uploadStaticBuffer(view.rangeBuf, emptyRange);
+        const quint32 emptyRange[kRangeWords] = { 0xffffffffu, 0u, 0u, 0u, 0xffffffffu, 0u, 0u, 0u };
+        updates->uploadStaticBuffer(view.rangeBuf, 0, sizeof(emptyRange), emptyRange);
         if (gas.image == 0) setObjectVolumeBindings(*o);
     }
     m_vol.gasObjects = ready;
+    // Nessuna mesh col gas: il buffer degli attraversamenti, il piu' grande, si rende.
+    if (std::none_of(ready.begin(), ready.end(),
+                     [](const Gas &gas) { return gas.object->engineMode != SurfaceObject::ModeImplicit; })) {
+        dropResource(m_vol.crossings);
+        dropResource(m_vol.map);
+        m_vol.crossingsSize = QSize();
+    }
 
     if (envOn) {
         cb->beginComputePass(updates);
@@ -3347,6 +3437,7 @@ void GLWidget::composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize)
     // tratti: prima del gas della scena, che li salta.
     const int pixelsX = (outputSize.width() + kGroup - 1) / kGroup;
     const int pixelsY = (outputSize.height() + kGroup - 1) / kGroup;
+    bool anyMesh = false;
     for (const VolumeState::Gas &gas : m_vol.gasObjects) {
         SurfaceObject *o = gas.object;
         const bool mesh = o->engineMode != SurfaceObject::ModeImplicit;
@@ -3364,7 +3455,10 @@ void GLWidget::composeVolume(QRhiCommandBuffer *cb, const QSize &outputSize)
         }
         compute(o->volume.range, gas.view().rangeSrb, mesh ? pixelsX : groupsX, mesh ? pixelsY : groupsY);
         if (gas.view().holeSlot >= 0) compute(o->volume.holes, gas.view().holesSrb, pixelsX, pixelsY);
+        if (mesh && gas.image == 0) readMeshPairs(*o, cb);
+        anyMesh = anyMesh || mesh;
     }
+    if (anyMesh) readCrossingsPeak(cb);
     if (m_vol.sceneGas) {
         cb->beginPass(m_vol.rtCompose, QColor(0, 0, 0, 0), { 1.0f, 0 });
         cb->setGraphicsPipeline(m_vol.holed ? m_vol.holedComposite : m_vol.composite);
@@ -3757,6 +3851,98 @@ void GLWidget::setObjectHolesBindings(SurfaceObject &o)
     }
 }
 
+// LA SUPERFICIE SI COPRE DUE VOLTE? (vol_doubled) Lo dicono i conti di kMeshRangeMain, che
+// tornano qualche fotogramma dopo: prima quanto e' profonda la figura (extent), poi, con
+// la centesima parte di quella come misura, in quanti pixel le pareti sono a coppie. Una
+// figura normale ne ha solo sull'orlo: in tutta la libreria, da dentro, al piu' 7 su
+// cento; una doppia da 36 (Spheroid) a 79 (Rose Curves). Vale finche' i conti non
+// dicono chiaramente il contrario.
+void GLWidget::readMeshPairs(SurfaceObject &o, QRhiCommandBuffer *cb)
+{
+    if (!o.volumePairs) o.volumePairs = std::make_shared<SurfaceObject::VolumePairs>();
+    const auto keep = o.volumePairs;
+    if (keep->reading) return;
+    keep->reading = true;
+    keep->result = {};
+    // Con quale misura sono fatti questi conti: senza, valgono solo per la profondita'.
+    const bool measured = keep->extent > 0.0f;
+    const bool outside = curvedOutsideView();
+    keep->result.completed = [this, keep, measured, outside] {
+        QMetaObject::invokeMethod(this, [this, keep, measured, outside] {
+            keep->result.completed = nullptr;
+            keep->reading = false;
+            quint32 w[kRangeWords] = {};
+            if (size_t(keep->result.data.size()) < sizeof(w)) return;
+            std::memcpy(w, keep->result.data.constData(), sizeof(w));
+            const quint32 paired = w[6], counted = w[7];
+            if (counted < 50 || w[5] < w[4]) return;   // quasi niente in vista
+            // Come vol_unkey.
+            const auto depth = [outside](quint32 k) {
+                const quint32 b = !outside ? k : (k & 0x80000000u) ? (k & 0x7fffffffu) : ~k;
+                float f;
+                std::memcpy(&f, &b, sizeof(f));
+                return f;
+            };
+            const float extent = depth(w[5]) - depth(w[4]);
+            bool redraw = false;
+            keep->share = measured ? float(paired) / float(counted) : 0.0f;
+            if (extent > 0.0f && std::abs(extent - keep->extent) > 0.1f * extent) {
+                keep->extent = extent;
+                redraw = true;
+            }
+            const bool doubled = paired * 100 > counted * (keep->doubled ? 8 : 20);
+            if (measured && doubled != keep->doubled) {
+                keep->doubled = doubled;
+                redraw = true;
+            }
+            if (redraw) update();
+        }, Qt::QueuedConnection);
+    };
+    QRhiResourceUpdateBatch *rb = rhi()->nextResourceUpdateBatch();
+    TubeCurveSampler::readComputedBuffer(rb, o.volume.images[0].rangeBuf, kRangeWords * sizeof(quint32), &keep->result);
+    cb->resourceUpdate(rb);
+}
+
+// QUANTI NODI SERVIVANO in questo fotogramma (il piu' esigente dei suoi oggetti). Sopra
+// i quattro quinti dello spazio il buffer cresce, al fotogramma dopo la risposta: di
+// solito prima di riempirsi, muovendosi. La misura e' a pixel, e vale anche per una
+// cattura o una vista di un'altra grandezza.
+void GLWidget::readCrossingsPeak(QRhiCommandBuffer *cb)
+{
+    if (!m_vol.crossings || m_vol.crossingsRead) return;
+    auto read = std::make_shared<QRhiReadbackResult>();
+    m_vol.crossingsRead = read;
+    const double pixels = double(m_vol.crossingsSize.width()) * double(m_vol.crossingsSize.height());
+    const double nodes = double(m_vol.crossingsNodes);
+    // Il risultato si tiene da se' finche' non arriva, e si legge fuori da render.
+    read->completed = [this, read, pixels, nodes] {
+        QMetaObject::invokeMethod(this, [this, read, pixels, nodes] {
+            read->completed = nullptr;
+            m_vol.crossingsRead.reset();
+            quint32 header[kCrossingsHeader] = {};
+            if (size_t(read->data.size()) >= sizeof(header)) std::memcpy(header, read->data.constData(), sizeof(header));
+            const double peak = double(std::max(header[3], header[4]));
+            m_vol.crossingsPeak = pixels > 0.0 ? float(peak / pixels) : 0.0f;
+            if (pixels <= 0.0) return;
+            const float wanted = float(1.4 * peak / pixels);
+            // Cala solo se per un pezzo ne serve meno di un quarto.
+            m_vol.crossingsIdle = peak < 0.25 * nodes ? m_vol.crossingsIdle + 1 : 0;
+            if (m_vol.crossingsIdle > 120 && m_vol.crossingsPerPixel > 2.0f * wanted) {
+                m_vol.crossingsIdle = 0;
+                m_vol.crossingsPerPixel = wanted;
+                m_vol.crossingsSize = QSize();   // si rifa'
+                return;
+            }
+            if (peak <= 0.8 * nodes || wanted <= m_vol.crossingsPerPixel) return;
+            m_vol.crossingsPerPixel = wanted;
+            update();
+        }, Qt::QueuedConnection);
+    };
+    QRhiResourceUpdateBatch *rb = rhi()->nextResourceUpdateBatch();
+    TubeCurveSampler::readComputedBuffer(rb, m_vol.crossings, kCrossingsHeader * sizeof(quint32), read.get());
+    cb->resourceUpdate(rb);
+}
+
 // GLI ATTRAVERSAMENTI (kMeshLists): il buffer della vista di adesso.
 bool GLWidget::ensureCrossings(const QSize &outputSize)
 {
@@ -3768,19 +3954,23 @@ bool GLWidget::ensureCrossings(const QSize &outputSize)
         m_vol.mapSize = side;
         if (side > 0) {
             m_vol.map = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
-                                         quint32(4 + side * side * (1 + 2 * kMapNodesPerPixel)) * quint32(sizeof(quint32)));
+                                         quint32(kCrossingsHeader + side * side * (1 + 2 * kMapNodesPerPixel)) * quint32(sizeof(quint32)));
             if (!m_vol.map->create()) {
                 dropResource(m_vol.map);
                 return false;
             }
         }
     }
-    if (m_vol.crossings && m_vol.crossingsSize == outputSize) return true;
+    const quint64 pixels = quint64(outputSize.width()) * quint64(outputSize.height());
+    const float perPixel = std::max(m_vol.crossingsPerPixel, kMeshNodesPerPixel * float(volumeImageCount()));
+    const quint64 most = kCrossingsMaxBytes / (2 * sizeof(quint32));
+    const quint32 nodes = quint32(std::min(quint64(double(pixels) * double(perPixel)), most));
+    if (m_vol.crossings && m_vol.crossingsSize == outputSize && m_vol.crossingsNodes >= nodes) return true;
     dropResource(m_vol.crossings);
-    const quint32 pixels = quint32(outputSize.width()) * quint32(outputSize.height());
-    m_vol.crossingsNodes = pixels * kMeshNodesPerPixel;
+    m_vol.crossingsNodes = nodes;
     m_vol.crossings = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
-                                       (4 + pixels + 2 * m_vol.crossingsNodes) * quint32(sizeof(quint32)));
+                                       quint32((kCrossingsHeader + pixels + 2 * quint64(nodes)) * sizeof(quint32))
+                                           + TubeCurveSampler::kReadbackTail);
     if (!m_vol.crossings->create()) {
         dropResource(m_vol.crossings);
         return false;
@@ -3987,7 +4177,8 @@ bool GLWidget::ensureObjectVolumePrograms(SurfaceObject &o)
     for (int k = 0; k < v.imageCount; ++k) {
         SurfaceObject::Volume::Image &view = v.images[k];
         view.ubo = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(VolumeUbo));
-        view.rangeBuf = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, 4 * sizeof(quint32));
+        view.rangeBuf = rhi()->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer,
+                                         kRangeWords * sizeof(quint32) + TubeCurveSampler::kReadbackTail);
         view.rangeSrb = rhi()->newShaderResourceBindings();
         view.mediumSrb = rhi()->newShaderResourceBindings();
         view.composeSrb = rhi()->newShaderResourceBindings();

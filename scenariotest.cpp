@@ -2345,8 +2345,8 @@ void ScenarioTest::run()
         finish();
         return;
     }
-    if (m_only == QLatin1String("volume-mesh-audit")) {
-        runMeshVolumeAudit();
+    if (m_only == QLatin1String("volume-mesh-audit") || m_only == QLatin1String("volume-mesh-audit-s3")) {
+        runMeshVolumeAudit(m_only.endsWith(QLatin1String("-s3")));
         finish();
         return;
     }
@@ -2357,6 +2357,16 @@ void ScenarioTest::run()
     }
     if (m_only == QLatin1String("volume-curved")) {
         runCurvedObjectVolumeScenarios();
+        finish();
+        return;
+    }
+    if (m_only == QLatin1String("volume-big")) {
+        curvedBigMeshVolumeChecks();
+        finish();
+        return;
+    }
+    if (m_only == QLatin1String("volume-torus")) {
+        curvedTorusVolumeChecks();
         finish();
         return;
     }
