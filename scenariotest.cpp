@@ -2349,6 +2349,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("volume-curved")) {
+        runCurvedObjectVolumeScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("scene-volume")) {
         runSceneVolumeScenarios();
         finish();

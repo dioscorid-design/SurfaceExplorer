@@ -744,6 +744,7 @@ void ScenarioTest::runSceneVolumeScenarios()
     runObjectVolumePairScenarios();
     runObjectVolumeOpenScenarios();
     runMeshVolumeScenarios();
+    runCurvedObjectVolumeScenarios();
 
     // NEW: il volume se ne va.
     newScene();
@@ -1914,4 +1915,317 @@ void ScenarioTest::runVolumeInsideAudit()
                            .arg(rel.mid(18), -52).arg(shell ? now : other).arg(shell ? other : now)
                            .arg(gl->objectAt(1)->volumeInside->failed ? QStringLiteral(" | NON COMPILA") : QString()));
     }
+}
+
+// IL VOLUME DENTRO UN OGGETTO NELLE SCENE CURVE (2026-12-14): per ora H3 e ray
+// marching, nelle tre viste. Un gas uniforme di sola luce in una sfera: la luce di
+// ogni pixel e' il gas del suo tratto dentro la sfera, che qui si calcola a mano.
+//  - Perspective: la corda vera. Lungo il raggio cosh(distanza dal centro) =
+//    C.w cosh s - (c . u) sinh s = k cosh(s - s0), con C il centro nella camera.
+//  - Orthogonal e Half-space: la sfera e' una sfera anche nel modello, e il gas di
+//    un tratto pesa come quello della scena (kOutsideFunc): 2 raggi per unita' della
+//    palla; nel semispazio, per unita', 1 sotto l'altezza del centro, 1 / t sopra.
+void ScenarioTest::runCurvedObjectVolumeScenarios()
+{
+    using Space = MainWindow::SceneSpace;
+    GLWidget *gl = m_mw->ui->glWidget;
+    const QString sphere = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
+    if (!buildSceneOn(false, sphere)) return;
+    if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+    m_mw->selectSceneObject(1);
+    gl->setSpinSpeed(0.0f);
+    const auto shot = [&](const QString &file) {
+        wait(300);
+        const QImage img = gl->grabFramebuffer();
+        if (!file.isEmpty()) img.save(m_outDir + QLatin1Char('/') + file);
+        return img;
+    };
+    const QString none = QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0); }\n");
+    const QString gasAndStars = QStringLiteral(
+        "vec4 volume(vec3 p) { return vec4(0.0, 3.0, 2.0, 0.6); }\n"
+        "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.5); color = vec3(1.0); return 2.0; }\n");
+    const QString onlyStars = QStringLiteral(
+        "vec4 volume(vec3 p) { return vec4(0.0); }\n"
+        "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.5); color = vec3(1.0); return 2.0; }\n");
+    // Acceso coi comandi veri, in R3.
+    m_mw->selectSceneObjectFromUi(1);
+    wait(400);
+    m_mw->m_radioVolume->click();
+    wait(100);
+    if (!m_mw->m_scene.volume.enabled) m_mw->ui->chkBoxTexture->click();
+    wait(400);
+    gl->setObjectScale(3.0f);
+
+    m_mw->switchSceneSpace(Space::SpaceH3);
+    wait(500);
+    gl->setSceneLattice(false);
+    check(gl->objectVolumeHasInside(1) && gl->objectVolumeShown(1)
+              && m_mw->m_radioVolume->isVisibleTo(m_mw->ui->panelBackgroundTarget),
+          QStringLiteral("sfera di ray marching in H3: ha un dentro, il suo volume resta acceso passando da R3, e col "
+                         "selezionato c'e' il radio Volume (%1)").arg(gl->objectVolumeError(1)));
+    const double radius = gl->curvatureRadius();
+    const auto lookFrom = [&](const QVector3D &radii) {
+        gl->setCurvedCameraLookAt(radii * float(radius), QVector3D(), QVector3D(0.0f, 1.0f, 0.0f), 0.0f);
+    };
+
+    struct View {
+        const char *name;
+        int mode;
+        QVector3D camera;      // raggi
+        QVector3D position;    // unita' della scena
+        float scale;
+    };
+    const QVector3D side(2.0f, 1.0f, -3.0f);
+    const View views[] = {
+        { "Perspective", GLWidget::Perspective4D, QVector3D(0.0f, 0.0f, 2.5f), QVector3D(), 3.0f },
+        { "Perspective, di lato", GLWidget::Perspective4D, QVector3D(0.5f, 0.3f, 2.0f), side, 3.0f },
+        { "Perspective, da dentro", GLWidget::Perspective4D, QVector3D(0.1f, 0.0f, 0.3f), QVector3D(), 3.0f },
+        { "Orthogonal", GLWidget::Ortho4D, QVector3D(0.0f, 0.0f, 2.0f), QVector3D(), 3.0f },
+        { "Orthogonal, di lato", GLWidget::Ortho4D, QVector3D(0.5f, 0.3f, 2.0f), side * 1.5f, 6.0f },
+        { "Half-space", GLWidget::PerspectiveWide4D, QVector3D(0.0f, 0.0f, 2.0f), QVector3D(), 3.0f },
+        { "Half-space, di lato", GLWidget::PerspectiveWide4D, QVector3D(0.5f, 0.3f, 2.0f), side, 3.0f },
+    };
+
+    // I raggi del tratto di ogni pixel (a passo kStep) dentro la sfera.
+    constexpr int kStep = 4;
+    const auto expected = [&](const QSize &size, double rho) {
+        QVector<double> gas;
+        const Space4::Vec4 c = gl->objectCentreInView(1);
+        const bool ball = gl->projectionMode == GLWidget::Ortho4D;
+        const bool half = gl->projectionMode == GLWidget::PerspectiveWide4D;
+        const QMatrix4x4 toChart = half ? gl->halfSpaceView().inverted() : QMatrix4x4();
+        const QMatrix4x4 proj = half ? gl->m_projection * toChart : gl->m_projection;
+        // Da fuori la sfera nel modello: centro e raggio.
+        double cx = 0.0, cy = 0.0, cz = 0.0, r = 0.0;
+        if (ball) {
+            const double n = std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z), R = std::asinh(n);
+            const double z1 = std::tanh(0.5 * (R - rho)), z2 = std::tanh(0.5 * (R + rho));
+            const double k = n > 1e-12 ? 0.5 * (z1 + z2) / n : 0.0;
+            cx = c.x * k; cy = c.y * k; cz = c.z * k;
+            r = 0.5 * (z2 - z1);
+        } else if (half) {
+            const double s = c.w - c.y;
+            cx = c.x / s; cy = std::cosh(rho) / s; cz = c.z / s;
+            r = std::sinh(rho) / s;
+        }
+        for (int y = 0; y < size.height(); y += kStep)
+            for (int x = 0; x < size.width(); x += kStep) {
+                const double ex = ((x + 0.5) / size.width() * 2.0 - 1.0) / proj(0, 0);
+                const double ey = (1.0 - (y + 0.5) / size.height() * 2.0) / proj(1, 1);
+                double len = 0.0;
+                if (ball) {
+                    const double h2 = r * r - (ex - cx) * (ex - cx) - (ey - cy) * (ey - cy);
+                    if (h2 > 0.0) len = 4.0 * std::sqrt(h2);
+                } else if (half) {
+                    const QVector3D p0 = toChart.map(QVector3D(float(ex), float(ey), 0.0f));
+                    const QVector3D d = toChart.mapVector(QVector3D(0.0f, 0.0f, 1.0f));
+                    const double qx = p0.x() - cx, qy = p0.y() - cy, qz = p0.z() - cz;
+                    const double b = qx * d.x() + qy * d.y() + qz * d.z();
+                    const double h2 = b * b - (qx * qx + qy * qy + qz * qz) + r * r;
+                    if (h2 > 0.0) {
+                        const double h = std::sqrt(h2);
+                        for (int i = 0; i < 200; ++i) {
+                            const double t = p0.y() + d.y() * (-b - h + 2.0 * h * (i + 0.5) / 200.0);
+                            len += 2.0 * h / 200.0 * std::min(1.0, 1.0 / t);
+                        }
+                    }
+                } else {
+                    const double n = std::sqrt(ex * ex + ey * ey + 1.0);
+                    const double a = c.w, b = (c.x * ex + c.y * ey - c.z) / n;
+                    const double q = std::cosh(rho) / std::sqrt(a * a - b * b);
+                    if (q > 1.0) {
+                        const double h = std::acosh(q), s0 = std::atanh(b / a);
+                        len = std::max(0.0, s0 + h) - std::max(0.0, s0 - h);
+                    }
+                }
+                gas.append(len);
+            }
+        return gas;
+    };
+    const auto greens = [](const QImage &a, const QImage &b) {
+        QVector<int> d;
+        for (int y = 0; y < a.height(); y += kStep)
+            for (int x = 0; x < a.width(); x += kStep) d.append(qGreen(a.pixel(x, y)) - qGreen(b.pixel(x, y)));
+        return d;
+    };
+    // Il confronto: sull'orlo, dove la corda cresce di colpo, non si guarda.
+    struct Fit { int covered = 0, wrong = 0, outside = 0; double worst = 0.0; };
+    const auto compare = [](const QVector<int> &got, const QVector<double> &gas, double perRadius, double tolerance) {
+        Fit f;
+        double top = 0.0;
+        for (double g : gas) top = std::max(top, g);
+        for (int i = 0; i < got.size() && i < gas.size(); ++i) {
+            if (gas[i] <= 0.0) { if (std::abs(got[i]) > 3) ++f.outside; continue; }
+            if (gas[i] < 0.2 * top) continue;
+            ++f.covered;
+            const double off = std::abs(got[i] - gas[i] * perRadius);
+            f.worst = std::max(f.worst, off);
+            if (off > tolerance) ++f.wrong;
+        }
+        return f;
+    };
+
+    const float reach = gl->volumeReach();
+    for (const View &v : views) {
+        gl->setProjectionMode(v.mode);
+        m_mw->updateProjectionButtonText();
+        gl->setObjectScale(v.scale);
+        gl->setObjectPosition(v.position);
+        lookFrom(v.camera);
+        const bool within = QLatin1String(v.name).contains(QLatin1String("dentro"));
+        const QString name = QString::fromLatin1(v.name);
+        const QString tag = name.toLower().remove(QLatin1Char(',')).replace(QLatin1Char(' '), QLatin1Char('-'));
+
+        // LA LUCE DEL GAS DELLA SFERA. Le pareti, appena visibili, ne tolgono un
+        // centesimo ciascuna.
+        gl->setAlpha(0.01f);
+        gl->setObjectVolumeCode(1, none);
+        const QImage empty = shot(QString());
+        const double rho = double(v.scale) / radius;
+        const QVector<double> gas = expected(empty.size(), rho);
+        double top = 0.0;
+        for (double g : gas) top = std::max(top, g);
+        const double pPerRadius = 10.0 / rho;   // kObjectVolumeUnits, Scale 1: 10 di p a unita' dell'oggetto
+        const double e = top > 0.0 ? 150.0 / 255.0 / (top * pPerRadius) : 0.0;
+        gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, %1, 0.0, 0.0); }\n").arg(e, 0, 'g', 9));
+        const QImage lit = shot(QStringLiteral("curved-volume-%1.png").arg(tag));
+        const Fit f = compare(greens(lit, empty), gas, 255.0 * e * pPerRadius * (within ? 0.99 : 0.98), 5.0);
+        check(gl->objectVolumeShown(1) && f.covered > 500 && f.wrong <= f.covered / 1000 && f.outside == 0,
+              QStringLiteral("H3 %1: la luce del gas e' quella del tratto dentro la sfera (%2 punti, %3 sbagliati, "
+                             "scarto massimo %4 su 150; fuori %5) %6")
+                  .arg(name).arg(f.covered).arg(f.wrong).arg(f.worst, 0, 'f', 1).arg(f.outside).arg(gl->objectVolumeError(1)));
+
+        // LE STELLE, solo dentro.
+        gl->setAlpha(0.01f);
+        gl->setObjectVolumeCode(1, onlyStars);
+        const QVector<int> stars = greens(shot(QStringLiteral("curved-volume-%1-stars.png").arg(tag)), empty);
+        int seen = 0, stray = 0;
+        for (int i = 0; i < stars.size(); ++i)
+            if (stars[i] > 30) { if (gas[i] > 0.0) ++seen; else ++stray; }
+        check(seen > 20 && stray == 0, QStringLiteral("H3 %1: le stelle della sfera solo dentro di lei (%2 punti, fuori %3)")
+                                           .arg(name).arg(seen).arg(stray));
+
+        // OPACA: da fuori il gas non si vede, da dentro si'.
+        gl->setAlpha(1.0f);
+        gl->setObjectVolumeCode(1, none);
+        const QImage wall = shot(QString());
+        gl->setObjectVolumeCode(1, gasAndStars);
+        const QVector<int> opaque = greens(shot(QStringLiteral("curved-volume-%1-opaque.png").arg(tag)), wall);
+        int changed = 0;
+        for (int d : opaque) if (std::abs(d) > 6) ++changed;
+        check(within ? changed > opaque.size() / 2 : changed == 0,
+              QStringLiteral("H3 %1, opaca: il gas %2 (%3 punti cambiati)")
+                  .arg(name, within ? QStringLiteral("davanti alla parete") : QStringLiteral("dentro non si vede")).arg(changed));
+
+        // IL GAS DELLA SCENA RESTA FUORI: con la sfera vuota (Density a 0) manca la
+        // luce del suo tratto.
+        gl->setAlpha(0.01f);
+        gl->setVolumeReach(22.0f);   // oltre la sfera, piu' lontana di 14 (la dissolvenza comincia a 15)
+        const double scenePerRadius = radius * double(gl->volumeDensity()) / double(gl->volumeScale());
+        // La luce del tratto piu' lungo, e quella di tutto il raggio che non satura.
+        double level = 80.0, es = 0.0;
+        gl->setObjectVolumeEnabled(1, false);
+        QImage filled;
+        for (int tries = 0; tries < 6; ++tries) {
+            es = top > 0.0 ? level / 255.0 / (top * scenePerRadius) : 0.0;
+            gl->setVolumeCode(QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, %1, 0.0, 0.0); }\n").arg(es, 0, 'g', 9));
+            gl->setVolumeEnabled(true);
+            filled = shot(QString());
+            int brightest = 0;
+            for (int y = 0; y < filled.height(); y += kStep)
+                for (int x = 0; x < filled.width(); x += kStep) brightest = std::max(brightest, qGreen(filled.pixel(x, y)));
+            if (brightest < 250) break;
+            level *= 0.6;
+        }
+        gl->setObjectVolumeDensity(1, 0.0f);
+        gl->setObjectVolumeEnabled(1, true);
+        const QImage hollow = shot(QStringLiteral("curved-volume-%1-hollow.png").arg(tag));
+        const Fit h = compare(greens(filled, hollow), gas, 255.0 * es * scenePerRadius * (within ? 0.99 : 0.98), 0.05 * level + 1.5);
+        check(gl->volumeShown() && gl->volumeError().isEmpty() && h.covered > 500 && h.wrong <= h.covered / 1000 && h.outside == 0,
+              QStringLiteral("H3 %1, sfera vuota nel gas della scena: manca la luce del suo tratto (%2 punti, %3 "
+                             "sbagliati, scarto massimo %4 su %7; fuori %5) %6")
+                  .arg(name).arg(h.covered).arg(h.wrong).arg(h.worst, 0, 'f', 1).arg(h.outside).arg(gl->volumeError())
+                  .arg(level, 0, 'f', 0));
+        // E le stelle della scena: una dentro la sfera non si vede piu'.
+        gl->setVolumeCode(onlyStars);
+        const QVector<int> sceneStars = greens(shot(QStringLiteral("curved-volume-%1-scene-stars.png").arg(tag)), empty);
+        int through = 0;
+        for (int d : sceneStars) if (d > 30) ++through;
+        check(gl->volumeError().isEmpty() && through > 20,
+              QStringLiteral("H3 %1: le stelle della scena attorno alla sfera vuota (%2 punti) %3")
+                  .arg(name).arg(through).arg(gl->volumeError()));
+        gl->setObjectVolumeDensity(1, 1.0f);
+        gl->setVolumeEnabled(false);
+        gl->setVolumeCode(QString());
+    }
+    gl->setVolumeReach(reach);
+    gl->setObjectPosition(QVector3D());
+    gl->setObjectVolumeCode(1, m_mw->m_scene.volume.code);
+
+    // LE TEXTURE DELLA LIBRARY in due oggetti, col volume della scena acceso, nelle
+    // tre viste: compilano, e le immagini e i tempi per l'occhio.
+    {
+        QString nebula, corona;
+        for (const LibraryItem &it : m_mw->m_libraryManager.m_textures) {
+            if (it.isVolume && it.name == QLatin1String("Nebula")) nebula = it.textureCode.isEmpty() ? it.scriptCode : it.textureCode;
+            if (it.isVolume && it.name == QLatin1String("Corona Glow and Stars")) corona = it.textureCode.isEmpty() ? it.scriptCode : it.textureCode;
+        }
+        const QString other = shapePath(QStringLiteral("surfaces/Implicit/3D/Sphere with Two Handles.json"));
+        if (!other.isEmpty()) m_mw->addShapeToScene(other);
+        wait(600);
+        const int count = gl->objectCount();
+        for (int k = 1; k < count; ++k) {
+            m_mw->selectSceneObject(k);
+            gl->setObjectScale(k == 1 ? 3.0f : 1.5f);
+            gl->setObjectPosition(k == 1 ? QVector3D() : QVector3D(4.0f, 1.0f, -1.0f));
+            gl->setAlpha(0.15f);
+            gl->setObjectVolumeCode(k, nebula);
+            gl->setObjectVolumeEnabled(k, true);
+        }
+        wait(500);
+        for (const View &v : { views[0], views[2], views[3], views[5] }) {
+            gl->setProjectionMode(v.mode);
+            m_mw->updateProjectionButtonText();
+            lookFrom(v.camera);
+            QStringList times;
+            bool good = !nebula.isEmpty() && count == 3;
+            const QString tag = QString::fromLatin1(v.name).toLower().remove(QLatin1Char(',')).replace(QLatin1Char(' '), QLatin1Char('-'));
+            for (const bool scene : { false, true }) {
+                gl->setVolumeCode(corona);
+                gl->setVolumeEnabled(scene);
+                shot(QStringLiteral("curved-volume-%1-nebula%2.png").arg(tag, scene ? QStringLiteral("-scene") : QString()));
+                QElapsedTimer clock;
+                clock.start();
+                for (int i = 0; i < 10; ++i) gl->grabFramebuffer();
+                times << QString::number(clock.elapsed() / 10.0, 'f', 1);
+                for (int k = 1; k < count; ++k) good = good && gl->objectVolumeShown(k) && gl->objectVolumeError(k).isEmpty();
+                good = good && (!scene || (gl->volumeShown() && gl->volumeError().isEmpty()));
+            }
+            for (int k = 1; k < count; ++k) gl->setObjectVolumeEnabled(k, false);
+            gl->setVolumeEnabled(false);
+            wait(200);
+            QElapsedTimer clock;
+            clock.start();
+            for (int i = 0; i < 10; ++i) gl->grabFramebuffer();
+            for (int k = 1; k < count; ++k) gl->setObjectVolumeEnabled(k, true);
+            check(good, QStringLiteral("H3 %1: Nebula in due oggetti, senza e col volume della scena (%2 ms per fotogramma; "
+                                       "senza volumi %3)").arg(QString::fromLatin1(v.name), times.join(QStringLiteral(", ")))
+                            .arg(clock.elapsed() / 10.0, 0, 'f', 1));
+        }
+        while (gl->objectCount() > 2) m_mw->removeSceneObject(gl->objectCount() - 1);
+        m_mw->selectSceneObject(1);
+        gl->setObjectVolumeEnabled(1, true);
+    }
+
+    // In S3 ancora no, e tornando in R3 il volume c'e' ancora.
+    gl->setProjectionMode(GLWidget::Perspective4D);
+    m_mw->updateProjectionButtonText();
+    m_mw->switchSceneSpace(Space::SpaceS3);
+    wait(400);
+    const bool inS3 = gl->objectVolumeHasInside(1);
+    m_mw->switchSceneSpace(Space::Space3D);
+    wait(400);
+    check(!inS3 && gl->objectVolumeShown(1), QStringLiteral("in S3 la sfera non ha ancora un volume; di nuovo in R3 c'e'"));
+    gl->setObjectVolumeEnabled(1, false);
+    gl->setAlpha(1.0f);
 }

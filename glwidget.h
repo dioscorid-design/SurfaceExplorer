@@ -1117,7 +1117,7 @@ public:
     bool objectVolumeAnimating(int index) const;
     float objectVolumeTime(int index) const;
     QString objectVolumeError(int index) const;
-    // L'oggetto ha un dentro per il gas: chiuso, in una scena R3.
+    // L'oggetto ha un dentro per il gas: chiuso, in una scena che li ha (volumeSpaceSupports).
     bool objectVolumeHasInside(int index) const;
     // Una superficie APERTA (un piano, un iperboloide, un giroide senza fine, una
     // a guscio tagliata dal cubo; una parametrica col bordo): niente da riempire.
@@ -2638,6 +2638,8 @@ private:
         std::vector<SurfaceObject *> gasObjects;
     };
     VolumeState m_vol;
+    QString volumeSpaceDefines() const;
+    QString volumeRayCode() const;
     QString volumeSource(bool compute, const QString &code, bool holed = false) const;
     void forgetVolumePrograms();   // si rifanno al prossimo fotogramma
     bool buildVolumePrograms(bool holed, QRhiComputePipeline *&compute, QRhiGraphicsPipeline *&composite,
@@ -2659,7 +2661,9 @@ private:
     // ubos: i blocchi degli oggetti di questo fotogramma (i cursori).
     bool renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
                           QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos);
-    // I volumi degli oggetti da disegnare (scena R3, in scena, accesi, col dentro).
+    // Lo spazio della scena ha il volume di questo oggetto (R3; in H3 il ray marching).
+    bool volumeSpaceSupports(const SurfaceObject &o) const;
+    // I volumi degli oggetti da disegnare (in scena, accesi, col dentro).
     std::vector<SurfaceObject *> objectVolumesToDraw() const;
     bool ensureObjectVolumeTextures();
     // I programmi del volume di un oggetto: la profondita' del suo interno, la

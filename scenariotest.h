@@ -362,6 +362,9 @@ private:
     // Il volume dentro una superficie parametrica, e il giudizio su tutta la libreria
     // (--scenario-only volume-mesh-audit).
     void runMeshVolumeScenarios();
+    // Il volume dentro un oggetto nelle scene curve (2026-12-14), anche in coda a
+    // scene-volume; da solo con --scenario-only volume-curved.
+    void runCurvedObjectVolumeScenarios();
     void runMeshVolumeAudit();
     void volumeZoomChecks();   // il tasto 3D Texture, sul volume del selezionato
     // Cio' che era fermo al Save di una scena resta fermo al load

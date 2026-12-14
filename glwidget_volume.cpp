@@ -134,7 +134,14 @@ const char *kUboBlock =
 // che l'inversa della proiezione ne ricava e' proprio la distanza). La
 // finestra della sfera in curved, che in R3 non serve: radianti per unita'
 // NDC in x e in y, e lo spostamento di una cattura.
+// VOL_Z_FIRST: "dalla camera", la profondita' di un tratto che comincia prima di
+// tutto. Da fuori (scena curva) le profondita' del modello sono anche negative.
 const char *kRayFunc =
+    "#ifdef VOL_OUTSIDE\n"
+    "const float VOL_Z_FIRST = -1.0e30;\n"
+    "#else\n"
+    "const float VOL_Z_FIRST = 0.0;\n"
+    "#endif\n"
     "bool vol_panorama() { return vu.extra.z < -0.5; }\n"
     "bool vol_ortho() { return vu.extra.z > 0.5; }\n"
     "bool vol_tanSlices() { return vu.extra.z > 1.5; }\n"
@@ -589,10 +596,14 @@ const char *kCurvedComputeMain =
     "        vec3 em = max(v.rgb, vec3(0.0)) * fade * vu.extra.x;\n"
     "        float st = sigma + fogPerP;\n"
     "        vec3 sLoc = st > 1e-4 ? em * ((1.0 - exp(-st * len)) / st) : em * len;\n"
+    "#ifdef VOL_HOLED\n"
+    "        imageStore(froxels, ivec3(xy, k), vec4(Tf * sLoc, exp(-sigma * len)));\n"
+    "#else\n"
     "        acc += T * Tf * sLoc;\n"
     "        T *= exp(-sigma * len);\n"
-    "        Tf *= exp(-fogPerP * len);\n"
     "        imageStore(froxels, ivec3(xy, k), vec4(acc, T));\n"
+    "#endif\n"
+    "        Tf *= exp(-fogPerP * len);\n"
     "        z0 = z1;\n"
     "    }\n"
     "}\n";
@@ -627,6 +638,10 @@ const char *kOutsideComputeMain =
     "        float z1 = vol_depthAt(float(k + 1));\n"
     "        float lo = max(z0, -span.y);\n"
     "        float hi = min(z1, -span.x);\n"
+    "#ifdef VOL_HOLED\n"
+    "        acc = vec3(0.0);\n"
+    "        T = 1.0;\n"
+    "#endif\n"
     "        if (hi > lo) {\n"
     "            float stretch = vol_stretch(vec3(q, -0.5 * (lo + hi))) * vu.curved.x;\n"
     "            float len = vol_columnLength(q, lo, hi) * vu.curved.x;\n"
@@ -679,7 +694,7 @@ const char *kHolesFunc =
     "float vol_envSlice = 0.0;\n"
     "int vol_envHole = 0;\n"
     "float vol_holeDepth(float f, vec2 rng, float zOpaque) {\n"
-    "    return f < -0.5 ? 0.0 : f > 2.0 ? zOpaque : max(mix(rng.x, rng.y, f), 0.0);\n"
+    "    return f < -0.5 ? VOL_Z_FIRST : f > 2.0 ? zOpaque : max(mix(rng.x, rng.y, f), VOL_Z_FIRST);\n"
     "}\n"
     "void vol_addHole(float lo, float hi) {\n"
     "    int i = 0;\n"
@@ -714,7 +729,7 @@ const char *kHolesFunc =
     "    int objects = int(vu.holes.y + 0.5);\n"
     "    for (int o = 0; o < objects; ++o) {\n"
     "        vec4 r = texelFetch(rangeTex, ivec2(o, 0), 0);\n"
-    "        if (r.y <= 0.0) continue;\n"
+    "        if (r.y <= r.x) continue;\n"
     "        int layers = int(r.w + 0.5);\n"
     "        for (int l = 0; l < layers; ++l) {\n"
     "            vec4 h = texelFetch(holesTex, ivec3(px, int(r.z + 0.5) + l), 0);\n"
@@ -760,7 +775,7 @@ const char *kHolesFunc =
     "float vol_outsideHoles(float z, float soft) {\n"
     "    float w = 1.0;\n"
     "    for (int i = 0; i < vol_holeCount; ++i) {\n"
-    "        float from = vol_holeLo[i] > 0.0 ? smoothstep(-soft, soft, z - vol_holeLo[i]) : 1.0;\n"
+    "        float from = vol_holeLo[i] > VOL_Z_FIRST ? smoothstep(-soft, soft, z - vol_holeLo[i]) : 1.0;\n"
     "        w *= 1.0 - from * smoothstep(-soft, soft, vol_holeHi[i] - z);\n"
     "    }\n"
     "    return w;\n"
@@ -900,6 +915,21 @@ const char *kCompositeMain =
     // IL RAGGIO DEL PIXEL per la misura delle stelle: da dentro la direzione
     // u, l'altra immagine di S3, l'opaco, la fine e la portata (unita' di p);
     // da fuori la colonna q e la profondita' dell'opaco nel modello.
+    // Quanto della luce di una stella passa: il gas davanti (T), e niente dentro un
+    // oggetto col suo volume (VOL_HOLED). Se la stella non da' luce al pixel non si
+    // marcia.
+    "float vol_starGas(vec2 uv, float z, float soft, float shine) {\n"
+    "#ifdef VOL_HOLED\n"
+    "    if (shine < 1e-4) return 0.0;\n"
+    "    float w = vol_outsideHoles(z, soft);\n"
+    "    if (w * shine < 1e-4) return 0.0;\n"
+    "    vol_envStart();\n"
+    "    vol_envTo(uv, z);\n"
+    "    return w * vol_envT;\n"
+    "#else\n"
+    "    return vol_gasTo(uv, z).a;\n"
+    "#endif\n"
+    "}\n"
     "struct VolRay {\n"
     "    vec3 u;\n"
     "    bool otherImage;\n"
@@ -947,10 +977,10 @@ const char *kCompositeMain =
     "                 * (exp(-dy / 0.7 - dx / min(6.0 * size, 0.1 / perPixel))\n"
     "                    + exp(-dx / 0.7 - dy / min(6.0 * size, 0.1 / perPixel)));\n"
     "    float fade = r.fadeEnd ? 1.0 - smoothstep(0.6 * r.reach, r.reach, along) : 1.0;\n"
-    "    float T = vol_gasTo(uv, along / vu.range.w).a;\n"
     "    float seen = smoothstep(along - 0.1, along + 0.1, r.sOpaque);\n"
     "    float fog = exp(-vu.curved.y * dist);\n"
-    "    return col * b * (core + halo + spikes) * fade * T * seen * fog * weight;\n"
+    "    float shine = b * (core + halo + spikes) * fade * seen * fog * weight;\n"
+    "    return col * shine * vol_starGas(uv, along / vu.range.w, 0.1 / vu.range.w, shine);\n"
     "}\n"
     "#else\n"
     // DA FUORI la stella si misura nel modello: il suo punto, lo scarto dalla
@@ -989,10 +1019,10 @@ const char *kCompositeMain =
     "                 * (exp(-dy / 0.7 - dx / min(6.0 * size, 0.1 / perPixel))\n"
     "                    + exp(-dx / 0.7 - dy / min(6.0 * size, 0.1 / perPixel)));\n"
     "    float zd = -m.z;\n"
-    "    float T = vol_gasTo(uv, zd).a;\n"
     "    float eps = 0.1 / (lam * vu.curved.x);\n"
     "    float seen = smoothstep(zd - eps, zd + eps, r.zOpaque);\n"
-    "    return col * b * (core + halo + spikes) * T * seen * res * weight;\n"
+    "    float shine = b * (core + halo + spikes) * seen * res * weight;\n"
+    "    return col * shine * vol_starGas(uv, zd, eps, shine);\n"
     "}\n"
     "#endif\n"
     "vec3 vol_chordStars(vec2 uv, vec3 pa, vec3 pb, int chart, VolRay r, inout vec3 last, inout int budget) {\n"
@@ -1178,7 +1208,8 @@ const char *kCompositeMain =
     "}\n";
 
 // I VOLUMI DEGLI OGGETTI (scelta dell'utente, 2026-12-11; nelle scene R3, il
-// ray marching e dal 2026-12-13 le superfici parametriche, kMeshLists): ognuno ha il suo codice, i suoi colori e cursori,
+// ray marching e dal 2026-12-13 le superfici parametriche, kMeshLists; in H3 dal
+// 2026-12-14, per ora il ray marching: kObjectInside, VOL_CURVED): ognuno ha il suo codice, i suoi colori e cursori,
 // il suo orologio, ed e' fissato all'oggetto. Il gas c'e' dove il campo che il
 // ray marcher disegna (rawField, col blocco dell'oggetto: i suoi cursori, il suo
 // tempo, la sezione 4D) e' negativo, dentro la scatola di taglio.
@@ -1229,6 +1260,76 @@ const char *kObjectInside =
     "const float VOL_RAY_FAR = 50.0;\n"   // RAY_T_FAR del ray marcher, unita' dell'oggetto
     // Il campo, negativo DENTRO: VOL_SIGN e' -1 per un'equazione col segno
     // rovesciato (VolumeInside::ClosedInverted).
+    "#ifdef VOL_CURVED\n"
+    // NELLA SCENA CURVA il raggio nell'oggetto non e' una retta: e' quello del marcher
+    // (RAY_AT, raymarch_template.txt), col suo parametro w, unita' dell'oggetto lungo
+    // il raggio. Si cerca in w, e fuori di qui valgono le profondita' z di ogni vista
+    // (vol_zOf, vol_wOf): la distanza dalla camera, o da fuori la profondita' del
+    // modello. La scatola di taglio sta nel campo: il raggio la attraversa dove vuole.
+    "float vol_boxDistance(vec3 q) {\n"
+    "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
+    "    vec3 bMax = vec3(ubuf.x_max, ubuf.y_max, ubuf.z_max);\n"
+    "    vec3 d = abs(q - (bMax + bMin) * 0.5) - (bMax - bMin) * 0.5;\n"
+    "    return max(d.x, max(d.y, d.z));\n"
+    "}\n"
+    "float vol_field(vec3 q) { return max(VOL_SIGN * rawField(q), vol_boxDistance(q)); }\n"
+    "bool vol_inside(vec3 q) { return vol_field(q) < 0.0; }\n"
+    "struct VolObjectRay {\n"
+    "    float unit;\n"
+    "    float zs;\n"
+    "    float ze;\n"
+    "    float sigma;\n"
+    "    vec2 q;\n"
+    "    bool known;\n"
+    "};\n"
+    "VolObjectRay vol_objectRay(vec3 a, vec3 dir) {\n"
+    "    VolObjectRay r;\n"
+    "    r.unit = 1.0;\n"
+    "    r.q = a.xy;\n"
+    // Il pixel come lo vede il marcher (la proiezione dell'oggetto, col verso di y
+    // del backend).
+    "#if defined(VOL_HALFSPACE)\n"
+    "    vec4 c = ubuf.u_mvpMatrix * vec4(vol_hsFromEye(a), 1.0);\n"
+    "#elif defined(VOL_OUTSIDE)\n"
+    "    vec4 c = ubuf.u_mvpMatrix * vec4(a, 1.0);\n"
+    "#else\n"
+    "    vec4 c = ubuf.u_mvpMatrix * vec4(dir / -dir.z, 1.0);\n"
+    "#endif\n"
+    // known: il raggio c'e' anche se manca la sfera della scatola di taglio (le celle
+    // della griglia accanto all'oggetto, che servono a interpolare).
+    "    g_h3Dir = vec3(0.0);\n"
+    "    g_h3LineHalf = -1.0;\n"
+    "    g_h3HsU0 = 1.0e30;\n"
+    "    float start = ubuf.u_rayNear;\n"
+    "    bool met = h3SetupRay(c.xy / c.w, start);\n"
+    "#if defined(VOL_HALFSPACE)\n"
+    "    r.known = g_h3HsU0 < 1.0e29;\n"
+    "#elif defined(VOL_OUTSIDE)\n"
+    "    r.known = g_h3LineHalf > 0.0;\n"
+    "#else\n"
+    "    r.known = dot(g_h3Dir, g_h3Dir) > 0.5;\n"
+    "#endif\n"
+    "    r.sigma = g_h3Sigma;\n"
+    "    r.zs = met ? start : 0.0;\n"
+    "    r.ze = met ? RAY_T_FAR : -1.0;\n"
+    "    return r;\n"
+    "}\n"
+    "vec3 vol_rayAt(VolObjectRay r, float w) { return RAY_AT(w); }\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "float vol_zOf(VolObjectRay r, float w) { return -vol_columnZ(r.q, -w * r.sigma); }\n"
+    "float vol_wOf(VolObjectRay r, float z) { return -vol_columnS(r.q, -z) / r.sigma; }\n"
+    // Il passo piu' lungo cresce lontano dal centro dell'oggetto, e dove il modello
+    // rimpicciolisce tutto (verso il bordo) con la grandezza di qualche pixel.
+    "float vol_stepCap(VolObjectRay r, float w, vec3 q) {\n"
+    "    float pixel = vu.extra.y * vol_stretch(vec3(r.q, -vol_zOf(r, w))) / r.sigma;\n"
+    "    return max(0.05, max(0.05 * length(q), 4.0 * pixel));\n"
+    "}\n"
+    "#else\n"
+    "float vol_zOf(VolObjectRay r, float w) { return w * r.sigma * vu.curved.z; }\n"
+    "float vol_wOf(VolObjectRay r, float z) { return z / (r.sigma * vu.curved.z); }\n"
+    "float vol_stepCap(VolObjectRay r, float w, vec3 q) { return max(0.05, 0.02 * w); }\n"
+    "#endif\n"
+    "#else\n"
     "float vol_field(vec3 q) { return VOL_SIGN * rawField(q); }\n"
     "bool vol_inside(vec3 q) {\n"
     "    vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);\n"
@@ -1259,19 +1360,28 @@ const char *kObjectInside =
     "    r.ze = min(min(hi.x, min(hi.y, hi.z)), VOL_RAY_FAR / r.unit);\n"
     "    return r;\n"
     "}\n"
+    "vec3 vol_rayAt(VolObjectRay r, float z) { return r.q0 + r.qd * z; }\n"
+    "float vol_zOf(VolObjectRay r, float w) { return w; }\n"
+    "float vol_wOf(VolObjectRay r, float z) { return z; }\n"
+    "float vol_stepCap(VolObjectRay r, float z, vec3 q) { return max(0.05, 0.02 * z * r.unit); }\n"
+    "#endif\n"
     // L'INIZIO DI UN TRATTO CHE COMINCIA DENTRO. La marcia comincia a u_rayNear,
     // un po' davanti alla camera, e il gas no: parte dalla camera, se anche
     // lei e' dentro, o dalla superficie fra lei e l'inizio della marcia (che
     // il marcher non disegna), per bisezione. Dal bordo della scatola: li'.
     "float vol_fromCamera(VolObjectRay r) {\n"
     "    if (r.zs * r.unit > ubuf.u_rayNear * 1.001) return r.zs;\n"
-    "    if (vol_inside(r.q0)) return 0.0;\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "    return r.zs;\n"   // da fuori la colonna viene da oltre lo spazio: niente camera
+    "#else\n"
+    "    if (vol_inside(vol_rayAt(r, 0.0))) return 0.0;\n"
     "    float lo = 0.0, hi = r.zs;\n"
     "    for (int k = 0; k < 12; ++k) {\n"
     "        float m = 0.5 * (lo + hi);\n"
-    "        if (vol_inside(r.q0 + r.qd * m)) hi = m; else lo = m;\n"
+    "        if (vol_inside(vol_rayAt(r, m))) hi = m; else lo = m;\n"
     "    }\n"
     "    return hi;\n"
+    "#endif\n"
     "}\n"
     // DA z AVANTI, FINO A DOVE IL CAMPO CAMBIA SEGNO (o a ze): il passo e' la
     // distanza stimata |f| / |grad f|, accorciata, come nel marcher (senza
@@ -1284,22 +1394,22 @@ const char *kObjectInside =
     "    for (int i = 0; i < 1024; ++i) {\n"
     "        if (z >= ze || budget <= 0) break;\n"
     "        --budget;\n"
-    "        vec3 q = r.q0 + r.qd * z;\n"
+    "        vec3 q = vol_rayAt(r, z);\n"
     "        const float e = 0.002;\n"
     "        vec3 g = vec3(vol_field(q + vec3(e, 0.0, 0.0)) - f, vol_field(q + vec3(0.0, e, 0.0)) - f,\n"
     "                      vol_field(q + vec3(0.0, 0.0, e)) - f);\n"
-    "        float cap = max(0.05, 0.02 * z * r.unit);\n"
+    "        float cap = vol_stepCap(r, z, q);\n"
     // (la lunghezza senza i quadrati, che lontano escono dai float)
     "        float gm = max(abs(g.x), max(abs(g.y), abs(g.z)));\n"
     "        float est = gm > 0.0 ? 0.7 * (abs(f) / gm) * e / length(g / gm) : 1e30;\n"
     "        float h = est < cap ? max(est, 0.002) : cap;\n"   // anche se est non e' un numero
     "        float zn = min(z + h / r.unit, ze);\n"
-    "        float fn = vol_field(r.q0 + r.qd * zn);\n"
+    "        float fn = vol_field(vol_rayAt(r, zn));\n"
     "        if ((fn < 0.0) != neg) {\n"
     "            float lo = z, hi = zn, flo = f, fhi = fn;\n"
     "            for (int k = 0; k < 8; ++k) {\n"
     "                float m = 0.5 * (lo + hi);\n"
-    "                float fm = vol_field(r.q0 + r.qd * m);\n"
+    "                float fm = vol_field(vol_rayAt(r, m));\n"
     "                if ((fm < 0.0) == neg) { lo = m; flo = fm; } else { hi = m; fhi = fm; }\n"
     "            }\n"
     "            float w = flo / (flo - fhi);\n"
@@ -1321,6 +1431,18 @@ const char *kObjectInside =
     "bool vol_inside(vec3 q) { return true; }\n"
     "#endif\n"
     "bool vol_opaqueObject() { return vu.extra.w > 0.5; }\n"
+    // Le profondita' come interi che crescono con loro (kObjectRangeMain); da fuori
+    // anche quelle negative.
+    "#ifdef VOL_OUTSIDE\n"
+    "uint vol_key(float z) {\n"
+    "    uint b = floatBitsToUint(z);\n"
+    "    return (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);\n"
+    "}\n"
+    "float vol_unkey(uint k) { return uintBitsToFloat((k & 0x80000000u) != 0u ? (k & 0x7fffffffu) : ~k); }\n"
+    "#else\n"
+    "uint vol_key(float z) { return floatBitsToUint(max(z, 0.0)); }\n"
+    "float vol_unkey(uint k) { return uintBitsToFloat(k); }\n"
+    "#endif\n"
     // LE FETTE DELL'OGGETTO fra le due profondita' di rng: a passo
     // esponenziale, uniformi in ortogonale.
     "float vol_objectDepthAt(vec2 rng, float s) {\n"
@@ -1337,27 +1459,35 @@ const char *kObjectInside =
 const char *kObjectPartsFunc =
     "const int VOL_PARTS = %PARTS%;\n"
     "float vol_opaqueDepth(vec2 uv, float d) {\n"
+    "#if defined(VOL_CURVED) && !defined(VOL_OUTSIDE)\n"
+    "    return vol_opaqueDistance(uv, d);\n"
+    "#else\n"
     "    if (d >= 1.0) return 1e30;\n"
     "    vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
     "    vec4 e = vu.invProj * vec4(ndc, 2.0 * d - 1.0, 1.0);\n"
     "    return -e.z / e.w;\n"
+    "#endif\n"
     "}\n"
     "#ifndef VOL_MESH\n"
+    // La ricerca va in w (vol_wOf), la lista in profondita'.
     "int vol_findParts(VolObjectRay r, vec2 rng, float zOpaque, out float lo[VOL_PARTS], out float hi[VOL_PARTS]) {\n"
     "    for (int i = 0; i < VOL_PARTS; ++i) { lo[i] = 0.0; hi[i] = 0.0; }\n"
-    "    float ze = min(r.ze, zOpaque);\n"
+    "    if (r.ze <= r.zs) return 0;\n"
+    "    float wOpaque = vol_wOf(r, zOpaque);\n"
+    "    float ze = min(r.ze, wOpaque);\n"
     "    if (vol_opaqueObject()) {\n"
-    "        if (ze <= r.zs || !(vol_field(r.q0 + r.qd * r.zs) < 0.0)) return 0;\n"
-    "        lo[0] = vol_fromCamera(r);\n"
-    "        hi[0] = ze;\n"
+    "        if (ze <= r.zs || !(vol_field(vol_rayAt(r, r.zs)) < 0.0)) return 0;\n"
+    "        lo[0] = vol_zOf(r, vol_fromCamera(r));\n"
+    "        hi[0] = ze >= wOpaque ? zOpaque : vol_zOf(r, ze);\n"
     "        return 1;\n"
     "    }\n"
+    "    rng = vec2(vol_wOf(r, rng.x), vol_wOf(r, rng.y));\n"
     "    int parts = 0;\n"
     "    bool fromStart = r.zs >= rng.x;\n"   // l'inizio e' la marcia o la scatola, non le fette
     "    float z = max(r.zs, rng.x);\n"
     "    ze = min(ze, rng.y);\n"
     "    if (ze <= z) return 0;\n"
-    "    float f = vol_field(r.q0 + r.qd * z);\n"
+    "    float f = vol_field(vol_rayAt(r, z));\n"
     "    bool inside = f < 0.0;\n"
     "    float start = inside ? (fromStart ? vol_fromCamera(r) : z) : 0.0;\n"
     "    int budget = VOL_BUDGET;\n"
@@ -1365,8 +1495,8 @@ const char *kObjectPartsFunc =
     "        bool crossed;\n"
     "        float c = vol_nextCrossing(r, ze, z, f, budget, crossed);\n"
     "        if (inside && parts < VOL_PARTS) {\n"
-    "            lo[parts] = start;\n"
-    "            hi[parts] = c;\n"
+    "            lo[parts] = vol_zOf(r, start);\n"
+    "            hi[parts] = c >= wOpaque ? zOpaque : vol_zOf(r, c);\n"
     "            ++parts;\n"
     "        }\n"
     "        if (!crossed || parts >= VOL_PARTS) break;\n"
@@ -1394,12 +1524,12 @@ const char *kObjectRangeRead =
     "vec2 vol_objectRange(ivec2 xy) {\n"
     "    vec2 rng = vec2(0.0);\n"
     "    if (rangeBuf.hi > 0u && rangeBuf.lo <= rangeBuf.hi) {\n"
-    "        rng = vec2(uintBitsToFloat(rangeBuf.lo), uintBitsToFloat(rangeBuf.hi));\n"
+    "        rng = vec2(vol_unkey(rangeBuf.lo), vol_unkey(rangeBuf.hi));\n"
     "#ifdef VOL_MESH\n"
     "        if (vol_cameraInside()) rng.x = 0.0;\n"
     "#endif\n"
-    "        float pad = 0.03 * (rng.y - rng.x) + 1e-4 * rng.y;\n"
-    "        rng = vec2(max(rng.x - pad, vol_ortho() ? 0.0 : 0.01 * rng.y), rng.y + pad);\n"
+    "        float pad = 0.03 * (rng.y - rng.x) + 1e-4 * abs(rng.y);\n"
+    "        rng = vec2(max(rng.x - pad, vol_ortho() ? VOL_Z_FIRST : 0.01 * rng.y), rng.y + pad);\n"
     "    }\n"
     "    if (xy == ivec2(0)) imageStore(rangeOut, ivec2(int(vu.holes.x + 0.5), 0), vec4(rng, vu.holes.zw));\n"
     "    return rng;\n"
@@ -1413,7 +1543,7 @@ const char *kObjectHolesMain =
     "void main() {\n"
     "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
     "    vec2 rng = vol_objectRange(xy);\n"
-    "    if (rng.y <= 0.0 || xy.x >= int(vu.view.x) || xy.y >= int(vu.view.y)) return;\n"
+    "    if (rng.y <= rng.x || xy.x >= int(vu.view.x) || xy.y >= int(vu.view.y)) return;\n"
     "    vec2 uv = (vec2(xy) + 0.5) / vu.view.xy;\n"
     "    int base = int(vu.holes.z + 0.5);\n"
     "    int layers = int(vu.holes.w + 0.5);\n"
@@ -1436,7 +1566,7 @@ const char *kObjectHolesMain =
     "        for (int k = 0; k < 2; ++k) {\n"
     "            int i = 2 * l + k;\n"
     "            if (i >= parts) break;\n"
-    "            float f0 = lo[i] <= 0.0 ? -1.0 : clamp((lo[i] - rng.x) / (rng.y - rng.x), -0.4, 1.2);\n"
+    "            float f0 = lo[i] <= VOL_Z_FIRST ? -1.0 : clamp((lo[i] - rng.x) / (rng.y - rng.x), -0.4, 1.2);\n"
     // Un tratto piu' sottile di un mezzo float resta un tratto: il vuoto chiude la lista.
     "            float f1 = hi[i] >= zOpaque ? 4.0 : max((hi[i] - rng.x) / (rng.y - rng.x), max(f0, -0.4) + 0.001);\n"
     "            if (k == 0) h.xy = vec2(f0, f1); else h.zw = vec2(f0, f1);\n"
@@ -1448,7 +1578,7 @@ const char *kObjectHolesMain =
 
 // 1. LA PROFONDITA' DELL'INTERNO. I due estremi come interi (floatBitsToUint
 // cresce coi numeri positivi) per le operazioni atomiche: il buffer parte da
-// (massimo, 0) a ogni fotogramma.
+// (massimo, 0) a ogni fotogramma (vol_key).
 const char *kObjectRangeMain =
     "layout(std430, binding = %RANGE%) buffer VolObjectRange { uint lo; uint hi; } rangeBuf;\n"
     "void main() {\n"
@@ -1461,26 +1591,26 @@ const char *kObjectRangeMain =
     "    VolObjectRay r = vol_objectRay(a, dir);\n"
     "    if (r.ze <= r.zs) return;\n"
     "    float z = r.zs;\n"
-    "    float f = vol_field(r.q0 + r.qd * z);\n"
+    "    float f = vol_field(vol_rayAt(r, z));\n"
     "    if (vol_opaqueObject() && !(f < 0.0)) return;\n"
     "    int budget = VOL_BUDGET;\n"
-    "    float first = -1.0;\n"
-    "    float last = -1.0;\n"
+    "    float last = -1.0e30;\n"
     "    bool inside = f < 0.0;\n"
-    "    if (inside) first = vol_fromCamera(r);\n"
+    "    bool found = inside;\n"
+    "    float first = inside ? vol_fromCamera(r) : 0.0;\n"
     "    for (int i = 0; i < 16; ++i) {\n"
     "        bool crossed;\n"
     "        float c = vol_nextCrossing(r, r.ze, z, f, budget, crossed);\n"
     "        if (inside) last = c;\n"
     "        if (!crossed) break;\n"
     "        inside = !inside;\n"
-    "        if (inside && first < 0.0) first = c;\n"
+    "        if (inside && !found) { first = c; found = true; }\n"
     "        if (inside) last = max(last, z);\n"
     "        if (vol_opaqueObject()) break;\n"
     "    }\n"
-    "    if (first < 0.0) return;\n"
-    "    atomicMin(rangeBuf.lo, floatBitsToUint(max(first, 0.0)));\n"
-    "    atomicMax(rangeBuf.hi, floatBitsToUint(max(last, 0.0)));\n"
+    "    if (!found) return;\n"
+    "    atomicMin(rangeBuf.lo, vol_key(vol_zOf(r, first)));\n"
+    "    atomicMax(rangeBuf.hi, vol_key(vol_zOf(r, last)));\n"
     "}\n";
 
 // LE SUPERFICI PARAMETRICHE (chiesto dall'utente, 2026-12-13). Non hanno un
@@ -1663,11 +1793,12 @@ const char *kObjectMediumMain =
     "    return reach;\n"
     "}\n"
     "#endif\n"
+    "#if !defined(VOL_CURVED) || defined(VOL_MESH)\n"
     "void main() {\n"
     "    ivec3 g = ivec3(vu.grid.xyz);\n"
     "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
     "    vec2 rng = vol_objectRange(xy);\n"
-    "    if (rng.y <= 0.0 || xy.x >= g.x || xy.y >= g.y) return;\n"
+    "    if (rng.y <= rng.x || xy.x >= g.x || xy.y >= g.y) return;\n"
     "    vol_setGlobals();\n"
     "    vec2 uv = (vec2(xy) + 0.5) / vec2(g.xy);\n"
     "    vec3 a, dir;\n"
@@ -1702,7 +1833,51 @@ const char *kObjectMediumMain =
     "        }\n"
     "        imageStore(mediumOut, ivec3(xy, k), v);\n"
     "    }\n"
-    "}\n";
+    "}\n"
+    "#else\n"
+    // NELLA SCENA CURVA: il punto della fetta sul raggio curvo, la cella in lunghezza
+    // vera. Da fuori, dove il modello schiaccia lo spazio, piu' campioni per fetta e la
+    // loro media, come nella griglia della scena (kOutsideComputeMain).
+    "void main() {\n"
+    "    ivec3 g = ivec3(vu.grid.xyz);\n"
+    "    ivec2 xy = ivec2(gl_GlobalInvocationID.xy);\n"
+    "    vec2 rng = vol_objectRange(xy);\n"
+    "    if (rng.y <= rng.x || xy.x >= g.x || xy.y >= g.y) return;\n"
+    "    vol_setGlobals();\n"
+    "    vec2 uv = (vec2(xy) + 0.5) / vec2(g.xy);\n"
+    "    vec3 a, dir;\n"
+    "    vol_eyeRay(uv, a, dir);\n"
+    "    VolObjectRay r = vol_objectRay(a, dir);\n"
+    "    float pPerObject = 1.0 / vol_objectFromP[0][0];\n"
+    "    for (int k = 0; k < g.z; ++k) {\n"
+    "        float z0 = vol_objectDepthAt(rng, float(k));\n"
+    "        float z1 = vol_objectDepthAt(rng, float(k + 1));\n"
+    "        float zm = vol_objectDepthAt(rng, float(k) + 0.5);\n"
+    "        vec4 v = vec4(0.0);\n"
+    "        if (r.known) {\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "            float stretch = vol_stretch(vec3(r.q, -zm)) * vu.curved.x;\n"
+    "            float cell = max(z1 - z0, vu.view.w) * stretch;\n"
+    "            float len = vol_columnLength(r.q, z0, z1) * vu.curved.x;\n"
+    "            int n = int(clamp(ceil((z1 - z0) * stretch / max(len, 0.15)), 1.0, 8.0));\n"
+    "#else\n"
+    "            float cell = max((z1 - z0) * vu.range.w, vol_spread(zm / vu.curved.z) * vu.curved.x * vu.view.w);\n"
+    "            const int n = 1;\n"
+    "#endif\n"
+    "            vec3 q = vol_rayAt(r, vol_wOf(r, zm));\n"
+    "            if (vol_boxDistance(q) <= 2.0 * cell / pPerObject) {\n"
+    "                footprint = cell;\n"
+    "                for (int i = 0; i < n; ++i) {\n"
+    "                    if (n > 1) q = vol_rayAt(r, vol_wOf(r, mix(z0, z1, (float(i) + 0.5) / float(n))));\n"
+    "                    v += max(volume(q * pPerObject), vec4(0.0));\n"
+    "                }\n"
+    "                v *= vu.extra.x * vu.range.w / float(n);\n"
+    "            }\n"
+    "        }\n"
+    "        imageStore(mediumOut, ivec3(xy, k), v);\n"
+    "    }\n"
+    "}\n"
+    "#endif\n";
 
 // 3. IL GAS PER PIXEL. Il gas della scena (la griglia froxels) c'e' gia' nel
 // colore: prev = S(z) + T(z) C, fino all'opaco. Con l'oggetto in mezzo (To la
@@ -1721,8 +1896,20 @@ const char *kObjectComposeMain =
     "layout(binding = %MEDIUM%) uniform highp sampler3D medium;\n"
     "layout(binding = %FROXELS%) uniform highp sampler3D froxels;\n"
     "%HOLES_FUNC%"
+    // La strada del raggio fra due profondita', unita' della scena. Da fuori quella
+    // che pesa il gas della scena (vol_columnLength).
+    "struct VolPath { float along; vec2 q; };\n"
+    "float vol_pathLength(VolPath p, float z0, float z1) {\n"
+    "#if defined(VOL_OUTSIDE)\n"
+    "    return max(vol_columnLength(p.q, z0, z1), 0.0) * vu.curved.z;\n"
+    "#elif defined(VOL_CURVED)\n"
+    "    return max(z1 - z0, 0.0);\n"
+    "#else\n"
+    "    return max(z1 - z0, 0.0) * p.along;\n"
+    "#endif\n"
+    "}\n"
     // Da una profondita' all'altra dentro l'oggetto, un campione per fetta.
-    "void vol_integrate(vec2 uv, vec2 rng, float alongRay, float lo, float hi, vec4 env, inout vec3 light, inout float T) {\n"
+    "void vol_integrate(vec2 uv, vec2 rng, VolPath path, float lo, float hi, vec4 env, inout vec3 light, inout float T) {\n"
     "    float s0 = vol_objectSliceOf(rng, lo);\n"
     "    float s1 = vol_objectSliceOf(rng, hi);\n"
     "    int n = int(clamp(ceil(s1 - s0), 1.0, vu.grid.z));\n"
@@ -1731,7 +1918,7 @@ const char *kObjectComposeMain =
     "        float z1 = i == n - 1 ? hi : vol_objectDepthAt(rng, mix(s0, s1, float(i + 1) / float(n)));\n"
     "        float s = mix(s0, s1, (float(i) + 0.5) / float(n));\n"
     "        vec4 m = texture(medium, vec3(uv, s / vu.grid.z));\n"
-    "        float len = max(z1 - z0, 0.0) * alongRay;\n"
+    "        float len = vol_pathLength(path, z0, z1);\n"
     "        float tau = exp(-m.a * len);\n"
     "        vec3 sLoc = m.a > 1e-4 ? m.rgb * ((1.0 - tau) / m.a) : m.rgb * len;\n"
     "        light += T * (env.a * sLoc + env.rgb * (1.0 - tau));\n"
@@ -1739,17 +1926,68 @@ const char *kObjectComposeMain =
     "        z0 = z1;\n"
     "    }\n"
     "}\n"
+    "#if defined(HAS_STARS) && defined(VOL_CURVED)\n"
+    // UNA STELLA DELL'OGGETTO nella scena curva, misurata come quelle della scena
+    // (vol_cellStar): dal suo punto vero, da dentro in angolo, da fuori nel modello.
+    "vec3 vol_objectStar(vec3 cell, VolObjectRay r, vec3 u, float zLo, float zHi, out float zStar) {\n"
+    "    zStar = 0.0;\n"
+    "    vec3 pos = vec3(0.5);\n"
+    "    vec3 col = vec3(1.0);\n"
+    "    float b = star(cell, pos, col);\n"
+    "    if (b <= 0.0) return vec3(0.0);\n"
+    "    vec3 at = (vol_objectFromP * vec4(cell + clamp(pos, 0.0, 1.0), 1.0)).xyz;\n"
+    "    vec4 E = h3Point(at);\n"
+    "    float pix = vu.extra.y;\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "    vec3 m = vol_toModel(E);\n"
+    "    float perUnit = vol_stretch(m) * vu.curved.x;\n"
+    "    float perPixel = max(pix * perUnit, 1e-12);\n"
+    "    float res = smoothstep(1.0, 3.0, 1.0 / perPixel);\n"
+    "    vec3 off = vec3(m.xy - r.q, 0.0);\n"
+    "    zStar = -m.z;\n"
+    "    float eps = 0.1 / perUnit;\n"
+    "#else\n"
+    "    float n = length(E.xyz);\n"
+    "    if (n < 1e-30) return vec3(0.0);\n"
+    "    vec3 v = E.xyz / n;\n"
+    "    float dist = vol_radius(E);\n"
+    "    float c = dot(v, u);\n"
+    "    if (c <= 0.0) return vec3(0.0);\n"
+    "    float perPixel = max(pix * vol_spread(dist) * vu.curved.x, 1e-12);\n"
+    "    float res = 1.0;\n"
+    "    vec3 off = v - u * c;\n"
+    "    zStar = dist * vu.curved.z;\n"
+    "    float eps = 0.1 / vu.range.w;\n"
+    "#endif\n"
+    "    float seen = smoothstep(0.0, eps, zHi - zStar)\n"
+    "               * (zLo > VOL_Z_FIRST ? smoothstep(0.0, eps, zStar - zLo) : step(0.01 * eps, zStar));\n"
+    "    if (seen * res <= 0.0) return vec3(0.0);\n"
+    "    float px = length(off) / pix;\n"
+    "    float size = max(0.75 + 0.5 * sqrt(b), 0.03 * sqrt(b) / perPixel);\n"
+    "    float core = exp(-0.5 * px * px / (size * size));\n"
+    "    float halo = 0.12 * exp(-px / min(2.5 * size, 0.04 / perPixel));\n"
+    "    float dx = abs(off.x) / pix;\n"
+    "    float dy = abs(off.y) / pix;\n"
+    "    float spikes = 0.5 * max(b - 1.0, 0.0)\n"
+    "                 * (exp(-dy / 0.7 - dx / min(6.0 * size, 0.1 / perPixel))\n"
+    "                    + exp(-dx / 0.7 - dy / min(6.0 * size, 0.1 / perPixel)));\n"
+    "    float shine = b * (core + halo + spikes) * seen * res;\n"
+    "    return shine > 1e-3 && vol_inside(at) ? col * shine : vec3(0.0);\n"
+    "}\n"
+    "#endif\n"
     "void main() {\n"
     "    fragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
     "    vec2 rng = texelFetch(rangeTex, ivec2(int(vu.holes.x + 0.5), 0), 0).xy;\n"
-    "    if (rng.y <= 0.0) return;\n"
+    "    if (rng.y <= rng.x) return;\n"
     "    vec2 uv = gl_FragCoord.xy / vu.view.xy;\n"
     "    if (vol_panorama() && panoramaOutside(vol_panoramaAngles(uv))) return;\n"
     "    ivec2 px = ivec2(gl_FragCoord.xy);\n"
     "    float zOpaque = vol_opaqueDepth(uv, texelFetch(depthTex, px, 0).r);\n"
     "    vec3 a, dir;\n"
     "    vol_eyeRay(uv, a, dir);\n"
-    "    float alongRay = vol_alongRay(dir);\n"
+    "    VolPath path;\n"
+    "    path.along = vol_alongRay(dir);\n"
+    "    path.q = a.xy;\n"
     // I TRATTI DENTRO L'OGGETTO: dalla lista, se c'e', o cercati qui.
     "    float lo[VOL_PARTS];\n"
     "    float hi[VOL_PARTS];\n"
@@ -1779,11 +2017,25 @@ const char *kObjectComposeMain =
     "    vol_envStart();\n"
     "    vec3 light = vec3(0.0);\n"
     "    float T = 1.0;\n"
-    "#ifdef HAS_STARS\n"
+    "#if defined(HAS_STARS) && defined(VOL_CURVED)\n"
+    // Le celle lungo il raggio curvo, a corde come nella scena (vol_starsOutside,
+    // curved.w), al piu' 64 per tratto.
+    "    vol_setGlobals();\n"
+    "    VolObjectRay ray = vol_objectRay(a, dir);\n"
+    "    vec3 u = normalize(dir);\n"
+    "    float pPerObject = 1.0 / vol_objectFromP[0][0];\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "    float bend = vol_columnBend(a.xy);\n"
+    "#else\n"
+    "    const float bend = 1.0;\n"
+    "#endif\n"
+    "    float chord = min(sqrt(0.4 / (bend * vu.curved.x)), 8.0 / vu.curved.x) / ray.sigma;\n"
+    "    int cells = vu.extra.x > 0.0 && ray.known ? 160 : 0;\n"
+    "#elif defined(HAS_STARS)\n"
     "    vol_setGlobals();\n"
     "    vec3 ro = (vu.sceneFromEye * vec4(vol_rayPoint(a, dir, 0.0), 1.0)).xyz;\n"
     "    vec3 rd = normalize(mat3(vu.sceneFromEye) * dir);\n"
-    "    float pPerDepth = alongRay * vu.range.w;\n"
+    "    float pPerDepth = path.along * vu.range.w;\n"
     "    vec3 rightEye = vec3(1.0, 0.0, 0.0);\n"
     "    vec3 upEye = vec3(0.0, 1.0, 0.0);\n"
     "    if (vol_panorama()) {\n"
@@ -1799,7 +2051,43 @@ const char *kObjectComposeMain =
     "    for (int i = 0; i < parts; ++i) {\n"
     "        if (sceneGas) vol_envTo(uv, lo[i]);\n"
     "        vec4 env = vec4(vol_envS, vol_envT);\n"
-    "#ifdef HAS_STARS\n"
+    "#if defined(HAS_STARS) && defined(VOL_CURVED)\n"
+    "        float w0 = vol_wOf(ray, lo[i]);\n"
+    "        float w1 = vol_wOf(ray, hi[i]);\n"
+    "        int chords = int(clamp(ceil((w1 - w0) / chord), 1.0, 64.0));\n"
+    "        vec3 pa = vol_rayAt(ray, w0) * pPerObject;\n"
+    "        vec3 last = vec3(1e9);\n"
+    "        for (int j = 0; j < chords && cells > 0; ++j) {\n"
+    "            vec3 pb = vol_rayAt(ray, mix(w0, w1, float(j + 1) / float(chords))) * pPerObject;\n"
+    "            vec3 d = pb - pa;\n"
+    "            float len = length(d);\n"
+    "            vec3 rd = len > 1e-9 ? d / len : vec3(0.0, 0.0, 1.0);\n"
+    "            vec3 cell = floor(pa);\n"
+    "            vec3 st = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);\n"
+    "            vec3 tDelta = 1.0 / max(abs(rd), vec3(1e-6));\n"
+    "            vec3 tMax = (st * (cell - pa) + st * 0.5 + 0.5) * tDelta;\n"
+    "            for (int k = 0; k < 32; ++k) {\n"
+    "                if (cells <= 0) break;\n"
+    "                if (cell != last) {\n"
+    "                    last = cell;\n"
+    "                    --cells;\n"
+    "                    float zStar;\n"
+    "                    vec3 shine = vol_objectStar(cell, ray, u, lo[i], hi[i], zStar);\n"
+    "                    if (max(shine.r, max(shine.g, shine.b)) > 0.0) {\n"
+    "                        vec3 unused = vec3(0.0);\n"
+    "                        float Tstar = T;\n"
+    "                        vol_integrate(uv, rng, path, lo[i], zStar, env, unused, Tstar);\n"
+    "                        light += shine * Tstar * env.a;\n"
+    "                    }\n"
+    "                }\n"
+    "                if (min(tMax.x, min(tMax.y, tMax.z)) > len) break;\n"
+    "                if (tMax.x < tMax.y && tMax.x < tMax.z) { tMax.x += tDelta.x; cell.x += st.x; }\n"
+    "                else if (tMax.y < tMax.z) { tMax.y += tDelta.y; cell.y += st.y; }\n"
+    "                else { tMax.z += tDelta.z; cell.z += st.z; }\n"
+    "            }\n"
+    "            pa = pb;\n"
+    "        }\n"
+    "#elif defined(HAS_STARS)\n"
     "        float sLo = lo[i] * pPerDepth;\n"
     "        float sHi = hi[i] * pPerDepth;\n"
     "        vec3 from = ro + rd * sLo;\n"
@@ -1834,7 +2122,7 @@ const char *kObjectComposeMain =
     "                        float zStar = along / pPerDepth;\n"
     "                        vec3 unused = vec3(0.0);\n"
     "                        float Tstar = T;\n"
-    "                        vol_integrate(uv, rng, alongRay, lo[i], zStar, env, unused, Tstar);\n"
+    "                        vol_integrate(uv, rng, path, lo[i], zStar, env, unused, Tstar);\n"
     "                        light += col * shine * Tstar * env.a;\n"
     "                    }\n"
     "                }\n"
@@ -1845,7 +2133,7 @@ const char *kObjectComposeMain =
     "            else { tMax.z += tDelta.z; cell.z += st.z; }\n"
     "        }\n"
     "#endif\n"
-    "        vol_integrate(uv, rng, alongRay, lo[i], hi[i], env, light, T);\n"
+    "        vol_integrate(uv, rng, path, lo[i], hi[i], env, light, T);\n"
     "    }\n"
     "    fragColor = vec4(light, T);\n"
     "}\n";
@@ -2099,12 +2387,39 @@ bool GLWidget::validateVolumeCode(const QString &code, QString *error)
     return true;
 }
 
+// Lo spazio e la vista di adesso, per i programmi del volume (scena e oggetti).
+QString GLWidget::volumeSpaceDefines() const
+{
+    const bool outside = curvedOutsideView();
+    QString src;
+    if (curvedSpace()) src += QStringLiteral("#define VOL_CURVED 1\n");
+    if (m_spherical) src += QStringLiteral("#define VOL_SPHERICAL 1\n");
+    if (outside) src += QStringLiteral("#define VOL_OUTSIDE 1\n");
+    if (outside && sphericalChartView()) src += QStringLiteral("#define VOL_TWO_BALLS 1\n");
+    if (outside && hyperbolicHalfSpaceView()) src += QStringLiteral("#define VOL_HALFSPACE 1\n");
+    return src;
+}
+
+// Il raggio di un pixel, e nella scena curva la geodetica, le carte e il modello
+// della vista.
+QString GLWidget::volumeRayCode() const
+{
+    QString src = QString::fromLatin1(kRayFunc);
+    if (curvedSpace()) src += QString::fromLatin1(kCurvedFunc);
+    if (curvedOutsideView()) {
+        // Il centro delle palle della carta ortogonale, lo stesso di surface.vert.
+        src += QStringLiteral("const float VOL_BALL_C = %1;\n").arg(kS3ChartBallCentre, 0, 'f', 6);
+        src += QString::fromLatin1(kOutsideFunc);
+    }
+    return src;
+}
+
 // IL SORGENTE DI UN PROGRAMMA DEL VOLUME: il blocco, il raggio, cio' che il
 // codice trova, il codice (quello della libreria o la prova), il main. Nella
 // scena curva (lo spazio e la vista di adesso: i programmi si rifanno
 // cambiandoli) anche la geodetica e le carte, e il main suo; da fuori il
 // modello della vista e la colonna. holed: col gas della scena fuori dagli
-// oggetti che hanno il loro (kHolesFunc; scene R3).
+// oggetti che hanno il loro (kHolesFunc).
 QString GLWidget::volumeSource(bool compute, const QString &userCode, bool holed) const
 {
     const QString code = userCode.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : userCode;
@@ -2112,11 +2427,7 @@ QString GLWidget::volumeSource(bool compute, const QString &userCode, bool holed
     const bool outside = curved && curvedOutsideView();
     QString src = QStringLiteral("#version 450\n");
     if (holed) src += QStringLiteral("#define VOL_HOLED 1\n");
-    if (curved) src += QStringLiteral("#define VOL_CURVED 1\n");
-    if (m_spherical) src += QStringLiteral("#define VOL_SPHERICAL 1\n");
-    if (outside) src += QStringLiteral("#define VOL_OUTSIDE 1\n");
-    if (outside && sphericalChartView()) src += QStringLiteral("#define VOL_TWO_BALLS 1\n");
-    if (outside && hyperbolicHalfSpaceView()) src += QStringLiteral("#define VOL_HALFSPACE 1\n");
+    src += volumeSpaceDefines();
     if (compute) {
         src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
     }
@@ -2124,13 +2435,7 @@ QString GLWidget::volumeSource(bool compute, const QString &userCode, bool holed
     if (compute) src += QStringLiteral("layout(binding = 1, rgba16f) uniform writeonly highp image3D froxels;\n");
     src += panoramaShaderCode();
     src += halfSpaceShaderCode();
-    src += QString::fromLatin1(kRayFunc);
-    if (curved) src += QString::fromLatin1(kCurvedFunc);
-    if (outside) {
-        // Il centro delle palle della carta ortogonale, lo stesso di surface.vert.
-        src += QStringLiteral("const float VOL_BALL_C = %1;\n").arg(kS3ChartBallCentre, 0, 'f', 6);
-        src += QString::fromLatin1(kOutsideFunc);
-    }
+    src += volumeRayCode();
     if (compute) {
         src += QString::fromLatin1(kPrelude);
         src += QStringLiteral("// ---- il codice del volume ----\n") + code + QStringLiteral("\n// ----\n");
@@ -2616,7 +2921,18 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
             if (ensureObjectVolumePrograms(*o)
                 && (o->engineMode == SurfaceObject::ModeImplicit || (ensureCrossings(outputSize) && ensureMeshCrossings(*o))))
                 ready.push_back(o);
-    const auto depthOf = [this](const SurfaceObject *o) { return (m_view * o->model).map(QVector3D()).z(); };
+    const auto depthOf = [this, curved, outside](const SurfaceObject *o) -> double {
+        if (!curved) return (m_view * o->model).map(QVector3D()).z();
+        // Nella scena curva: da dentro la distanza, da fuori la z del modello.
+        const auto it = std::find_if(m_objects.begin(), m_objects.end(), [o](const auto &p) { return p.get() == o; });
+        const Space4::Vec4 p = objectCentreInView(int(it - m_objects.begin()));
+        if (!outside) return -curvedGeometry().distance(Curved::Space::origin(), p);
+        if (hyperbolicHalfSpaceView()) {
+            const double s = std::max(p.w - p.y, 1e-300);
+            return halfSpaceView().map(QVector3D(float(p.x / s), float(1.0 / s), float(p.z / s))).z();
+        }
+        return sphericalChartView() ? p.z : p.z / (1.0 + p.w);
+    };
     std::stable_sort(ready.begin(), ready.end(),
                      [&](const SurfaceObject *a, const SurfaceObject *b) { return depthOf(a) < depthOf(b); });
     if (!envOn && ready.empty()) return false;
@@ -2665,10 +2981,13 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
         QMatrix4x4 objectFromP;
         objectFromP.scale(1.0f / pPerObject);
         VolumeUbo uo = u;
-        std::memcpy(uo.sceneFromEye, pFromEye.constData(), sizeof(uo.sceneFromEye));
+        // Nella scena curva il punto dell'oggetto lo da' il raggio del marcher, e
+        // sceneFromEye resta quella della vista (il semispazio).
+        if (!curved) std::memcpy(uo.sceneFromEye, pFromEye.constData(), sizeof(uo.sceneFromEye));
         std::memcpy(uo.eyeFromWorld, objectFromEye.constData(), sizeof(uo.eyeFromWorld));
         std::memcpy(uo.worldFromEye, objectFromP.constData(), sizeof(uo.worldFromEye));
         uo.range[3] = pPerObject / modelScale;
+        if (curved) uo.curved[0] = radius * uo.range[3];
         uo.params[0] = kClockOrigin + o->volume.time;
         uo.params[1] = ou.mathParams2.x();
         uo.params[2] = ou.mathParams2.y();
@@ -2692,7 +3011,7 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
             updates->uploadStaticBuffer(m_vol.crossings, 0, sizeof(header), header);
         }
         // La profondita' dell'interno riparte da (massimo, 0).
-        const quint32 emptyRange[4] = { 0x7f7fffffu, 0u, 0u, 0u };
+        const quint32 emptyRange[4] = { 0xffffffffu, 0u, 0u, 0u };
         updates->uploadStaticBuffer(o->volume.rangeBuf, emptyRange);
         setObjectVolumeBindings(*o);
     }
@@ -2771,12 +3090,20 @@ SurfaceObject *GLWidget::objectAt(int index) const
     return index > 0 && index < int(m_objects.size()) ? m_objects[size_t(index)].get() : nullptr;
 }
 
+// Il volume di un oggetto nello spazio di adesso: in R3 tutti, in H3 per ora il
+// ray marching, in S3 ancora no.
+bool GLWidget::volumeSpaceSupports(const SurfaceObject &o) const
+{
+    return !curvedSpace() || (m_hyperbolic && o.engineMode == SurfaceObject::ModeImplicit);
+}
+
 std::vector<SurfaceObject *> GLWidget::objectVolumesToDraw() const
 {
     std::vector<SurfaceObject *> list;
-    if (m_isFlatView || !m_scene3D || curvedSpace()) return list;
+    if (m_isFlatView || !m_scene3D) return list;
     for (size_t k = 1; k < m_objects.size(); ++k) {
         SurfaceObject &o = *m_objects[k];
+        if (!volumeSpaceSupports(o)) continue;
         if (!o.volume.enabled || !o.ubo || !isOnStage(o)) continue;
         using Inside = SurfaceObject::VolumeInside;
         const Inside::State state = volumeInsideState(o);
@@ -2927,7 +3254,7 @@ bool GLWidget::objectVolumeHasInside(int index) const
     // non cambia bersaglio per un'attesa.
     // Una superficie che il tempo apre e chiude (H3 Hyperboloid) il comando lo
     // tiene: il gas c'e' quando e' chiusa, ma il dock non salta a ogni giro.
-    if (!o || !m_scene3D || curvedSpace()) return false;
+    if (!o || !m_scene3D || !volumeSpaceSupports(*o)) return false;
     if (o->engineMode != SurfaceObject::ModeImplicit) return !objectVolumeOpen(index);
     return !objectVolumeOpen(index) || (o->volumeInside->usesTime && o->volumeInside->wasClosed);
 }
@@ -2957,10 +3284,11 @@ QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &
     const bool inverted = o.volumeInside && o.volumeInside->state == SurfaceObject::VolumeInside::ClosedInverted;
     src += inverted ? QStringLiteral("#define VOL_SIGN -1.0\n") : QStringLiteral("#define VOL_SIGN 1.0\n");
     if (stars) src += QStringLiteral("#define HAS_STARS 1\n");
+    src += volumeSpaceDefines();
     if (!draw) src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
     src += uboBlockAt(kObjBindUbo);
     // Panorama e semispazio li porta gia' il campo (createImplicitFragmentShader).
-    src += QString::fromLatin1(kRayFunc);
+    src += volumeRayCode();
     src += QString::fromLatin1(kObjectInside).replace(QStringLiteral("%BUDGET%"), QString::number(kObjectVolumeBudget));
     if (draw || mesh || kind == ObjectHoles)
         src += QString::fromLatin1(kObjectPartsFunc).replace(QStringLiteral("%PARTS%"), QString::number(kObjectParts));
@@ -3242,7 +3570,7 @@ bool GLWidget::ensureObjectVolumePrograms(SurfaceObject &o)
     const bool mesh = o.engineMode != SurfaceObject::ModeImplicit;
     if (mesh && !ensureCrossings(m_vol.targetsSize)) return false;
     const QString key = (mesh ? QStringLiteral("mesh%1").arg(o.peelSourceGen) : QString::number(o.implicitPipelineGen))
-                      + QStringLiteral("|%1|%2|").arg(quintptr(m_vol.rpCompose))
+                      + QStringLiteral("|%1|%2|%3|").arg(quintptr(m_vol.rpCompose)).arg(int(curvedView()))
                             .arg(o.volumeInside && o.volumeInside->state == SurfaceObject::VolumeInside::ClosedInverted)
                       + v.code;
     if (v.builtFor == key) return v.ready;
@@ -3371,9 +3699,10 @@ QRhiResourceUpdateBatch *GLWidget::runVolumeInsideProbes(QRhiCommandBuffer *cb, 
                                                          const std::vector<UboData> &ubos)
 {
     using Inside = SurfaceObject::VolumeInside;
-    if (!m_scene3D || curvedSpace() || !rhi()->isFeatureSupported(QRhi::Compute)) return updates;
+    if (!m_scene3D || !rhi()->isFeatureSupported(QRhi::Compute)) return updates;
     for (size_t k = 1; k < m_objects.size() && k < ubos.size(); ++k) {
         SurfaceObject &o = *m_objects[k];
+        if (!volumeSpaceSupports(o)) continue;
         if (o.engineMode != SurfaceObject::ModeImplicit && int(k) == selectedObject()) {
             // Una superficie parametrica non ha una sonda sua: si avvisa il dock
             // quando la risposta cambia (volumeInsideState).
