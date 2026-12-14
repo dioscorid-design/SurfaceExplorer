@@ -1223,7 +1223,7 @@ bool MainWindow::refuseIncompatibleTexture(const LibraryItem &data)
         text = open ? QStringLiteral("This surface is open: it has no inside for a volume.")
                     : QStringLiteral("This object has no inside for a volume.");
         hint = QStringLiteral("For now a volume fills the closed surfaces of an R³ scene and the closed "
-                              "ray marching ones of an H³ scene. Select the Environment to fill the whole scene.");
+                              "ray marching ones of an H³ or S³ scene. Select the Environment to fill the whole scene.");
     } else if (data.isVolume) {
         // Fuori dalle scene R3, H3 e S3.
         text = QStringLiteral("Volume textures fill the space of an R³, H³ or S³ scene.");

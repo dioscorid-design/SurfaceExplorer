@@ -461,29 +461,37 @@ struct SurfaceObject
         QString error;
         QVector3D col1 { 1.0f, 0.62f, 0.35f };
         QVector3D col2 { 0.35f, 0.23f, 0.6f };
-        QRhiBuffer *ubo = nullptr;
-        QRhiBuffer *rangeBuf = nullptr;   // la profondita' dell'interno, prima e ultima
-        QRhiComputePipeline *range = nullptr;       // la cerca
+        QRhiComputePipeline *range = nullptr;       // cerca la profondita' dell'interno
         QRhiComputePipeline *medium = nullptr;      // la griglia del gas
         QRhiGraphicsPipeline *compose = nullptr;    // il gas (e le stelle) per pixel
-        QRhiShaderResourceBindings *rangeSrb = nullptr;
-        QRhiShaderResourceBindings *mediumSrb = nullptr;
-        QRhiShaderResourceBindings *composeSrb = nullptr;
+        // Cio' che e' di un'IMMAGINE dell'oggetto. Una sola, e due in S3 da dentro:
+        // quella diretta e quella della luce che fa l'altro arco del cerchio massimo
+        // (GLWidget::volumeImageCount). Ciascuna ha il suo tratto di raggio, la sua
+        // griglia stretta e il suo posto nella lista degli interni.
+        struct Image {
+            QRhiBuffer *ubo = nullptr;
+            QRhiBuffer *rangeBuf = nullptr;   // la profondita' dell'interno, prima e ultima
+            QRhiShaderResourceBindings *rangeSrb = nullptr;
+            QRhiShaderResourceBindings *mediumSrb = nullptr;
+            QRhiShaderResourceBindings *composeSrb = nullptr;
+            QRhiShaderResourceBindings *holesSrb = nullptr;
+            int holeSlot = -1;   // il posto nella lista in questo fotogramma (-1 = nessuno)
+            int holeBase = 0;
+            int holeLayers = 0;
+        };
+        Image images[2];
+        int imageCount = 1;            // quante ne hanno le risorse
         QString builtFor;              // il codice e il campo da cui sono nati i programmi
         bool ready = false;
         // L'interno tolto al gas della scena (GLWidget::ensureObjectHoles): il
-        // programma, e il posto nella lista in questo fotogramma (-1 = nessuno).
+        // programma.
         QRhiComputePipeline *holes = nullptr;
-        QRhiShaderResourceBindings *holesSrb = nullptr;
         bool holesFailed = false;
         // Una superficie parametrica: la passata che scrive gli attraversamenti.
         QRhiGraphicsPipeline *crossings = nullptr;
         QRhiShaderResourceBindings *crossingsSrb = nullptr;
         QRhiComputePipeline *clear = nullptr;
         QRhiShaderResourceBindings *clearSrb = nullptr;
-        int holeSlot = -1;
-        int holeBase = 0;
-        int holeLayers = 0;
     };
     Volume volume;
 

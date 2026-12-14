@@ -908,6 +908,12 @@ bool ScenarioTest::selectTexture(const QString &rel)
             if (!v.isValid() || v.toInt() != i || (*it)->childCount() > 0) continue;
             m_discardOnPrompt = true;
             tree->setCurrentItem(*it);
+            // Con Cmd o Shift premuti (chi lavora sul Mac mentre il test gira) il clic e'
+            // una selezione multipla e non carica: lo si scrive nel report.
+            if (QGuiApplication::keyboardModifiers() != Qt::NoModifier || tree->selectedItems().size() != 1)
+                m_lines.append(QStringLiteral("   ATTENZIONE: %1 scelta coi tasti %2 premuti, %3 voci selezionate")
+                                   .arg(rel).arg(int(QGuiApplication::keyboardModifiers()), 0, 16)
+                                   .arg(tree->selectedItems().size()));
             emit tree->itemClicked(*it, 0);
             wait(600);
             m_discardOnPrompt = false;

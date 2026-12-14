@@ -2632,10 +2632,15 @@ private:
         QRhiGraphicsPipeline *holedComposite = nullptr;
         QRhiShaderResourceBindings *holedCompositeSrb = nullptr;
         QString holedBuiltFor;
-        // Questo fotogramma: il gas della scena c'e', e gli oggetti col gas
-        // dal piu' lontano (composeVolume).
+        // Questo fotogramma: il gas della scena c'e', e gli oggetti col gas, immagine
+        // per immagine, dal piu' lontano (composeVolume).
         bool sceneGas = false;
-        std::vector<SurfaceObject *> gasObjects;
+        struct Gas {
+            SurfaceObject *object;
+            int image;
+            SurfaceObject::Volume::Image &view() const { return object->volume.images[image]; }
+        };
+        std::vector<Gas> gasObjects;
     };
     VolumeState m_vol;
     QString volumeSpaceDefines() const;
@@ -2661,8 +2666,10 @@ private:
     // ubos: i blocchi degli oggetti di questo fotogramma (i cursori).
     bool renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
                           QRhiResourceUpdateBatch *&updates, const std::vector<UboData> &ubos);
-    // Lo spazio della scena ha il volume di questo oggetto (R3; in H3 il ray marching).
+    // Lo spazio della scena ha il volume di questo oggetto (R3; in H3 e S3 il ray marching).
     bool volumeSpaceSupports(const SurfaceObject &o) const;
+    // Quante immagini di un oggetto si vedono: due in S3 da dentro.
+    int volumeImageCount() const { return curvedView() == CurvedView::Inside && m_spherical ? 2 : 1; }
     // I volumi degli oggetti da disegnare (in scena, accesi, col dentro).
     std::vector<SurfaceObject *> objectVolumesToDraw() const;
     bool ensureObjectVolumeTextures();
