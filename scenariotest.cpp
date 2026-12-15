@@ -15222,7 +15222,9 @@ void ScenarioTest::runSceneS3Scenarios()
                   QStringLiteral("Cross Section p = cos(sigma)/sigma in S3: la sfera di S3 di raggio sigma, gli stessi "
                                  "pixel della sfera unitaria in ray marching (sovrapposizione %1); "
                                  "scene-s3-cross-section.png").arg(same, 0, 'f', 4));
-            const float p0 = 0.5f;
+            // Entro la finestra anche a 981 pixel di altezza (GEEKOM): a 0.5 la
+            // sagoma vi era larga 1960 px su 1914 e usciva tagliata.
+            const float p0 = 0.25f;
             gl->setCrossSectionP(p0);
             const QImage wider = grab(QStringLiteral("scene-s3-cross-section-quota.png"));
             gl->setCrossSectionP(0.0f);
@@ -15232,7 +15234,7 @@ void ScenarioTest::runSceneS3Scenarios()
                 const double expect = 2.0 * (0.5 * wider.height()) * std::tan(alpha) / tanHalfFov;
                 const int w = rowWidth(changed(wider, emptyNow), wider);
                 check(std::abs(w - expect) <= std::max(3.0, 0.02 * expect),
-                      QStringLiteral("quota p0 = 0.5: la sfera di S3 di raggio acos((c - p0) sigma) = %1, larga %2 px "
+                      QStringLiteral("quota p0 = 0.25: la sfera di S3 di raggio acos((c - p0) sigma) = %1, larga %2 px "
                                      "(attesi %3); scene-s3-cross-section-quota.png")
                           .arg(r, 0, 'f', 4).arg(w).arg(expect, 0, 'f', 1));
             }
