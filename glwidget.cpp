@@ -6242,10 +6242,24 @@ float GLWidget::curvedOrthoHalfHeight() const
     const double t = std::tan(double(m_cameraFov) * 0.5 * M_PI / 180.0);
     double chart = 0.0;
     if (m_spherical) {
-        // Con la camera vicino all'antipodo del centro (D verso pi) la finestra
-        // non si chiude del tutto: una proiezione larga zero non si inverte.
-        const double x = std::sin(d) * t;
-        chart = std::max(x / (1.0 + std::sqrt(1.0 + x * x)), 1e-3);
+        // OLTRE L'EQUATORE (D > pi/2) LA FINESTRA SI ALLARGA ANCORA (richiesta
+        // dell'utente, 2026-12-15): sin D tornerebbe a scendere, e allontanando
+        // la camera la vista si stringerebbe di nuovo, ferma sotto ~0.2 della
+        // carta. Le superfici di S3 sono piu' grandi: il toro di Clifford va da
+        // 0.41 a 2.41. Fino all'equatore la formula di sempre; poi il semiangolo
+        // h cresce in proporzione fino a pi all'antipodo, dove tan(h/2) va
+        // all'infinito: la finestra si ferma a kS3StereoMaxChart. A 0.9 pi il
+        // toro di Clifford ci sta intero.
+        constexpr double kS3StereoMaxChart = 40.0;
+        if (d <= 0.5 * M_PI) {
+            const double x = std::sin(d) * t;
+            chart = x / (1.0 + std::sqrt(1.0 + x * x));
+        } else {
+            const double h0 = std::atan(t);
+            const double h = h0 + (M_PI - h0) * std::min((d - 0.5 * M_PI) / (0.5 * M_PI), 1.0);
+            chart = std::min(std::tan(0.5 * h), kS3StereoMaxChart);
+        }
+        chart = std::max(chart, 1e-3);
     } else {
         const double x = std::sinh(d) * t;
         chart = x < 1.0 ? x / (1.0 + std::sqrt(1.0 - x * x)) : 1.0;

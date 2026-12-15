@@ -15282,8 +15282,8 @@ void ScenarioTest::runSceneS3Scenarios()
             // DA FUORI, di lato (girata attorno al centro): nella carta ortogonale
             // la parte xyz del toro e' il cilindro x^2 + y^2 = 1/2, |z| <= 1/sqrt 2,
             // meta' in ciascuna palla (w >= 0 e w <= 0): tutte e due lo mostrano.
-            // La stereografica, da guardare: la scena ne inquadra al piu' ~0.2
-            // (curvedOrthoHalfHeight), il toro va da 0.41 a 2.41, e se ne vede un pezzo.
+            // La stereografica dalla camera d'avvio, da guardare: inquadra ~0.18
+            // della carta, e del toro (da 0.41 a 2.41) si vede un pezzo.
             gl->setSphericalFogDensity(fog0);
             gl->m_s3Camera = S3::rotation({1.0, 0.0, 0.0}, M_PI / 2.5) * gl->curvedStartCamera();
             gl->setProjectionMode(GLWidget::Ortho4D);
@@ -15296,6 +15296,40 @@ void ScenarioTest::runSceneS3Scenarios()
             check(balls.first > 5000 && balls.second > 5000,
                   QStringLiteral("carta ortogonale, di lato: il toro di Clifford in tutte e due le palle (%1 e %2 punti; "
                                  "scene-s3-clifford-chart.png)").arg(balls.first).arg(balls.second));
+            // LA STEREOGRAFICA OLTRE L'EQUATORE si allarga ancora
+            // (curvedOrthoHalfHeight): con la camera a 0.9 pi dal centro, lungo z,
+            // il toro visto di fronte e' intero, la corona fra 0.41 e 2.41 della
+            // carta (xyz / (1 + w) del punto (cos u, sin u, cos v, sin v) / sqrt 2):
+            // vuoto nel buco e fuori, pieno a 1.4, e niente sui bordi.
+            {
+                gl->setSphericalFogDensity(0.0);
+                gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+                gl->m_s3Camera = S3::translation({0.0, 0.0, 0.5 * M_PI});
+                const double equator = double(gl->curvedOrthoHalfHeight());
+                gl->m_s3Camera = S3::translation({0.0, 0.0, 0.9 * M_PI});
+                const double half = double(gl->curvedOrthoHalfHeight());
+                const QImage img = grab(QStringLiteral("scene-s3-clifford-stereographic-far.png"));
+                const QRgb bg = img.pixel(0, 0);
+                const double perUnit = 0.5 * img.height() / half;
+                const auto at = [&](double radius) {
+                    const int x = img.width() / 2 + int(std::lround(radius * perUnit));
+                    return x >= 0 && x < img.width() && img.pixel(x, img.height() / 2) != bg;
+                };
+                bool edgesEmpty = true;
+                for (int x = 0; x < img.width(); x += 4)
+                    edgesEmpty = edgesEmpty && img.pixel(x, 0) == bg && img.pixel(x, img.height() - 1) == bg;
+                for (int y = 0; y < img.height(); y += 4)
+                    edgesEmpty = edgesEmpty && img.pixel(0, y) == bg && img.pixel(img.width() - 1, y) == bg;
+                const bool ring = !at(0.0) && !at(0.3) && at(0.55) && at(1.4) && at(2.25) && !at(2.6)
+                                  && !at(-0.3) && at(-1.4) && !at(-2.6);
+                check(half > 2.5 && equator < 0.25 && ring && edgesEmpty,
+                      QStringLiteral("Stereographic oltre l'equatore: a 0.9 pi la finestra e' %1 (all'equatore %2), e il "
+                                     "toro di Clifford ci sta intero (corona fra 0.41 e 2.41 %3, bordi vuoti %4; "
+                                     "scene-s3-clifford-stereographic-far.png)")
+                          .arg(half, 0, 'f', 3).arg(equator, 0, 'f', 3).arg(onOff(ring)).arg(onOff(edgesEmpty)));
+                gl->setProjectionMode(GLWidget::Perspective4D);
+                gl->setSphericalFogDensity(fog0);
+            }
             // Il cambio di spazio verso R3 e verso H3: rifiutato.
             int before = m_popupsClosed;
             m_mw->switchSceneSpace(Space::Space3D);
