@@ -2206,9 +2206,6 @@ private:
     // La scala a cui la Shape, dalla camera della scena, si vede grande come
     // nel suo preset. 1 con la camera su un path.
     float sceneFitScale(const LibraryItem &shape) const;
-    // Una Cross Section che entra in una scena S3: la scala per cui la sfera
-    // che la taglia ha raggio 1 nelle sue unita' (0 negli altri casi).
-    float sphericalSectionScale(const LibraryItem &shape) const;
     // Una Shape come oggetto nuovo, coi valori del load dal ramo Shapes:
     // nell'origine, alla scala data, niente path ne' finestra. La
     // usano Add to Scene e Duplicate. Ritorna l'indice dell'oggetto.
@@ -2451,9 +2448,6 @@ private:
     // Kerr e Kruskal (Black Holes) stanno in R3, come le cartelle R3,
     // Non-orientables, Multi Meshes, Tubes e Solid Curves.
     static QString itemGeometry(const LibraryItem &d, const QString &path);
-    // Una Cross Section scritta per il taglio della sfera di S3 (geometria S3):
-    // entra solo nelle scene S3.
-    static bool itemIsSphericalSection(const LibraryItem &d, const QString &path);
     // UN RUN NON DA' LA P a un oggetto di una scena 3D o H3 (decisione
     // dell'utente, 2026-11-30): entrato senza (Add to Scene), il campo P o lo
     // script modificati non gliela danno dopo. givesP = lo scritto che il Run
@@ -2525,12 +2519,6 @@ private:
     // che e' rigido (GLWidget::rigidObject). Sull'ambiente di una scena,
     // environment4DUsable.
     bool selectedRotates4D() const;
-    // P+/P- spostano la quota delle Cross Section di una scena S3, tagliate
-    // dalla sfera: selezionata una Cross Section, o l'ambiente con una in scena.
-    bool sphericalSectionQuota() const;
-    // Il contenuto del dock 4D: spento nelle scene curve, tranne in S3 con la
-    // quota delle Cross Section (restano P+/P- e lo slider del passo).
-    void refreshDock4DGate();
     // I MOTI 4D DELL'AMBIENTE (path 4D, rotazioni 4D, quota P del taglio): in
     // una scena 4D sempre, in una 3D se c'e' un oggetto Cross Section, che ne
     // riceve rotazione e taglio, in H3 mai. Fuori dalle scene se la superficie

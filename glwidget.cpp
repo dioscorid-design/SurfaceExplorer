@@ -10732,29 +10732,8 @@ QString GLWidget::createImplicitFragmentShader(SurfaceObject &o, int splitPass)
         "    }\n"
         "    x = q4.x; y = q4.y; z = q4.z;\n"
         "    float p = q4.w;\n");
-    // IN UNA SCENA S3 TAGLIA LA SFERA (decisione dell'utente, 2026-12-15): S3
-    // sta in R4, e la sezione e' l'ipersuperficie F = 0 intersecata con S3, non
-    // con l'iperpiano p = p0. pos e' il logaritmo del punto nel centro
-    // dell'oggetto (s3RayAt), quindi il punto di S3 e' la sua esponenziale:
-    // r = k |pos| raggi dal centro, X = (sin r w, cos r) / k, nelle unita' del
-    // modello (k = raggi per unita' del modello, scala compresa: la sfera ha
-    // raggio R / scala, e la scala ingrandisce la forma 4D rispetto a S3). Il
-    // centro dell'oggetto e' il polo (0, 0, 0, 1/k), e posizione e rotazione
-    // dell'oggetto girano la forma 4D attorno al centro di R4: le rotazioni 4D
-    // sono spente (selectedRotates4D), farebbero lo stesso. La quota p0 (P+/P-)
-    // sposta la forma lungo p, come in R3. Il campo resta una funzione di pos:
-    // marcia, passi, normali, guscio e sonda degli urti sono quelli di sempre.
-    static const QString kCrossSectionS3 = QStringLiteral(
-        "    float s3k = length(mat3(ubuf.u_mMatrix)[0]);\n"
-        "    float s3r = s3k * length(pos);\n"
-        "    vec4 q4 = vec4(pos * ((s3r > 1.0e-6) ? sin(s3r) / s3r : 1.0), cos(s3r) / s3k);\n"
-        "    q4.w += ubuf.u_dummyZero.z;\n"
-        "    x = q4.x; y = q4.y; z = q4.z;\n"
-        "    float p = q4.w;\n");
     finalSource.replace("%CROSS_SECTION_P%",
-                        !o.implicitUsesCrossSection ? QString()
-                        : sphericalObject(o)        ? kCrossSectionS3
-                                                    : kCrossSectionRot);
+                        o.implicitUsesCrossSection ? kCrossSectionRot : QString());
 
     if (o.textureEnabled) {
         QString texCodeRemapped = o.textureCode;
