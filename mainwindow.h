@@ -2448,6 +2448,13 @@ private:
     // Kerr e Kruskal (Black Holes) stanno in R3, come le cartelle R3,
     // Non-orientables, Multi Meshes, Tubes e Solid Curves.
     static QString itemGeometry(const LibraryItem &d, const QString &path);
+    // UNA SUPERFICIE DI S3 (prototipo, richiesta dell'utente 2026-12-15): una
+    // parametrica della geometria S3 col vec4 sulla 3-sfera (la P), non un
+    // flusso geodetico. Entra solo nelle scene S3, dove il suo punto e' gia' di
+    // S3 (GLWidget::sphericalNativeObject); refreshSphericalNativeObjects lo
+    // dice agli oggetti della scena, dalla loro voce della Library.
+    static bool itemIsSphericalNative(const LibraryItem &d, const QString &path);
+    void refreshSphericalNativeObjects();
     // UN RUN NON DA' LA P a un oggetto di una scena 3D o H3 (decisione
     // dell'utente, 2026-11-30): entrato senza (Add to Scene), il campo P o lo
     // script modificati non gliela danno dopo. givesP = lo scritto che il Run

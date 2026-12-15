@@ -15161,6 +15161,191 @@ void ScenarioTest::runSceneS3Scenarios()
             }
         }
     }
+    // UNA SUPERFICIE DI S3 IN UNA SCENA S3 (prototipo, 2026-12-15): Clifford's
+    // Torus (Equations/S3, il vec4 sulla 3-sfera) entra, e il suo punto non
+    // passa dalla mappa esponenziale (S3_NATIVE). La prova che non e' spostato:
+    // il toro e' alla distanza pi/4 da due cerchi massimi, quello del piano xy
+    // e quello del piano zw, che passa per il centro lungo z. Dal centro, un
+    // raggio ad angolo a dall'asse z si allontana dall'asse fino alla distanza
+    // a: tocca il toro solo se a > 45 gradi. Guardando lungo l'asse non si vede
+    // nulla (lo schermo intero sta entro 45 gradi), di lato tutto; girata la
+    // camera di 30 gradi, il bordo della finestra sta a 15 gradi dal centro
+    // dello schermo. La Scale non cambia la grandezza (in S3 non e'
+    // un'isometria). In R3 e in H3 resta fuori, da Add to Scene e col cambio di
+    // spazio; Save e load lo riaprono uguale.
+    {
+        const QString cliffordPath = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"));
+        check(!cliffordPath.isEmpty(), QStringLiteral("Clifford's Torus (Equations/S3) nella libreria"));
+        if (!cliffordPath.isEmpty()) {
+            const auto grab = [&](const QString &file) {
+                wait(400);
+                const QImage img = gl->grabFramebuffer();
+                img.save(m_outDir + QLatin1Char('/') + file);
+                return img;
+            };
+            // I punti (uno ogni 2 per lato) che cambiano di piu' di 8 livelli in un canale.
+            const auto countChanged = [](const QImage &img, const QImage &empty) {
+                int n = 0;
+                if (img.size() != empty.size()) return -1;
+                for (int y = 0; y < img.height(); y += 2)
+                    for (int x = 0; x < img.width(); x += 2) {
+                        const QRgb a = img.pixel(x, y), b = empty.pixel(x, y);
+                        n += (std::abs(qRed(a) - qRed(b)) > 8 || std::abs(qGreen(a) - qGreen(b)) > 8
+                              || std::abs(qBlue(a) - qBlue(b)) > 8) ? 1 : 0;
+                    }
+                return n;
+            };
+            newScene();
+            m_mw->startScene(Space::SpaceS3);
+            wait(300);
+            const double fog0 = gl->sphericalFogDensity();
+            gl->setSphericalFogDensity(0.0);
+            // Dal centro, lungo l'asse z (la camera identica guarda verso -z).
+            gl->m_s3Camera = S3::Matrix::identity();
+            const QImage emptyAxis = grab(QStringLiteral("scene-s3-clifford-empty.png"));
+            m_lastPopup.clear();
+            const int popups = m_popupsClosed;
+            m_mw->addShapeToScene(cliffordPath);
+            wait(1500);
+            m_mw->selectSceneObject(1);
+            const bool native = gl->objectSphericalNative(1);
+            const bool define = gl->createVertexShaderSource(gl->m_obj->eqX, gl->m_obj->eqY, gl->m_obj->eqZ, gl->m_obj->eqW)
+                                    .contains(QLatin1String("#define S3_NATIVE"));
+            const bool rotates = !gl->rigidObject(*gl->m_obj);
+            // L'orientamento del record (il camera3D del preset) gira il toro
+            // attorno al centro: per la prova, l'oggetto senza rotazioni.
+            {
+                GLWidget::Orientation identity;
+                identity.omega = identity.phi = identity.psi = 0.0f;
+                gl->resetOrientation(identity);
+            }
+            m_mw->selectSceneObject(0);
+            check(gl->objectCount() == 2 && m_popupsClosed == popups && native && define && rotates,
+                  QStringLiteral("Clifford's Torus in una scena S3: entra (oggetti %1, popup: %2), superficie di S3 %3, "
+                                 "shader con S3_NATIVE %4, angoli 4D come isometrie %5")
+                      .arg(gl->objectCount()).arg(m_lastPopup.simplified()).arg(onOff(native)).arg(onOff(define))
+                      .arg(onOff(rotates)));
+            gl->m_s3Camera = S3::Matrix::identity();
+            // Entro 40 gradi dal centro dello schermo (gli angoli di una finestra larga arrivano a 45).
+            int alongAxis = 0;
+            {
+                const QImage axis = grab(QStringLiteral("scene-s3-clifford-axis.png"));
+                const double focal = 0.5 * axis.height() / std::tan(0.5 * qDegreesToRadians(double(gl->cameraFov())));
+                const double limit = std::tan(qDegreesToRadians(40.0)) * focal;
+                for (int y = 0; y < axis.height(); y += 2)
+                    for (int x = 0; x < axis.width(); x += 2)
+                        if (std::hypot(x - 0.5 * axis.width(), y - 0.5 * axis.height()) < limit
+                            && axis.pixel(x, y) != emptyAxis.pixel(x, y))
+                            ++alongAxis;
+            }
+            gl->m_s3Camera = S3::rotation({0.0, 1.0, 0.0}, M_PI / 2.0);
+            const QImage emptySide = emptyAxis;   // lo sfondo e' uniforme, senza nebbia ne' reticolo
+            const QImage side = grab(QStringLiteral("scene-s3-clifford-side.png"));
+            const int sideways = countChanged(side, emptySide);
+            const int total = (side.width() / 2 + side.width() % 2) * (side.height() / 2 + side.height() % 2);
+            check(alongAxis == 0 && sideways > 0.99 * total,
+                  QStringLiteral("dal centro lungo il cerchio massimo: nessun punto del toro entro 40 gradi (%1), di lato tutto lo "
+                                 "schermo (%2 su %3; scene-s3-clifford-axis.png, -side.png)")
+                      .arg(alongAxis).arg(sideways).arg(total));
+            // Girata di 30 gradi: il bordo della finestra a 15 gradi dal centro, da una parte.
+            gl->m_s3Camera = S3::rotation({0.0, 1.0, 0.0}, M_PI / 6.0);
+            const QImage tilted = grab(QStringLiteral("scene-s3-clifford-tilted.png"));
+            const double tanHalfFov = std::tan(0.5 * qDegreesToRadians(double(gl->cameraFov())));
+            const int row = tilted.height() / 2;
+            const auto px = [&](double degrees) {
+                return tilted.width() / 2
+                       + int(std::lround(std::tan(qDegreesToRadians(degrees)) / tanHalfFov * 0.5 * tilted.height()));
+            };
+            const auto isTorus = [&](double degrees) {
+                const int x = px(degrees);
+                return x >= 0 && x < tilted.width() && tilted.pixel(x, row) != emptyAxis.pixel(x, row);
+            };
+            const bool leftEdge = !isTorus(-13.5) && isTorus(-16.5);
+            const bool rightEdge = !isTorus(13.5) && isTorus(16.5);
+            check(!isTorus(0.0) && (leftEdge != rightEdge),
+                  QStringLiteral("girata di 30 gradi: il bordo della finestra di 45 gradi a 15 gradi dal centro (fra "
+                                 "13.5 e 16.5: a sinistra %1, a destra %2; scene-s3-clifford-tilted.png)")
+                      .arg(onOff(leftEdge)).arg(onOff(rightEdge)));
+            // La Scale non cambia la grandezza.
+            m_mw->selectSceneObject(1);
+            gl->setObjectScale(2.5f);
+            m_mw->selectSceneObject(0);
+            const QImage scaled = grab(QStringLiteral("scene-s3-clifford-tilted-scaled.png"));
+            const int scaleDiff = countChanged(scaled, tilted);
+            m_mw->selectSceneObject(1);
+            gl->setObjectScale(1.0f);
+            m_mw->selectSceneObject(0);
+            const int samples = (tilted.width() / 2 + tilted.width() % 2) * (tilted.height() / 2 + tilted.height() % 2);
+            check(scaleDiff >= 0 && scaleDiff < samples / 1000,
+                  QStringLiteral("la Scale non cambia il toro di Clifford (%1 punti diversi su %2, al piu' uno su mille: "
+                               "i bordi)").arg(scaleDiff).arg(samples));
+            // DA FUORI, di lato (girata attorno al centro): nella carta ortogonale
+            // la parte xyz del toro e' il cilindro x^2 + y^2 = 1/2, |z| <= 1/sqrt 2,
+            // meta' in ciascuna palla (w >= 0 e w <= 0): tutte e due lo mostrano.
+            // La stereografica, da guardare: la scena ne inquadra al piu' ~0.2
+            // (curvedOrthoHalfHeight), il toro va da 0.41 a 2.41, e se ne vede un pezzo.
+            gl->setSphericalFogDensity(fog0);
+            gl->m_s3Camera = S3::rotation({1.0, 0.0, 0.0}, M_PI / 2.5) * gl->curvedStartCamera();
+            gl->setProjectionMode(GLWidget::Ortho4D);
+            const QPair<int, int> balls = halves(QStringLiteral("scene-s3-clifford-chart.png"));
+            gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+            grab(QStringLiteral("scene-s3-clifford-stereographic.png"));
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            gl->m_s3Camera = gl->curvedStartCamera();
+            grab(QStringLiteral("scene-s3-clifford-start.png"));
+            check(balls.first > 5000 && balls.second > 5000,
+                  QStringLiteral("carta ortogonale, di lato: il toro di Clifford in tutte e due le palle (%1 e %2 punti; "
+                                 "scene-s3-clifford-chart.png)").arg(balls.first).arg(balls.second));
+            // Il cambio di spazio verso R3 e verso H3: rifiutato.
+            int before = m_popupsClosed;
+            m_mw->switchSceneSpace(Space::Space3D);
+            wait(300);
+            const bool toR3Refused = gl->sphericalSpace() && gl->objectCount() == 2 && m_popupsClosed == before + 1;
+            before = m_popupsClosed;
+            m_mw->switchSceneSpace(Space::SpaceH3);
+            wait(300);
+            const bool toH3Refused = gl->sphericalSpace() && gl->objectCount() == 2 && m_popupsClosed == before + 1;
+            check(toR3Refused && toH3Refused,
+                  QStringLiteral("S3 -> R3 e S3 -> H3 con Clifford's Torus dentro: rifiutati (R3 %1, H3 %2)")
+                      .arg(onOff(toR3Refused)).arg(onOff(toH3Refused)));
+            // Save e load.
+            {
+                gl->setSphericalFogDensity(0.0);
+                gl->m_s3Camera = S3::rotation({0.0, 1.0, 0.0}, M_PI / 6.0);
+                PresetSerializer::MotionRunState run;
+                const QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("S3 Clifford"), run, false);
+                const QString path = m_outDir + QStringLiteral("/scene-s3-clifford.json");
+                QFile f(path);
+                const bool written = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(json).toJson()) > 0;
+                f.close();
+                newScene();
+                const bool loaded = written && m_mw->loadSceneFile(path);
+                wait(1000);
+                gl->setSphericalFogDensity(0.0);
+                gl->m_s3Camera = S3::rotation({0.0, 1.0, 0.0}, M_PI / 6.0);
+                const int diff = countChanged(grab(QStringLiteral("scene-s3-clifford-reloaded.png")), tilted);
+                check(loaded && gl->sphericalSpace() && gl->objectCount() == 2 && gl->objectSphericalNative(1)
+                          && diff >= 0 && diff < samples / 1000,
+                      QStringLiteral("scena S3 con Clifford's Torus salvata e riaperta: superficie di S3 %1, uguale "
+                                     "(%2 punti diversi)").arg(onOff(gl->objectCount() == 2 && gl->objectSphericalNative(1)))
+                          .arg(diff));
+                gl->setSphericalFogDensity(fog0);
+            }
+            // In R3 e in H3: rifiutato da Add to Scene, con l'avviso che dice dove entra.
+            for (const Space space : { Space::Space3D, Space::SpaceH3 }) {
+                newScene();
+                m_mw->startScene(space);
+                wait(300);
+                m_lastPopup.clear();
+                m_mw->addShapeToScene(cliffordPath);
+                wait(500);
+                check(gl->objectCount() == 1 && m_lastPopup.contains(QStringLiteral("S³ scene")),
+                      QStringLiteral("Clifford's Torus in una scena %1: rifiutato (oggetti %2, popup: %3)")
+                          .arg(space == Space::Space3D ? QStringLiteral("R3") : QStringLiteral("H3"))
+                          .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+            }
+        }
+    }
     newScene();
 }
 
