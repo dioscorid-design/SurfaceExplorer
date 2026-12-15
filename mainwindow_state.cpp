@@ -800,7 +800,7 @@ MainWindow::SceneState MainWindow::defaultScene(int index, bool loadDefaultSurfa
     s.space.clear();
     s.renderMode = 0;
     s.lightingMode4D = 0;
-    s.bgColor = QColor::fromRgbF(0.3f, 0.3f, 0.3f);
+    s.bgColor = defaultBackgroundColor();
     s.bgTexColor1 = QColor::fromRgbF(0.2f, 0.2f, 0.8f);
     s.bgTexColor2 = Qt::black;
     s.fov = 45.0f;

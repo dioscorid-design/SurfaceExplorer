@@ -1049,7 +1049,7 @@ void MainWindow::setupRendererDock()
     m_colorGroup->addButton(ui->radioTexColor2);
     m_colorGroup->setExclusive(true);
 
-    m_scene.bgColor = QColor::fromRgbF(0.3f, 0.3f, 0.3f);
+    m_scene.bgColor = defaultBackgroundColor();
     ui->glWidget->setBackgroundColor(m_scene.bgColor);
 
     // (onColorTargetChanged è già invocato dall'handler toggled di radioBackground

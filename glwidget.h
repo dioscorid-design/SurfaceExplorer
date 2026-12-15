@@ -2898,7 +2898,8 @@ private:
     bool m_bgIsScript = false;
     float m_fullViewAspect = 0.0f;  // vedi setFullViewAspect
     QString m_bgImagePath;          // vedi backgroundImagePath
-    QVector3D m_bgColor = QVector3D(0.3f, 0.3f, 0.3f);
+    // defaultBackgroundColor (librarymanager.h): 77 su 255, il valore che il Save scrive.
+    QVector3D m_bgColor = QVector3D(77.0f / 255.0f, 77.0f / 255.0f, 77.0f / 255.0f);
     int m_lightingMode4D = 0;
 
 

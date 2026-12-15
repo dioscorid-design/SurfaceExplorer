@@ -336,8 +336,12 @@ struct DeletionBackup {
 };
 
 // Lo sfondo di una scena nuova, di una Shape senza colore di sfondo e di un
-// record senza la chiave: grigio scuro.
-inline QColor defaultBackgroundColor() { return QColor::fromRgbF(0.3f, 0.3f, 0.3f); }
+// record senza la chiave: grigio scuro. 77 su 255 ESATTO, quello che il Save
+// scrive (#4d4d4d, il nome a 8 bit). Era 0.3, cioe' 76.5: a meta' fra due
+// livelli, Metal lo arrotondava a 77 e Mesa (GEEKOM) a 76, mentre il file
+// riaperto dava 77 ovunque: su Linux la scena riaperta aveva lo sfondo di un
+// livello piu' chiaro. Con un valore a 8 bit il Save e il load non lo cambiano.
+inline QColor defaultBackgroundColor() { return QColor(77, 77, 77); }
 
 // ==========================================================
 // MANAGER CLASS
