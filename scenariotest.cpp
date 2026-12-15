@@ -15173,6 +15173,12 @@ void ScenarioTest::runSceneS3Scenarios()
             const double c = std::cos(sigma) / sigma;
             m_mw->removeSceneObject(1);
             wait(300);
+            // La scena vuota di adesso: dopo la riapertura qui sopra lo sfondo
+            // puo' differire di un livello da `empty` (sul GEEKOM 77 contro 76).
+            gl->setSphericalFogDensity(0.0);
+            gl->m_s3Camera = startCamera;
+            const QImage emptyNow = grab(QStringLiteral("scene-s3-cross-section-empty.png"));
+            gl->setSphericalFogDensity(fog0);
             const int k = m_mw->addEmptyObject(MainWindow::EmptyObjectKind::CrossSection);
             wait(500);
             const float enteredScale = gl->objectScale();
@@ -15210,7 +15216,7 @@ void ScenarioTest::runSceneS3Scenarios()
                       .arg(onOff(quotaMoves), onOff(quotaOnSection), onOff(quotaOnEnvironment)));
             gl->setSphericalFogDensity(0.0);
             gl->m_s3Camera = startCamera;
-            const std::vector<bool> sectionMask = changed(grab(QStringLiteral("scene-s3-cross-section.png")), empty);
+            const std::vector<bool> sectionMask = changed(grab(QStringLiteral("scene-s3-cross-section.png")), emptyNow);
             const double same = overlap(sectionMask, frontMask);
             check(same > 0.97,
                   QStringLiteral("Cross Section p = cos(sigma)/sigma in S3: la sfera di S3 di raggio sigma, gli stessi "
@@ -15224,7 +15230,7 @@ void ScenarioTest::runSceneS3Scenarios()
                 const double r = std::acos((c - p0) * sigma);
                 const double alpha = std::asin(std::sin(r) / std::sin(D));
                 const double expect = 2.0 * (0.5 * wider.height()) * std::tan(alpha) / tanHalfFov;
-                const int w = rowWidth(changed(wider, empty), wider);
+                const int w = rowWidth(changed(wider, emptyNow), wider);
                 check(std::abs(w - expect) <= std::max(3.0, 0.02 * expect),
                       QStringLiteral("quota p0 = 0.5: la sfera di S3 di raggio acos((c - p0) sigma) = %1, larga %2 px "
                                      "(attesi %3); scene-s3-cross-section-quota.png")
@@ -15254,7 +15260,7 @@ void ScenarioTest::runSceneS3Scenarios()
                 wait(1500);
                 const float scale = gl->objectScale();
                 m_mw->selectSceneObject(0);
-                const std::vector<bool> m = changed(grab(QStringLiteral("scene-s3-cross-section-t3.png")), empty);
+                const std::vector<bool> m = changed(grab(QStringLiteral("scene-s3-cross-section-t3.png")), emptyNow);
                 const int seen = int(std::count(m.begin(), m.end(), true));
                 check(gl->objectCount() == objects + 1 && m_lastPopup.isEmpty()
                           && std::abs(scale - float(gl->curvatureRadius())) < 1e-4f && seen > 1000,
