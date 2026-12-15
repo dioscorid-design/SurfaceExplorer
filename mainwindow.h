@@ -2451,6 +2451,9 @@ private:
     // Kerr e Kruskal (Black Holes) stanno in R3, come le cartelle R3,
     // Non-orientables, Multi Meshes, Tubes e Solid Curves.
     static QString itemGeometry(const LibraryItem &d, const QString &path);
+    // Una Cross Section scritta per il taglio della sfera di S3 (geometria S3):
+    // entra solo nelle scene S3.
+    static bool itemIsSphericalSection(const LibraryItem &d, const QString &path);
     // UN RUN NON DA' LA P a un oggetto di una scena 3D o H3 (decisione
     // dell'utente, 2026-11-30): entrato senza (Add to Scene), il campo P o lo
     // script modificati non gliela danno dopo. givesP = lo scritto che il Run

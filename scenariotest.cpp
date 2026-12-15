@@ -15173,8 +15173,8 @@ void ScenarioTest::runSceneS3Scenarios()
             const double c = std::cos(sigma) / sigma;
             m_mw->removeSceneObject(1);
             wait(300);
-            // La scena vuota di adesso: dopo la riapertura qui sopra lo sfondo
-            // puo' differire di un livello da `empty` (sul GEEKOM 77 contro 76).
+            // La scena vuota di adesso, nello stato in cui si misura (riaperta
+            // qui sopra, senza nebbia), invece di `empty`, ripresa prima.
             gl->setSphericalFogDensity(0.0);
             gl->m_s3Camera = startCamera;
             const QImage emptyNow = grab(QStringLiteral("scene-s3-cross-section-empty.png"));
@@ -15269,6 +15269,69 @@ void ScenarioTest::runSceneS3Scenarios()
                       QStringLiteral("Cross Section T3 dalla Library in S3: entra (oggetti %1, popup: %2), alla scala "
                                      "%3, e si vede (%4 punti; scene-s3-cross-section-t3.png)")
                           .arg(gl->objectCount()).arg(m_lastPopup.simplified()).arg(scale).arg(seen));
+            }
+            // GLI ESEMPI DI S3 (Cross Sections/S3, scritti per il taglio della
+            // sfera): entrano in S3 e si vedono tutti; in R3 no, ne' da Add to
+            // Scene ne' col cambio di spazio.
+            {
+                QStringList seenText;
+                bool allSeen = true;
+                QString smallSphere;
+                for (const char *name : { "Small Sphere", "Clifford Torus", "Linked Tori", "Four Great Spheres" }) {
+                    const QString path = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/S3/%1.json")
+                                                       .arg(QString::fromLatin1(name)));
+                    if (smallSphere.isEmpty()) smallSphere = path;
+                    pressNew();
+                    m_mw->startScene(Space::SpaceS3);
+                    wait(300);
+                    gl->setSphericalFogDensity(0.0);
+                    const QImage none = grab(QStringLiteral("scene-s3-example-empty.png"));
+                    m_lastPopup.clear();
+                    if (!path.isEmpty()) m_mw->addShapeToScene(path);
+                    wait(1500);
+                    m_mw->selectSceneObject(0);
+                    const std::vector<bool> m = changed(grab(QStringLiteral("scene-s3-example-%1.png")
+                                                                 .arg(QString::fromLatin1(name).replace(QLatin1Char(' '), QLatin1Char('-')))),
+                                                        none);
+                    const int seen = int(std::count(m.begin(), m.end(), true));
+                    // Da fuori si vedono intere (da guardare): stereografica e carta ortogonale.
+                    const QString file = QString::fromLatin1(name).replace(QLatin1Char(' '), QLatin1Char('-'));
+                    gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+                    grab(QStringLiteral("scene-s3-example-%1-stereographic.png").arg(file));
+                    gl->setProjectionMode(GLWidget::Ortho4D);
+                    grab(QStringLiteral("scene-s3-example-%1-chart.png").arg(file));
+                    gl->setProjectionMode(GLWidget::Perspective4D);
+                    const bool ok = !path.isEmpty() && gl->objectCount() == 2 && m_lastPopup.isEmpty() && seen > 1000;
+                    allSeen = allSeen && ok;
+                    seenText << QStringLiteral("%1 %2").arg(QString::fromLatin1(name)).arg(seen);
+                    gl->setSphericalFogDensity(fog0);
+                }
+                check(allSeen, QStringLiteral("gli esempi di S3 entrano in una scena S3 e si vedono (%1; "
+                                              "scene-s3-example-*.png)").arg(seenText.join(QStringLiteral(", "))));
+                // Lo S3 -> R3 con Small Sphere dentro (l'ultima scena ha Four Great Spheres).
+                bool switchRefused = false;
+                if (!smallSphere.isEmpty()) {
+                    pressNew();
+                    m_mw->startScene(Space::SpaceS3);
+                    wait(300);
+                    m_mw->addShapeToScene(smallSphere);
+                    wait(1000);
+                    const int popups = m_popupsClosed;
+                    m_mw->switchSceneSpace(Space::Space3D);
+                    wait(300);
+                    switchRefused = gl->sphericalSpace() && gl->objectCount() == 2 && m_popupsClosed == popups + 1;
+                }
+                pressNew();
+                m_mw->startScene(Space::Space3D);
+                wait(300);
+                m_lastPopup.clear();
+                if (!smallSphere.isEmpty()) m_mw->addShapeToScene(smallSphere);
+                wait(500);
+                check(!smallSphere.isEmpty() && gl->objectCount() == 1
+                          && m_lastPopup.contains(QLatin1String("written for spherical space")) && switchRefused,
+                      QStringLiteral("Small Sphere (Cross Sections/S3) in R3: rifiutata (oggetti %1, popup: %2); S3 -> R3 "
+                                     "con lei dentro rifiutato %3")
+                          .arg(gl->objectCount()).arg(m_lastPopup.simplified()).arg(onOff(switchRefused)));
             }
             // 3D -> S3 con una Cross Section: passa, e la taglia la sfera.
             if (!t3Path.isEmpty()) {

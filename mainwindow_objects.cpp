@@ -825,6 +825,7 @@ QString MainWindow::sceneRefusesCurved(SceneSpace space) const
         if (!item) item = m_libraryManager.getMotionByPath(path);
         if (!item) continue;
         const QString geometry = itemGeometry(*item, path);
+        if (spherical && itemIsSphericalSection(*item, path)) continue;   // scritta per S3
         if (geometry == QLatin1String("H3") && !spherical)
             return QStringLiteral("%1 is defined in hyperbolic space: its picture is already a Poincare ball, "
                                   "and in H³ it would be carried into hyperbolic space a second time.").arg(name);
@@ -888,6 +889,21 @@ void MainWindow::switchSceneSpace(SceneSpace space)
             return;
         }
         stopEnvironment4DMotions();
+    }
+    // VERSO R3, le Cross Section di S3 (itemIsSphericalSection) restano fuori:
+    // tagliate dall'iperpiano non dicono nulla.
+    if (space == SceneSpace::Space3D) {
+        for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
+            const QString path = m_objectSessions[k].libraryPath;
+            const LibraryItem *item = m_libraryManager.getSurfaceByPath(path);
+            if (!item || !itemIsSphericalSection(*item, path)) continue;
+            selectSceneObject(selected);
+            InputValidator::showSceneNotice(this,
+                QStringLiteral("%1 is a cross section written for spherical space, where the sphere itself cuts "
+                               "the 4D shape: in R³ it would be cut flat.").arg(m_objectSessions[k].name),
+                QStringLiteral("Remove it from the scene, then choose R³ again."));
+            return;
+        }
     }
     // Il volo della guida libera e' scritto nello spazio di prima: la camera
     // resta dov'e' (la porta carryCameraTo), il volo no.
@@ -1119,6 +1135,15 @@ float MainWindow::sphericalSectionScale(const LibraryItem &shape) const
     return float(ui->glWidget->curvatureRadius());
 }
 
+// LE CROSS SECTION DI S3 (cartella Cross Sections/S3, o chiave "space"): sono
+// scritte per il taglio della sfera (kCrossSectionS3), come "p = c" per una
+// sfera di S3. Entrano nelle scene S3; in R3 sarebbero fette piatte senza
+// senso, e restano fuori (Add to Scene e il cambio di spazio).
+bool MainWindow::itemIsSphericalSection(const LibraryItem &d, const QString &path)
+{
+    return d.isImplicitMode && d.usesCrossSection && itemGeometry(d, path) == QLatin1String("S3");
+}
+
 // ADD TO SCENE (menu delle Shapes): la Shape come oggetto della scena a
 // schermo, nell'origine. La posizione si regola dal dock Objects.
 void MainWindow::addShapeToScene(const QString &shapePath)
@@ -1149,7 +1174,14 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     // nemmeno in 3D. In 4D tutto resta il disegno che e'.
     const bool scene4D = sceneIs4D();
     const QString geometry = itemGeometry(*d, shapePath);
-    if (!scene4D && !geometry.isEmpty()) {
+    const bool sphericalSection = itemIsSphericalSection(*d, shapePath);
+    if (sphericalSection && !scene4D && m_sceneSpace != SceneSpace::SpaceS3) {
+        QMessageBox::information(this, QStringLiteral("Add to Scene"),
+            QStringLiteral("This cross section is written for spherical space, where the sphere itself cuts "
+                           "the 4D shape: it can be added to an S³ scene."));
+        return;
+    }
+    if (!scene4D && !geometry.isEmpty() && !sphericalSection) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
             (geometry == QLatin1String("H3")
                  ? QStringLiteral("This shape is defined in hyperbolic space: its picture is already a Poincare ball, "
