@@ -1496,7 +1496,7 @@ void MainWindow::setNavControlsEnabled(bool enabled)
             if (b) b->setEnabled(false);
         }
         for (QPushButton *b : { ui->btnPPlus, ui->btnPMinus })
-            if (b) b->setEnabled(selectedRotates4D());
+            if (b) b->setEnabled(selectedRotates4D() || sphericalSectionQuota());
     }
     // Rotazioni 4D a scatto: solo dove agiscono (in ray marching il Cross
     // Section; non un oggetto parametrico rigido, in una scena 3D).

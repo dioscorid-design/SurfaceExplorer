@@ -1811,6 +1811,9 @@ void MainWindow::updateRenderState()
 {
     // Per primo, prima di qualunque ramo: vedi updateBackgroundControlsGate.
     updateBackgroundControlsGate();
+    // Il dock 4D di una scena S3 si accende con una Cross Section, che puo'
+    // esserlo diventata ora (Run di un oggetto vuoto, cambio di sotto-tab).
+    refreshDock4DGate();
 
     // 1. Identifichiamo se siamo in modalità Ray Marching
     bool isImplicitMode = (implicitMode());
@@ -1932,7 +1935,7 @@ void MainWindow::updateRenderState()
         // In ray marching con la regola delle rotazioni (selectedRotates4D):
         // anche l'ambiente 3D di una scena con oggetti Cross Section.
         for (QPushButton *b : { ui->btnPPlus, ui->btnPMinus }) {
-            if (b) b->setEnabled((!isImplicitMode && !cutEnvironment) || rotates4D);
+            if (b) b->setEnabled((!isImplicitMode && !cutEnvironment) || rotates4D || sphericalSectionQuota());
         }
         // ROTAZIONI 4D della camera: scrivono omega/phi/psi, cioe' lo stato che
         // il sotto-tab Cross Section usa per scegliere la sezione. Sono i

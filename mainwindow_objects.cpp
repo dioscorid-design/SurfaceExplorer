@@ -508,6 +508,39 @@ bool MainWindow::selectedRotates4D() const
     return !ui->glWidget || !ui->glWidget->selectedObjectRigid();
 }
 
+// LA QUOTA DELLE CROSS SECTION IN S3 (P+/P-, GLWidget::ObsMovePPos): la sfera
+// le taglia (kCrossSectionS3) e la quota sposta la forma 4D lungo p. Come in
+// una scena 3D, con la Cross Section selezionata o con l'ambiente di una scena
+// che ne ha una: la quota e' una sola per tutta la scena.
+bool MainWindow::sphericalSectionQuota() const
+{
+    const GLWidget *gl = ui->glWidget;
+    if (m_sceneSpace != SceneSpace::SpaceS3 || !gl) return false;
+    const int k = gl->selectedObject();
+    return k > 0 ? gl->objectUsesCrossSection(k) : gl->anyCrossSectionObject();
+}
+
+// IL DOCK 4D NELLE SCENE CURVE: spento tutto (path 4D, osservatore, scatti 4D,
+// luce 4D), il contenuto e non le linguette, per poter tornare al 3D View. I
+// singoli tasti tengono il loro stato e lo ritrovano uscendo. In S3 con la
+// quota delle Cross Section (sphericalSectionQuota) il contenuto si accende e
+// restano accesi solo P+/P- e lo slider che ne dosa il passo: gli altri
+// controlli li spengono le loro regole (updateRenderState, updatePath4DControls).
+void MainWindow::refreshDock4DGate()
+{
+    QWidget *content = dockContent(ui->dock4D);
+    if (!content) return;
+    const bool curved = sceneSpaceCurved();
+    const bool quota = sphericalSectionQuota();
+    content->setEnabled(!curved || quota);
+    content->setToolTip(!curved ? QString()
+                        : quota ? QStringLiteral("A spherical scene is a 3D space: here only P+ and P- work. They "
+                                                 "move the 4D shape of the cross sections along P, through the "
+                                                 "sphere that cuts them.")
+                                : QStringLiteral("A %1 scene is a 3D space: 4D paths, 4D rotations and observer "
+                                                 "moves don't apply.").arg(curvedSceneAdjective()));
+}
+
 // LE ROTAZIONI 4D DELL'AMBIENTE (GO, scatti, path 4D). Fuori dalle scene sono
 // della sua superficie: parametrica o Cross Section. In una scena l'ambiente non
 // ha superficie e le rotazioni girano gli oggetti: in 4D tutti, in 3D solo i
@@ -531,9 +564,11 @@ void MainWindow::updateRotation4DControls()
     // In ray marching, e sull'ambiente di una scena 3D, P+/P- spostano la
     // quota del taglio delle Cross Section, comune a tutta la scena: con la
     // stessa regola delle rotazioni.
+    // In S3 le rotazioni sono spente ma la quota resta (sphericalSectionQuota).
     if (implicitMode() || (sceneEnvironmentSelected() && !sceneIs4D()))
         for (QPushButton *b : { ui->btnPPlus, ui->btnPMinus })
-            if (b) b->setEnabled(on);
+            if (b) b->setEnabled(on || sphericalSectionQuota());
+    refreshDock4DGate();
     updatePath4DControls();
     // Gli scatti sono anche tasti di navigazione: li ricalcola chi segue i path.
     updateViewButtonsEnabled();
@@ -608,18 +643,7 @@ void MainWindow::setSceneSpace(SceneSpace space)
     refreshLatticeControls();
     // In H3 lo sfondo e' il cielo di H3: i radio della forma lo mostrano, spenti.
     updateBackgroundControlsGate();
-    // In H3 il dock 4D e' spento tutto (path 4D, osservatore, scatti 4D, luce
-    // 4D): il contenuto, non le linguette, per poter tornare al 3D View. I
-    // singoli tasti tengono il loro stato e lo ritrovano uscendo da H3. Solo
-    // entrando e uscendo: setSceneSpace gira anche annidata nei load.
-    if (curvedChanged) {
-        QWidget *content = dockContent(ui->dock4D);
-        content->setEnabled(!curved(space));
-        content->setToolTip(curved(space) ? QStringLiteral("A %1 scene is a 3D space: 4D paths, 4D rotations "
-                                                           "and observer moves don't apply.")
-                                                .arg(curvedSceneAdjective())
-                                          : QString());
-    }
+    refreshDock4DGate();
     // In una scena 3D (e in H3 e S3, che sono spazi 3D) gli oggetti
     // parametrici sono rigidi (GLWidget::rigidObject).
     if (ui->glWidget) ui->glWidget->setScene3D(space == SceneSpace::Space3D || curved(space));
@@ -792,7 +816,8 @@ QString MainWindow::sceneRefusesCurved(SceneSpace space) const
     // porta la chiave "space".
     for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
         const QString name = m_objectSessions[k].name;
-        if (gl->objectUsesCrossSection(k))
+        // In S3 la Cross Section resta: la taglia la sfera (kCrossSectionS3).
+        if (gl->objectUsesCrossSection(k) && !spherical)
             return QStringLiteral("%1 is a cross section: a slice of a 4D shape has no meaning in %2 "
                                   "space.").arg(name, spaceName);
         const QString path = m_objectSessions[k].libraryPath;
@@ -1083,6 +1108,17 @@ float MainWindow::sceneFitScale(const LibraryItem &shape) const
     return own > 1e-4f && scene > 1e-4f ? scene / own : 1.0f;
 }
 
+// LA SCALA D'INGRESSO DI UNA CROSS SECTION IN S3: la forma 4D e' nelle unita'
+// del modello e S3 ha raggio R / scala (kCrossSectionS3). Con la scala = R la
+// sfera ha raggio 1, la misura per cui sono scritte le Shape (T3, ipersfera
+// unitaria...): con la scala di sceneFitScale (~1) la sfera di raggio R le
+// passerebbe accanto e non si vedrebbe nulla. 0 = non e' quel caso.
+float MainWindow::sphericalSectionScale(const LibraryItem &shape) const
+{
+    if (m_sceneSpace != SceneSpace::SpaceS3 || !shape.isImplicitMode || !shape.usesCrossSection) return 0.0f;
+    return float(ui->glWidget->curvatureRadius());
+}
+
 // ADD TO SCENE (menu delle Shapes): la Shape come oggetto della scena a
 // schermo, nell'origine. La posizione si regola dal dock Objects.
 void MainWindow::addShapeToScene(const QString &shapePath)
@@ -1095,8 +1131,10 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     // un'ipersuperficie di R4 a una quota p non ha un senso geometrico in H3,
     // che non sta in R4. Un oggetto gia' in scena non ci diventa: il cambio di
     // sotto-tab esce dalla scena (resetScene -> resetToSingleObject).
-    // In S3 lo stesso (GLWidget::sphericalObject, dal 2026-12-03).
-    if (sceneSpaceCurved() && d->isImplicitMode && d->usesCrossSection) {
+    // In S3 si' (decisione dell'utente, 2026-12-15): S3 sta in R4, e la
+    // sezione e' l'ipersuperficie tagliata dalla sfera stessa (GLWidget::
+    // createImplicitFragmentShader, kCrossSectionS3).
+    if (m_sceneSpace == SceneSpace::SpaceH3 && d->isImplicitMode && d->usesCrossSection) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
             QStringLiteral("Cross sections cannot be added to a %1 scene: a slice of a 4D shape has no "
                            "meaning in %1 space. Add a 3D ray marching shape.").arg(curvedSceneAdjective()));
@@ -1145,7 +1183,8 @@ void MainWindow::addShapeToScene(const QString &shapePath)
                 + fromScript);
         return;
     }
-    const int index = addShapeObject(*d, uniqueObjectName(d->name), sceneFitScale(*d));
+    const int index = addShapeObject(*d, uniqueObjectName(d->name),
+                                     sphericalSectionScale(*d) > 0.0f ? sphericalSectionScale(*d) : sceneFitScale(*d));
     m_objectSessions[index].libraryPath = shapePath;
     focusLibraryPath(m_objectSessions[index].libraryPath);
     // Il messaggio della Shape (quali slider usa), una volta, al suo ingresso:
@@ -2966,9 +3005,8 @@ QString MainWindow::emptyObjectRefusal(EmptyObjectKind kind) const
     const bool rayMarching = kind == EmptyObjectKind::RayMarching || kind == EmptyObjectKind::CrossSection;
     if (space == SceneSpace::Space4D && rayMarching)
         return QStringLiteral("A 4D scene takes no ray marching, cross sections included.");
-    if ((space == SceneSpace::SpaceH3 || space == SceneSpace::SpaceS3) && kind == EmptyObjectKind::CrossSection)
-        return QStringLiteral("A slice of a 4D shape has no meaning in %1 space.")
-            .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic"));
+    if (space == SceneSpace::SpaceH3 && kind == EmptyObjectKind::CrossSection)
+        return QStringLiteral("A slice of a 4D shape has no meaning in hyperbolic space.");
     return QString();
 }
 
@@ -3035,7 +3073,8 @@ int MainWindow::addEmptyObject(EmptyObjectKind kind)
     d.hasCustomColors = true;
     d.surfaceColor = QColor::fromRgbF(0.20f, 0.80f, 0.20f);
     d.color1 = d.surfaceColor.name();
-    const int index = addShapeObject(d, uniqueObjectName(d.name), 1.0f);
+    const int index = addShapeObject(d, uniqueObjectName(d.name),
+                                     sphericalSectionScale(d) > 0.0f ? sphericalSectionScale(d) : 1.0f);
     // Non viene dalla Library: nessuna voce da evidenziare.
     m_objectSessions[index].libraryPath.clear();
     return index;
