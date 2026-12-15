@@ -15380,6 +15380,65 @@ void ScenarioTest::runSceneS3Scenarios()
             }
         }
     }
+    // TUTTE LE SHAPES DI S3 (cartelle S3 del ramo Shapes) in una scena S3: le
+    // parametriche col vec4 sulla 3-sfera entrano come superfici di S3 e si
+    // vedono nella carta ortogonale (di lato); i flussi geodetici restano fuori.
+    // Da guardare, per ognuna: da dentro (camera d'avvio), la carta ortogonale e
+    // la stereografica da 0.9 pi (scene-s3-preset-<nome>-*.png).
+    {
+        QStringList paths;
+        for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces) {
+            const QString path = QDir::fromNativeSeparators(it.filePath);
+            if (LibraryFolders::branchOf(it.filePath) == LibraryFolders::Branch::Surfaces
+                && path.contains(QLatin1String("/S3/")) && !it.isImplicitMode)
+                paths << it.filePath;
+        }
+        paths.sort();
+        QStringList bad, report;
+        for (const QString &path : std::as_const(paths)) {
+            const LibraryItem *item = m_mw->m_libraryManager.getSurfaceByPath(path);
+            if (!item) continue;
+            const bool flow = !item->geoDU.trimmed().isEmpty() || !item->geoDV.trimmed().isEmpty();
+            const QString file = QFileInfo(path).completeBaseName().replace(QLatin1Char(' '), QLatin1Char('-'))
+                                     .remove(QLatin1Char('\''));
+            newScene();
+            m_mw->startScene(Space::SpaceS3);
+            wait(300);
+            const double fog0 = gl->sphericalFogDensity();
+            m_lastPopup.clear();
+            m_mw->addShapeToScene(path);
+            wait(1500);
+            if (flow) {
+                const bool refused = gl->objectCount() == 1 && !m_lastPopup.isEmpty();
+                if (!refused) bad << QStringLiteral("%1 (flusso geodetico entrato)").arg(item->name);
+                report << QStringLiteral("%1: flusso, rifiutato %2").arg(item->name, onOff(refused));
+                continue;
+            }
+            const bool native = gl->objectCount() == 2 && gl->objectSphericalNative(1);
+            gl->setSphericalFogDensity(0.0);
+            const int inside = drawn(QStringLiteral("scene-s3-preset-%1-inside.png").arg(file));
+            gl->setProjectionMode(GLWidget::Ortho4D);
+            gl->m_s3Camera = S3::rotation({1.0, 0.0, 0.0}, M_PI / 2.5) * gl->curvedStartCamera();
+            const QPair<int, int> chart = halves(QStringLiteral("scene-s3-preset-%1-chart.png").arg(file));
+            gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+            gl->m_s3Camera = S3::rotation({1.0, 0.0, 0.0}, M_PI / 2.5) * S3::translation({0.0, 0.0, 0.9 * M_PI});
+            const int stereo = drawn(QStringLiteral("scene-s3-preset-%1-stereographic.png").arg(file));
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            gl->m_s3Camera = gl->curvedStartCamera();
+            gl->setSphericalFogDensity(fog0);
+            const bool seen = chart.first + chart.second > 1000 && stereo > 1000;
+            if (!native || !seen)
+                bad << QStringLiteral("%1 (oggetti %2, superficie di S3 %3, popup: %4)")
+                           .arg(item->name).arg(gl->objectCount()).arg(onOff(native)).arg(m_lastPopup.simplified());
+            report << QStringLiteral("%1: dentro %2, carta %3+%4, stereografica %5")
+                          .arg(item->name).arg(inside).arg(chart.first).arg(chart.second).arg(stereo);
+        }
+        for (const QString &line : std::as_const(report)) m_lines.append(QStringLiteral("        ") + line);
+        check(paths.size() >= 20 && bad.isEmpty(),
+              QStringLiteral("le %1 Shapes di S3 in una scena S3: le superfici entrano e si vedono, i flussi geodetici "
+                             "restano fuori%2").arg(paths.size())
+                  .arg(bad.isEmpty() ? QString() : QStringLiteral(" -- non vanno: ") + bad.join(QStringLiteral("; "))));
+    }
     newScene();
 }
 
