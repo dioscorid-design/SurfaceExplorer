@@ -473,7 +473,7 @@ void ScenarioTest::runTubeScenarios()
 
     // Stessa regola aprendo un RECORD e una superficie multi-mesh da script.
     for (const char *rel : { "records/Rotations/Parametric/Solid Curves/Multi Curves/Borromean Rings Spinning.json",
-                             "surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json" }) {
+                             "surfaces/Parametric/Surfaces/Multi Meshes/S3/Hopf Tori.json" }) {
         const QString path = QString::fromLatin1(rel);
         if (!(path.startsWith(QLatin1String("records/")) ? loadRecord(path) : loadSurface(path))) continue;
         check(ui->lineMeshCount->text() == QString::number(gl->meshPartCount()) && !ui->lineMeshCount->isEnabled()
@@ -624,7 +624,7 @@ void ScenarioTest::runTubeScenarios()
     // LUCE 4D sui tubi (dock 4D): Directional e Observer danno risultati
     // diversi fra loro e dalla luce normale (il tubo costruito nella scena
     // usa il suo piano tangente 4D, tubeLight4D).
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Solid Curves/Single Curves/Clifford Torus Knot.json"))) {
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Solid Curves/Single Curves/S3/Clifford Torus Knot.json"))) {
         auto changedPct = [](const QImage &a0, const QImage &b0) {
             const QImage a = a0.convertToFormat(QImage::Format_RGB32), b = b0.convertToFormat(QImage::Format_RGB32);
             if (a.size() != b.size() || a.isNull()) return 100.0;
@@ -3672,7 +3672,7 @@ void ScenarioTest::run()
         checkEquations(QStringLiteral("record con flusso geodetico"));
     if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json")))
         checkEquations(QStringLiteral("poi una superficie senza flusso"));
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json")))
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/S3/Hopf Tori.json")))
         checkEquations(QStringLiteral("poi una superficie da script"));
     if (loadRecord(QString::fromLatin1(kParametricRecord)))
         checkEquations(QStringLiteral("poi di nuovo il record a equazioni"));
@@ -4395,7 +4395,7 @@ void ScenarioTest::runLoadOrderScenarios()
         { "Ray Marching",              "records/Rotations/Implicit/3D/Blobs.json" },
         { "Ray Marching script",       "records/Rotations/Implicit/3D/Ergosphere.json" },
         { "Cross Section",             "records/Animations/Implicit/Cross Sections/Duocylinder.json" },
-        { "multi-mesh a sezioni",      "surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori Mesh Colors.json" },
+        { "multi-mesh a sezioni",      "surfaces/Parametric/Surfaces/Multi Meshes/S3/Hopf Tori Mesh Colors.json" },
         { "bordo",                     "surfaces/Parametric/Solid Curves/Borders/Mobius.json" },
     };
 
@@ -4766,9 +4766,9 @@ void ScenarioTest::runBorderScenarios()
                            { "Equations/H3/Mobius Band", true },
                            { "Equations/R3/Sphere", false },
                            { "Geodesic Flows/R3/Twisted Torus Ribbon", true },
-                           { "Multi Meshes/Hopf Tori", false },
-                           { "Multi Meshes/Calabi-Yau", true },
-                           { "Equations/Non-orientables/Klein Bottle", false },
+                           { "Multi Meshes/S3/Hopf Tori", false },
+                           { "Multi Meshes/R4/Calabi-Yau", true },
+                           { "Equations/S3/Non-orientables/Klein Bottle 2", false },
                            { "Equations/H2xR/Hyperbolic Saddle", true },
                            { "Equations/S3/Wound Sphere", false },
                            { "Equations/R3/Symmetrized Double Enneper", true },
@@ -5313,7 +5313,7 @@ void ScenarioTest::runBorderScenarios()
     // contorno della figura, i lati v = +-1. Confronto con la passata spenta;
     // immagini da guardare: border-calabi-yau.png (contorno) e
     // border-calabi-yau-every-edge.png (tutti i lati, com'era).
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau.json"))) {
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json"))) {
         click(ui->radioBorder);
         ui->borderThicknessSlider->setValue(0);  wait(600);
         const QImage plain = gl->grabFramebuffer();
@@ -5349,7 +5349,7 @@ void ScenarioTest::runBorderScenarios()
     // inclinata lungo la fibra (v entra come v + u) e il test delle celle,
     // con una soglia legata alla diagonale, lasciava le cuciture col bordo.
     // Immagine: border-hopf-tori.png.
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json"))) {
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/S3/Hopf Tori.json"))) {
         click(ui->radioBorder);
         ui->borderThicknessSlider->setValue(0);  wait(600);
         const QImage plain = gl->grabFramebuffer();
@@ -5514,8 +5514,8 @@ void ScenarioTest::runBorderScenarios()
                              "Surfaces/Multi Meshes/Twisted Bands", "Surfaces/Equations/R3/Torus Noise",
                              "Surfaces/Equations/NIL/Cuspid Koranyi Sphere", "Surfaces/Equations/R3/Spiral Shell",
                              "Surfaces/Geodesic Flows/R3/Twisted Torus Ribbon",
-                             "Surfaces/Multi Meshes/Octahedron Bands", "Surfaces/Multi Meshes/Calabi-Yau",
-                             "Surfaces/Multi Meshes/Hopf Tori", "Surfaces/Equations/R3/Oloid",
+                             "Surfaces/Multi Meshes/Octahedron Bands", "Surfaces/Multi Meshes/R4/Calabi-Yau",
+                             "Surfaces/Multi Meshes/S3/Hopf Tori", "Surfaces/Equations/R3/Oloid",
                              "Surfaces/Equations/S3/Wound Sphere" }) {
         const QString path = QStringLiteral("surfaces/Parametric/%1.json").arg(QString::fromUtf8(rel));
         if (!loadSurface(path)) continue;
@@ -6602,7 +6602,7 @@ void ScenarioTest::runSceneObjectScenarios()
     m_lines.append(QStringLiteral("== Scena: il campo Meshes e' di ogni oggetto =="));
     {
         Ui::MainWindow *ui = m_mw->ui;
-        const QString kFibers = QStringLiteral("surfaces/Parametric/Solid Curves/Multi Curves/Hopf Fibers.json");
+        const QString kFibers = QStringLiteral("surfaces/Parametric/Solid Curves/Multi Curves/S3/Hopf Fibers.json");
         QString fibersPath;
         for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces)
             if (it.filePath.endsWith(kFibers)) fibersPath = it.filePath;
@@ -9565,16 +9565,16 @@ void ScenarioTest::runSceneDepthScenarios()
     // (Cross Section comprese). In 3D (e in H3, runSceneH3Scenarios) solo
     // superfici di R3 (2026-11-30): niente Shape di un'altra geometria, per la
     // cartella (NIL, SOL) o per la chiave "space" (H3), e niente P data da uno
-    // script col campo P vuoto (Hopf Tori); entrano Kerr (Black Holes, in R3)
+    // script col campo P vuoto (Calabi-Yau, in R4); entrano Kerr (Black Holes, in R3)
     // e uno script con la quarta componente a zero (Calabi-Yau 3D). In 4D
     // entra tutto il parametrico.
     m_lines.append(QString());
     m_lines.append(QStringLiteral("== Scena 3D o 4D: cosa si puo' aggiungere =="));
-    const QString k4D = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Tube_4D.json");
+    const QString k4D = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R4/Tube_4D.json");
     const QString kH3 = QStringLiteral("surfaces/Parametric/Surfaces/Equations/H3/Ellipsoid.json");
     const QString kNil = QStringLiteral("surfaces/Parametric/Surfaces/Equations/NIL/Heisenberg Sphere.json");
     const QString kSolFlow = QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/SOL/Totally Geodesic Fan.json");
-    const QString kScript4D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json");
+    const QString kScript4D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json");
     const QString kScript3D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau 3D.json");
     const QString kKerr = QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/Black Holes/Kerr.json");
     const QString kCross = QStringLiteral("surfaces/Implicit/Cross Sections/Sol Sphere.json");
@@ -9601,7 +9601,7 @@ void ScenarioTest::runSceneDepthScenarios()
     };
     if (buildScene(false, {})) {
         refused(k4D, QStringLiteral("P coordinate"), QStringLiteral("un oggetto con la P (Tube_4D)"));
-        refused(kScript4D, QStringLiteral("script"), QStringLiteral("uno script con la P e il campo P vuoto (Hopf Tori)"));
+        refused(kScript4D, QStringLiteral("script"), QStringLiteral("uno script con la P e il campo P vuoto (Calabi-Yau)"));
         refused(kH3, QStringLiteral("defined in hyperbolic space"), QStringLiteral("una Shape di H3 (Ellipsoid)"));
         refused(kNil, QStringLiteral("NIL geometry"), QStringLiteral("una Shape di Nil (Heisenberg Sphere)"));
         refused(kSolFlow, QStringLiteral("SOL geometry"), QStringLiteral("un flusso geodetico di Sol (Totally Geodesic Fan)"));
@@ -9629,7 +9629,7 @@ void ScenarioTest::runSceneDepthScenarios()
         m_mw->addShapeToScene(libraryPath(k4D));
         wait(800);
         check(gl->objectCount() == 3, QStringLiteral("scena 4D: un oggetto con la P entra"));
-        enters(kScript4D, QStringLiteral("uno script con la P (Hopf Tori)"));
+        enters(kScript4D, QStringLiteral("uno script con la P (Calabi-Yau)"));
         enters(kH3, QStringLiteral("una Shape di H3 (Ellipsoid)"));
         enters(kNil, QStringLiteral("una Shape di Nil (Heisenberg Sphere)"));
     }
@@ -12152,7 +12152,7 @@ void ScenarioTest::runSceneSpaceScenarios()
     m_lines.append(QStringLiteral("== Scena avviata: NEW e Scene 3D o 4D, l'ambiente senza superficie, cosa entra e quando la scena finisce =="));
     const QString kTorus = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json");
     const QString kSphere = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json");
-    const QString kKlein = QStringLiteral("surfaces/Parametric/Surfaces/Equations/Non-orientables/Klein Bottle.json");
+    const QString kKlein = QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Non-orientables/Klein Bottle 2.json");
     const QString kRM = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
     QTreeWidget *shapes = m_mw->ui->treeSurfaces;
     const QString kPierced = QStringLiteral("surfaces/Implicit/3D/Pierced Torus.json");
@@ -13130,8 +13130,8 @@ void ScenarioTest::runSceneSwitchScenarios()
              { std::tuple{kH3Torus, QStringLiteral("defined in hyperbolic space"), QStringLiteral("una Shape definita in H3")},
                std::tuple{QStringLiteral("surfaces/Parametric/Surfaces/Equations/NIL/Heisenberg Sphere.json"),
                           QStringLiteral("NIL geometry"), QStringLiteral("una Shape di Nil")},
-               std::tuple{QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json"),
-                          QStringLiteral("P coordinate"), QStringLiteral("uno script con la P (Hopf Tori)")} }) {
+               std::tuple{QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json"),
+                          QStringLiteral("P coordinate"), QStringLiteral("uno script con la P (Calabi-Yau)")} }) {
             const QString path = shapePath(rel);
             const LibraryItem *shape = path.isEmpty() ? nullptr : m_mw->m_libraryManager.getSurfaceByPath(path);
             if (shape) {
@@ -15980,8 +15980,8 @@ void ScenarioTest::runSceneH3Scenarios()
         for (const auto &[rel, reason, what] :
              { std::tuple{QStringLiteral("surfaces/Parametric/Surfaces/Equations/NIL/Heisenberg Sphere.json"),
                           QStringLiteral("NIL geometry"), QStringLiteral("Heisenberg Sphere (Nil)")},
-               std::tuple{QStringLiteral("surfaces/Parametric/Solid Curves/Multi Curves/Hopf Fibers.json"),
-                          QStringLiteral("script"), QStringLiteral("Hopf Fibers (script con la P, campo P vuoto)")} }) {
+               std::tuple{QStringLiteral("surfaces/Parametric/Solid Curves/Borders/R4/Brieskorn-Pham.json"),
+                          QStringLiteral("script"), QStringLiteral("Brieskorn-Pham (script con la P, campo P vuoto)")} }) {
             const QString path = shapePath(rel);
             m_lastPopup.clear();
             if (!path.isEmpty()) m_mw->addShapeToScene(path);
@@ -16216,7 +16216,7 @@ void ScenarioTest::runSceneH3Scenarios()
     // vuoto): in H3 ci arriva da un file di scena, che non passa da Add to
     // Scene (addShapeObject, come loadSceneFile).
     {
-        const QString kBrieskorn = QStringLiteral("surfaces/Parametric/Solid Curves/Borders/Brieskorn-Pham.json");
+        const QString kBrieskorn = QStringLiteral("surfaces/Parametric/Solid Curves/Borders/R4/Brieskorn-Pham.json");
         QString brieskornPath;
         for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces)
             if (it.filePath.endsWith(kBrieskorn)) brieskornPath = it.filePath;
@@ -17311,9 +17311,9 @@ void ScenarioTest::runRollScenarios()
     // dieci volte piu' lento e sotto la soglia di questo test. E' voluto: Speed
     // regola insieme path e tasti (deciso con l'utente il 2026-11-07).
     struct RollCase { const char *rel; bool record; };
-    for (const RollCase &rc : { RollCase{ "surfaces/Parametric/Surfaces/Multi Meshes/Brieskorn-Pham.json", false },
+    for (const RollCase &rc : { RollCase{ "surfaces/Parametric/Surfaces/Multi Meshes/R4/Brieskorn-Pham.json", false },
                                 RollCase{ "records/Rotations/Parametric/Surfaces/Multi Meshes/Brieskorn-Pham (3,5).json", true },
-                                RollCase{ "surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau.json", false },
+                                RollCase{ "surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json", false },
                                 RollCase{ "records/Paths/Parametric/Surfaces/Multi Meshes/Calabi-Yau Orbit.json", true } }) {
         const QString rel = QString::fromLatin1(rc.rel);
         if (!(rc.record ? loadRecord(rel) : loadSurface(rel))) continue;
@@ -19778,7 +19778,7 @@ void ScenarioTest::runTextureOwnerScenarios()
     // superficie singola la texture deve ricomparire, e la scelta seguente in
     // Library non deve chiedere di salvare: nulla e' stato toccato (segnalato:
     // la texture non tornava e la Library apriva l'avviso di salvataggio).
-    for (const char *rel : { "surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau.json",
+    for (const char *rel : { "surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json",
                              "surfaces/Parametric/Solid Curves/Multi Curves/Trefoil Trio.json" }) {
         const QString name = QFileInfo(QString::fromLatin1(rel)).baseName();
         m_lines.append(QString());
@@ -20593,7 +20593,7 @@ void ScenarioTest::runMeshCountScenarios()
     // schermo. Alzando a 9 il nono toro prende il suo colore dal file;
     // riabbassando, il Save scrive ancora tutti e 9 i colori.
     {
-        const QString kHopf = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori Mesh Colors.json");
+        const QString kHopf = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/S3/Hopf Tori Mesh Colors.json");
         LibraryManager lm;
         const LibraryItem file = lm.parseJson(m_root + QLatin1Char('/') + kHopf, LibraryType::Surface);
         if (loadSurface(kHopf) && file.meshParts.size() >= 9) {
@@ -20619,7 +20619,7 @@ void ScenarioTest::runMeshCountScenarios()
     // mesh devono essere come prima (segnalato: opaca, trasparente da All,
     // ritorno su Mesh -> tutte trasparenti).
     {
-        const QString kCalabi = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau.json");
+        const QString kCalabi = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json");
         if (loadSurface(kCalabi) && parts() > 1) {
             if (m_mw->editingBackground()) click(ui->radioSurface);
             if (!ui->radioMeshAll->isChecked()) click(ui->radioMeshAll);
@@ -20701,7 +20701,7 @@ void ScenarioTest::runMeshCountScenarios()
     // una copia sulle coordinate di ogni parte; in Mesh e sulle superfici a
     // mesh singola resta sulle coordinate. L'immagine resta nel report
     // (meshes/global-texture-*.png), da guardare.
-    for (const QString &rel : { QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau.json"),
+    for (const QString &rel : { QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json"),
                                 QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Torus Necklace.json") }) {
         if (!loadSurface(rel)) continue;
         click(ui->radioMeshAll);
@@ -20732,8 +20732,8 @@ void ScenarioTest::runMeshCountScenarios()
     {
         struct WireCase { const char *rel; bool perMesh; };
         for (const WireCase &wc : { WireCase{ "surfaces/Parametric/Surfaces/Equations/R3/Torus.json", false },
-                                    WireCase{ "surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau.json", false },
-                                    WireCase{ "surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau.json", true },
+                                    WireCase{ "surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json", false },
+                                    WireCase{ "surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json", true },
                                     WireCase{ "surfaces/Parametric/Solid Curves/Multi Curves/Trefoil Trio.json", true } }) {
             if (!loadSurface(QString::fromLatin1(wc.rel))) continue;
             if (m_mw->editingBackground()) click(ui->radioSurface);

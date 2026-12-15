@@ -1232,7 +1232,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     }
 
     // --- IL TAGLIO SULLA GPU: Hopf Tori con A = 2 taglia le mesh oltre la seconda
-    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Hopf Tori.json"))) {
+    if (buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/S3/Hopf Tori.json"))) {
         m_mw->ui->aSlider->setValue(200);
         wait(300);
         const SurfaceObject &hopf = *gl->m_objects[1];
