@@ -1163,6 +1163,7 @@ void MainWindow::applyCameraFov(float deg)
 
 void MainWindow::toggleProjection()
 {
+    if (m_isRecording) return;   // la cattura e' decisa all'avvio (enterRecordingUi)
     // SCENA VUOTA DI NEW: la proiezione non ha niente da mostrare. Prima
     // cambiava lo stesso, e al preset successivo la scena risultava da salvare.
     // Non e' vuota una scena con la sola texture di sfondo: li' la proiezione

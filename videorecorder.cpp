@@ -778,7 +778,7 @@ void VideoRecorder::toggleRecord()
     // 3. PREPARAZIONE REGISTRAZIONE
     // ==============================================================
     m_mainWindow->m_isRecording = true;
-    m_mainWindow->lockDocksForRecording(true);   // la vista non cambia misura durante il REC
+    m_mainWindow->enterRecordingUi(true);   // dock, tasti della barra e Library durante il REC
     // Sopprime il watchdog di performance durante l'export (rendering frame-by-frame
     // = intervalli lentissimi per costruzione, non falso allarme da carico GPU).
     m_mainWindow->ui->glWidget->setRecordingActive(true);
@@ -1286,7 +1286,7 @@ void VideoRecorder::toggleRecord()
     // 5. RIPRISTINO E PULIZIA
     // ==============================================================
     m_mainWindow->m_isRecording = false;
-    m_mainWindow->lockDocksForRecording(false);
+    m_mainWindow->enterRecordingUi(false);
     // Clock esterno spento INSIEME a m_isRecording: i timer dei moti (rimasti
     // attivi per tutto il REC) riprendono ad avanzare live da qui, proseguendo
     // dallo stato in cui il video e' finito.

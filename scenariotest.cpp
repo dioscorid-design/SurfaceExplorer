@@ -6946,6 +6946,62 @@ void ScenarioTest::runVideoFrameScenarios()
     }
 #endif
     recordingDockChecks();
+    recordingControlsChecks();
+}
+
+// I COMANDI DURANTE IL REC (scelta dell'utente, 2026-12-16, come nella 2.0), come li
+// mette il recorder (m_isRecording, enterRecordingUi): NEW, RESET e Projection spenti
+// col perche' nel tooltip; il master STOP ferma la rotazione e lo START la fa
+// ripartire, senza Run; la Library rifiuta con un avviso e la texture resta quella.
+// Finito il REC i tasti tornano come prima.
+void ScenarioTest::recordingControlsChecks()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
+    if (!gl->isAnimating()) {
+        gl->setSpinSpeed(0.5f);
+        m_mw->onStopClicked();
+    }
+    wait(300);
+    m_mw->updateProjectionButtonText();
+    const QList<QPushButton *> buttons = { m_mw->m_btnNew, m_mw->m_btnResetView, m_mw->m_btnProjection };
+    QStringList tipsBefore;
+    for (QPushButton *b : buttons) tipsBefore << b->toolTip();
+    const bool turning = gl->isAnimating() && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP");
+    m_mw->m_isRecording = true;
+    m_mw->enterRecordingUi(true);
+    QStringList on;
+    for (QPushButton *b : buttons)
+        if (b->isEnabled() || !b->toolTip().contains(QLatin1String("record"))) on << b->text();
+    m_mw->m_btnStart->click();
+    wait(200);
+    const bool stopped = !gl->isAnimating() && m_mw->m_btnStart->text().toUpper() == QLatin1String("START");
+    m_mw->m_btnStart->click();
+    wait(200);
+    const bool restarted = gl->isAnimating() && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP");
+    // Una texture della Library qualunque: rifiutata, quella di prima resta.
+    const QString textureBefore = gl->currentTextureCode();
+    QString rel;
+    for (const LibraryItem &it : m_mw->m_libraryManager.m_textures)
+        if (!it.isImage && !it.isImplicitMode && !it.filePath.isEmpty()) {
+            rel = QDir::fromNativeSeparators(it.filePath).section(QLatin1Char('/'), -2);
+            break;
+        }
+    m_lastPopup.clear();
+    if (!rel.isEmpty()) selectTexture(rel);
+    const bool noLoad = !rel.isEmpty() && m_lastPopup.contains(QLatin1String("being recorded"))
+                        && gl->currentTextureCode() == textureBefore;
+    m_mw->m_isRecording = false;
+    m_mw->enterRecordingUi(false);
+    QStringList notBack;
+    for (int i = 0; i < buttons.size(); ++i)
+        if (!buttons[i]->isEnabled() || buttons[i]->toolTip() != tipsBefore[i]) notBack << buttons[i]->text();
+    check(turning && on.isEmpty() && stopped && restarted && noLoad && notBack.isEmpty(),
+          QStringLiteral("durante il REC: NEW, RESET e Projection spenti col perche' (accesi: %1); il master STOP ferma "
+                         "il toro che gira (%2) e lo START lo fa ripartire senza Run (%3); la Library rifiuta %4 con un "
+                         "avviso (%5); finito il REC i tasti tornano come prima (diversi: %6)")
+              .arg(on.isEmpty() ? QStringLiteral("nessuno") : on.join(QStringLiteral(", "))).arg(stopped).arg(restarted)
+              .arg(rel).arg(noLoad).arg(notBack.isEmpty() ? QStringLiteral("nessuno") : notBack.join(QStringLiteral(", "))));
 }
 
 // I DOCK DURANTE IL REC (scelta dell'utente, 2026-12-16, come nella 2.0): la vista non

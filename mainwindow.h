@@ -1477,6 +1477,17 @@ private:
     // ridimensionarsi; si passa a un altro (i comandi entrano nel video), che
     // prende la sua larghezza. Senza dock aperto non se ne apre nessuno.
     void lockDocksForRecording(bool on);
+    // I COMANDI DURANTE IL REC (scelta dell'utente, 2026-12-16, come nella 2.0): la
+    // chiama il recorder all'avvio e alla fine, a m_isRecording gia' scritto. I dock
+    // (lockDocksForRecording); spenti col perche' nel tooltip NEW, RESET e
+    // Projection (svuotano o saltano a meta' video; la cattura e' decisa
+    // all'avvio); il master comanda i moti senza Run (masterStartWhileRecording);
+    // la Library non carica (refusedWhileRecording).
+    void enterRecordingUi(bool on);
+    QHash<QWidget*, QString> m_recSavedTooltips;   // i tooltip di prima dei tasti spenti
+    // true = rifiutato con un avviso: un caricamento durante il REC.
+    bool refusedWhileRecording();
+    void masterStartWhileRecording();
     // Il tasto di un dock durante il REC: true = gestito qui (lo scambio, o niente).
     bool recordingDockSwitch(QDockWidget *dock);
     QList<QDockWidget*> recordingDocks() const;

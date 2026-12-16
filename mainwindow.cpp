@@ -1624,6 +1624,37 @@ void MainWindow::lockDocksForRecording(bool on)
     m_recDockWidth = 0;
 }
 
+void MainWindow::enterRecordingUi(bool on)
+{
+    lockDocksForRecording(on);
+    static const QString kWhy = QStringLiteral("Not while a video is being recorded: stop the recording first.");
+    for (QWidget *w : std::initializer_list<QWidget*>{ m_btnNew, m_btnResetView }) {
+        if (!w) continue;
+        if (on) {
+            m_recSavedTooltips.insert(w, w->toolTip());
+            w->setToolTip(kWhy);
+        } else if (m_recSavedTooltips.contains(w)) {
+            w->setToolTip(m_recSavedTooltips.take(w));
+        }
+        w->setEnabled(!on);
+    }
+    // Projection: la cattura (motore, inquadratura, video 360) e' decisa all'avvio.
+    if (m_btnProjection) {
+        m_btnProjection->setEnabled(!on);
+        if (on) m_btnProjection->setToolTip(QStringLiteral(
+            "Not while a video is being recorded: the capture is set when the recording starts."));
+        else updateProjectionButtonText();
+    }
+    updateMasterButtonState();
+}
+
+bool MainWindow::refusedWhileRecording()
+{
+    if (!m_isRecording) return false;
+    InputValidator::showRecordingNotice(this);
+    return true;
+}
+
 bool MainWindow::recordingDockSwitch(QDockWidget *dock)
 {
     if (!m_docksLockedForRec) return false;

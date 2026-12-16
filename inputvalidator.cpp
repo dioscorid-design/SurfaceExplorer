@@ -25,6 +25,13 @@ void InputValidator::showEmptySceneNotice(QWidget* parent, const QString& nothin
            "Load a preset from the Library, or type an equation and press Run.");
 }
 
+void InputValidator::showRecordingNotice(QWidget* parent)
+{
+    notify(parent, QMessageBox::Information, "Recording",
+           "A video is being recorded: nothing can be loaded until it ends.\n\n"
+           "Stop the recording first, with the STOP button next to the progress bar.");
+}
+
 bool InputValidator::validateImplicitEquation(QWidget* parent, const QString& rawEq, bool allowP)
 {
     if (rawEq.count("=") > 1) {

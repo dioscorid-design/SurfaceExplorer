@@ -56,6 +56,27 @@ void MainWindow::performMasterStop()
     updateMasterButtonState();
 }
 
+// IL MASTER START DURANTE IL REC: i moti ripartono da dove sono, senza Run. Gli
+// orologi (geometria, texture, sfondo, fasce, bordo: applyAnimationState, con gli
+// stop a mano riarmati come dal master START), il flusso geodetico e il moto
+// della camera (applyStartSideEffects). Il suono no: la colonna sonora del video
+// si decide all'avvio del REC, e un suono acceso ora suonerebbe solo dal vivo.
+void MainWindow::masterStartWhileRecording()
+{
+    if (!ui->glWidget) return;
+    m_masterStopped = false;
+    m_userStoppedTexClock = false;
+    m_userStoppedBgClock = false;
+    m_userStoppedGeomClock = false;
+    m_userStoppedCameraMotion = false;
+    m_userStoppedMeshTexClock = false;
+    m_userStoppedBorderTexClock = false;
+    applyAnimationState(hasTimeVariable(equationModuleCode()));
+    if (isGeodesicRoutingActive()) updateGeodesicMesh(/*useAppliedLimits=*/true);
+    applyStartSideEffects();
+    updateMasterButtonState();
+}
+
 void MainWindow::performEquationsStop()
 {
     // Stop del dock Equations: ferma SOLO l'orologio della geometria
@@ -137,7 +158,9 @@ void MainWindow::applyStartSideEffects()
     // Non riaccendere il suono se l'utente l'ha fermato esplicitamente: un commit
     // di equazione/texture (Enter ad animazione attiva) arriva qui via onStartClicked
     // e altrimenti lo farebbe ripartire come un master Start.
-    if (m_audioController && !m_audioController->isPlaying() && !m_userStoppedSound) {
+    // (Durante il REC no: la colonna sonora si decide all'avvio, vedi
+    // masterStartWhileRecording.)
+    if (m_audioController && !m_isRecording && !m_audioController->isPlaying() && !m_userStoppedSound) {
         const QString codeToAnalyze = sceneAudioSource();
         if (!codeToAnalyze.trimmed().isEmpty()) {
             m_audioController->playFromScript(codeToAnalyze);
@@ -156,19 +179,29 @@ void MainWindow::onStartClicked()
     QObject *from = sender();
     if (from == ui->btnRunParametric || from == ui->btnImplicit)
         runScene(RunOrigin::DockRun, static_cast<QPushButton *>(from));
-    else if (from && from == m_btnStart)
+    else if (from && from == m_btnStart) {
+        // DURANTE IL REC (scelta dell'utente, 2026-12-16) il master comanda i
+        // moti senza il Run, che ricompilerebbe e azzererebbe gli orologi a
+        // meta' video: STOP ferma tutto, START fa ripartire i moti da dove sono.
+        // Il loop legge lo stato a ogni fotogramma: entra nel video.
+        if (m_isRecording) {
+            if (m_btnStart->text().toUpper() == "START") masterStartWhileRecording();
+            else performMasterStop();
+            return;
+        }
         runScene(RunOrigin::MasterButton);
+    }
     else
         runScene(RunOrigin::Program);
 }
 
 void MainWindow::runScene(RunOrigin origin, QPushButton *dockBtn)
 {
-    // Il master button (START/STOP globale, mai disabilitato) e i Run dei
-    // dock restano INERTI durante il REC: rilanciano equazioni e clock di
+    // I Run restano INERTI durante il REC: rilanciano equazioni e clock di
     // TUTTI i moduli, uno stravolgimento che il loop non deve subire. I
-    // singoli moti restano invece comandabili al volo dai loro tasti
-    // (GO/Departure/Reset), che il loop legge a ogni frame.
+    // singoli moti restano comandabili al volo dai loro tasti (GO/Departure),
+    // e il master li comanda senza Run (onStartClicked,
+    // masterStartWhileRecording), che il loop legge a ogni frame.
     if (m_isRecording) return;
 
     // ESITO DEL RUN. Non basta guardare gli errori di COMPILAZIONE: un'equazione
