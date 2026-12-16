@@ -77,11 +77,6 @@ struct SurfaceObject
     int raySteps = 100;
     float surfaceScale = 2.0f;
     bool isCustomMesh = false;
-    // UNA SUPERFICIE DI S3 IN UNA SCENA S3 (cartella S3 della Library, il vec4
-    // sulla 3-sfera): il punto e' gia' di S3, e la scena non lo porta dentro con
-    // la mappa esponenziale (GLWidget::sphericalNativeObject, surface.vert
-    // S3_NATIVE). Lo decide MainWindow::refreshSphericalNativeObjects.
-    bool sphericalNative = false;
 
     // DOMINIO DI RIFERIMENTO delle coordinate texture della mesh geodetica.
     // Le texCoord sono la frazione di QUESTO dominio, non dell'intervallo

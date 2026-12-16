@@ -411,33 +411,6 @@ void sphericalLocal(vec3 p, out vec3 w, out float r) {
     r = length(v);
     w = (r > 1.0e-6) ? v / r : vec3(0.0, 0.0, 1.0);
 }
-#ifdef S3_NATIVE
-// UNA SUPERFICIE DI S3 (GLWidget::sphericalNativeObject: cartella S3 della
-// Library, il vec4 della formula sulla 3-sfera). Il punto e' gia' di S3: la
-// sua direzione da (0,0,0,0) dice dove, la lunghezza non conta (nel preset da
-// solo e' lo zoom). Non va portato in S3 dalla mappa esponenziale, che lo
-// sposterebbe una seconda volta. Lo si scrive invece nella carta logaritmica
-// dell'oggetto (il vettore dal suo centro (0,0,0,1), lungo r = la distanza),
-// diviso per la scala di u_mMatrix: sphericalLocal ne rifa' esattamente r e la
-// direzione, ruotata dalla rotazione dell'oggetto (un'isometria che tiene
-// fermo il centro), e sphericalPoint rida' il punto di partenza, esatto, per
-// ogni via della mesh (superficie, normale, bordo, tubi, wireframe). La Scale
-// quindi non cambia la grandezza: in S3 non e' un'isometria. Le rotazioni 4D
-// (rotate4D) vengono prima: sono isometrie di S3. Limite della carta:
-// nell'antipodo del centro (r = pi) la direzione non e' definita, e li' le
-// differenze finite della normale saltano (il toro di Clifford sta fra pi/4
-// e 3 pi/4).
-vec3 sphericalNativeChart(vec4 p) {
-    float len = length(p);
-    if (len < 1.0e-12) return vec3(0.0);
-    vec4 q = p / len;
-    float sxyz = length(q.xyz);
-    float r = atan(sxyz, q.w);
-    vec3 dir = (sxyz > 1.0e-9) ? q.xyz / sxyz : vec3(0.0, 0.0, 1.0);
-    float scale = max(length(vec3(ubuf.u_mMatrix[0])), 1.0e-6);
-    return dir * (r / scale);
-}
-#endif
 vec4 sphericalPoint(vec3 p) {
     vec3 w;
     float r;
@@ -620,9 +593,6 @@ vec4 sceneClip(vec3 p) {
 // raggi a 4). In S3 vale lo stesso (la profondita' di sphericalClip); i suoi
 // oggetti non hanno P (w4 = 0), e allora non sposta niente.
 vec4 curvedDepthTieBreak(vec4 clip, float w4) {
-#ifdef S3_NATIVE
-    w4 = 0.0;   // la w di una superficie di S3 e' una coordinata dello spazio, non la quarta di R4
-#endif
     clip.z -= clamp(w4, -1.0, 1.0) * 0.0005 * (clip.w - clip.z);
     return clip;
 }
@@ -726,9 +696,6 @@ float stereoBeyondCap(vec4 p) {
 
 // --- PROIEZIONE 4D -> 3D CON OSSERVATORE ---
 vec3 project4D(vec4 p) {
-#ifdef S3_NATIVE
-    return sphericalNativeChart(p);
-#endif
     if (ubuf.u_projMode == 0) {
         return p.xyz;
     }
@@ -969,9 +936,6 @@ vec3 calculateFinalNormal(float u, float v) {
 // deve cadere esattamente sui lati della superficie disegnata (due copie
 // potrebbero divergere, come gia' visto per la stereografica).
 vec3 projectToScene(vec4 pRot) {
-#ifdef S3_NATIVE
-    return sphericalNativeChart(pRot);
-#endif
     if (ubuf.u_projMode == 0) return pRot.xyz;
     // --- STEREOGRAFICA SU IPERSFERA (S^3) ---
     if (ubuf.u_projMode == 2) return stereoS3(pRot);
@@ -1811,11 +1775,7 @@ void main() {
     v_normal = sceneViewNormal(finalPos3D, finalNormal3D);
     v_texCoord = vec2(texCoord.x, 1.0 - texCoord.y);
     v_objPos = finalPos3D;
-#ifndef S3_NATIVE
-    // (Una superficie di S3 nella scena S3 non passa dalla stereografica del
-    // preset: la sua w e' una coordinata dello spazio, e il tetto non c'e'.)
     if (ubuf.u_projMode == 2) v_stereoChord = vec2(stereoBeyondCap(pRot), length(finalPos3D));
-#endif
     v_objNormal = finalNormal3D;
 
     vec4 pos = sceneClip(finalPos3D);
