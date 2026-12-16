@@ -1787,7 +1787,7 @@ private:
     // I COMANDI DURANTE IL REC (scelta dell'utente, 2026-12-16): la chiama il
     // recorder all'avvio e alla fine, a m_isRecording gia' scritto. I dock
     // (lockDocksForRecording); spenti col perche' nel tooltip NEW, RESET,
-    // Projection, DRIVE e lo spazio della scena (svuotano, saltano o
+    // Projection, DRIVE, Scene e lo spazio della scena (svuotano, saltano o
     // ricostruiscono a meta' video; la cattura e' decisa all'avvio; in volo i
     // comandi non si leggono); il master comanda i moti senza Run
     // (masterStartWhileRecording); la Library non carica (refusedWhileRecording).

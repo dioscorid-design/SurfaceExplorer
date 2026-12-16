@@ -602,7 +602,6 @@ void MainWindow::setSceneSpace(SceneSpace space)
             .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic")));
     }
     refreshFogControls();
-    updateProjectionButtonText();   // il tooltip delle tre viste di S3
     // Il pannello del reticolo dello spazio nuovo: nascosto fuori dalle scene
     // e nel 4D, il suo reticolo in 3D, H3 e S3.
     refreshLatticeControls();
@@ -623,6 +622,10 @@ void MainWindow::setSceneSpace(SceneSpace space)
     // In una scena 3D (e in H3 e S3, che sono spazi 3D) gli oggetti
     // parametrici sono rigidi (GLWidget::rigidObject).
     if (ui->glWidget) ui->glWidget->setScene3D(space == SceneSpace::Space3D || curved(space));
+    // Il testo e il tooltip di Projection: le tre viste di H3 e di S3, il Panorama
+    // in R3 (GLWidget::panoramaContext guarda setScene3D, quindi dopo: prima la
+    // scena R3 appena avviata restava senza tooltip).
+    updateProjectionButtonText();
     refreshSceneSlot();
     applySceneEnvironmentGating();
     // I moti 4D dell'ambiente dipendono dallo spazio (environment4DUsable): da
@@ -2039,6 +2042,7 @@ void MainWindow::setupObjectsDock()
         duplicateSceneObject(ui->glWidget->selectedObject());
     });
     connect(m_btnObjectRemove, &QPushButton::clicked, this, [this]() {
+        if (refusedWhileRecording()) return;   // durante il REC la scena non cambia
         const int k = ui->glWidget->selectedObject();
         if (ui->glWidget->objectFixed(k)) return;   // il tasto e' spento: un fisso non si toglie
         removeSceneObject(k);
@@ -2932,6 +2936,7 @@ void MainWindow::showObjectSelectorMenu()
 
 void MainWindow::duplicateSceneObject(int index)
 {
+    if (refusedWhileRecording()) return;   // durante il REC la scena non cambia
     GLWidget *gl = ui->glWidget;
     if (index <= 0 || index >= gl->objectCount()) return;
     selectSceneObject(index);
@@ -2976,6 +2981,7 @@ QString MainWindow::emptyObjectRefusal(EmptyObjectKind kind) const
 void MainWindow::showAddObjectMenu()
 {
     if (!m_btnObjectAdd || !sceneStarted()) return;
+    if (refusedWhileRecording()) return;   // durante il REC la scena non cambia
     QMenu menu(this);
     menu.setToolTipsVisible(true);
     const auto add = [&](const QString &text, EmptyObjectKind kind) {

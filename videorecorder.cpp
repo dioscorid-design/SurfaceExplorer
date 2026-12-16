@@ -831,7 +831,6 @@ void VideoRecorder::toggleRecord()
     // 3. PREPARAZIONE REGISTRAZIONE
     // ==============================================================
     m_mainWindow->m_isRecording = true;
-    m_mainWindow->enterRecordingUi(true);   // dock, tasti della barra e Library durante il REC
     // Durante il REC il mouse non modella la traiettoria dei path: RESET spento.
     m_mainWindow->refreshPathReshapeButtons();
     // Sopprime il watchdog di performance durante l'export (rendering frame-by-frame
@@ -913,6 +912,11 @@ void VideoRecorder::toggleRecord()
         // sommati dallo shader -> video ripartito da zero e a velocita' doppia.
         m_mainWindow->ui->glWidget->setClocksDrivenByRecorder(true);
     }
+
+    // Dock, tasti della barra e Library durante il REC (MainWindow::enterRecordingUi),
+    // a moti gia' ripartiti: il master li legge, e prima li trovava fermi per i
+    // dialoghi (diceva START con tutto in moto).
+    m_mainWindow->enterRecordingUi(true);
 
     // Feedback visivo
     m_mainWindow->m_btnRec->setText("STOP");

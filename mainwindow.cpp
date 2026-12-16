@@ -1803,7 +1803,7 @@ void MainWindow::enterRecordingUi(bool on)
 {
     lockDocksForRecording(on);
     static const QString kWhy = QStringLiteral("Not while a video is being recorded: stop the recording first.");
-    for (QWidget *w : std::initializer_list<QWidget*>{ m_btnNew, m_btnResetView, m_btnSceneSpace, m_btnDrive }) {
+    for (QWidget *w : std::initializer_list<QWidget*>{ m_btnNew, m_btnResetView, m_btnScene, m_btnSceneSpace, m_btnDrive }) {
         if (!w) continue;
         if (on) {
             m_recSavedTooltips.insert(w, w->toolTip());

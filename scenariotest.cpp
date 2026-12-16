@@ -7484,6 +7484,84 @@ void ScenarioTest::runVideoFrameScenarios()
 #endif
     recordingDockChecks();
     recordingControlsChecks();
+    recordingRealCheck();
+}
+
+// UN REC VERO, dal tasto al file: il dialogo del video (durata, fps, la vista, motore
+// Native Resolution), il selettore del file (non nativo) puntato su m_outDir, poi il
+// loop del recorder. during() gira a ogni passata del timer mentre m_isRecording e'
+// acceso: il loop fa processEvents ogni 5 fotogrammi. Torna se ha registrato.
+// UN REC VERO su una superficie sola che gira (segnalato dall'utente, 2026-12-16): col
+// master su STOP prima, durante la registrazione resta STOP (il recorder ferma i moti
+// per i dialoghi e li riaccende: il master va letto dopo); Scene e NEW sono spenti.
+// Finito il REC si riaccendono, e il video c'e'.
+void ScenarioTest::recordingRealCheck()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
+    if (!gl->isAnimating()) {
+        gl->setSpinSpeed(0.5f);
+        m_mw->onStopClicked();
+    }
+    wait(300);
+    const QString before = m_mw->m_btnStart->text();
+    QString during;
+    bool sceneOff = false, newOff = false;
+    const bool recorded = recordRealVideo(1, 24, QStringLiteral("rec-real.mp4"), [&]() {
+        if (!during.isEmpty()) return;
+        during = m_mw->m_btnStart->text();
+        sceneOff = !m_mw->m_btnScene->isEnabled();
+        newOff = !m_mw->m_btnNew->isEnabled();
+    });
+    const bool backOn = m_mw->m_btnScene->isEnabled() && m_mw->m_btnNew->isEnabled();
+    check(recorded && before.toUpper() == QLatin1String("STOP") && during.toUpper() == QLatin1String("STOP") && sceneOff
+              && newOff && backOn,
+          QStringLiteral("REC vero (rec-real.mp4, %1): il master su %2 prima resta %3 durante; Scene (%4) e NEW (%5) spenti "
+                         "durante, accesi dopo (%6)")
+              .arg(recorded).arg(before, during).arg(sceneOff).arg(newOff).arg(backOn));
+}
+
+bool ScenarioTest::recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during)
+{
+    const QString file = m_outDir + QLatin1Char('/') + name;
+    QFile::remove(file);
+    bool dialogOk = false, fileChosen = false, sawRecording = false;
+    VideoRecorder::setTestDialogHandler([&](QDialog *d) {
+        const QList<QSpinBox *> spins = d->findChildren<QSpinBox *>();
+        const QList<QComboBox *> combos = d->findChildren<QComboBox *>();
+        if (spins.size() != 2 || combos.size() != 3) { d->reject(); return; }
+        spins[0]->setValue(seconds);
+        spins[1]->setValue(fps);
+        combos[0]->setCurrentIndex(0);   // la vista
+        combos[2]->setCurrentIndex(0);   // Native Resolution
+        dialogOk = true;
+        d->accept();
+    });
+    QTimer driver;
+    driver.setInterval(1);
+    QObject::connect(&driver, &QTimer::timeout, [&]() {
+        if (auto *fd = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+            m_leaveOpen = fd;
+            fd->setDirectory(m_outDir);
+            fd->selectFile(name);
+            QMetaObject::invokeMethod(fd, "accept");   // protetto in QFileDialog: come il tasto Save
+            m_leaveOpen = nullptr;
+            fileChosen = true;
+            return;
+        }
+        if (m_mw->m_isRecording) {
+            sawRecording = true;
+            if (during) during();
+        }
+    });
+    m_popupAnswer = QStringLiteral("Video");
+    driver.start();
+    m_mw->m_videoRecorder->toggleRecord();
+    driver.stop();
+    m_popupAnswer.clear();
+    VideoRecorder::setTestDialogHandler(nullptr);
+    for (int i = 0; i < 100 && !QFileInfo::exists(file); ++i) wait(100);
+    return dialogOk && fileChosen && sawRecording && QFileInfo::exists(file);
 }
 
 // I COMANDI DURANTE IL REC (scelta dell'utente, 2026-12-16), come li mette il
@@ -7503,9 +7581,9 @@ void ScenarioTest::recordingControlsChecks()
     wait(300);
     QList<QPushButton *> buttons = { m_mw->m_btnNew, m_mw->m_btnResetView, m_mw->m_btnProjection, m_mw->m_btnDrive };
     if (m_mw->m_btnSceneSpace->isVisible()) buttons << m_mw->m_btnSceneSpace;
-    // (Il tooltip di Projection: quello della vista di adesso. Nella scena R3 appena
-    // composta non c'e' ancora, lo mette il primo updateProjectionButtonText.)
-    m_mw->updateProjectionButtonText();
+    // La scena R3 appena composta ha gia' il tooltip di Projection (prima lo metteva
+    // solo il primo cambio di proiezione: setSceneSpace lo scriveva prima di setScene3D).
+    const bool freshTooltip = m_mw->m_btnProjection->toolTip().contains(QLatin1String("Panorama"));
     QStringList tipsBefore;
     for (QPushButton *b : buttons) tipsBefore << b->toolTip();
     const bool turning = gl->isObjectRotating(1) && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP");
@@ -7534,6 +7612,8 @@ void ScenarioTest::recordingControlsChecks()
     QStringList notBack;
     for (int i = 0; i < buttons.size(); ++i)
         if (!buttons[i]->isEnabled() || buttons[i]->toolTip() != tipsBefore[i]) notBack << buttons[i]->text();
+    check(freshTooltip, QStringLiteral("scena R3 appena composta: il tasto Projection ha il suo tooltip (\"%1\")")
+                            .arg(m_mw->m_btnProjection->toolTip().left(40)));
     check(turning && on.isEmpty() && stopped && restarted && noAdd && noLoad && notBack.isEmpty(),
           QStringLiteral("durante il REC: NEW, RESET, Projection, DRIVE e lo spazio spenti col perche' (accesi: %1); "
                          "il master STOP ferma il toro che gira (%2) e lo START lo fa ripartire senza Run (%3); Add to "
