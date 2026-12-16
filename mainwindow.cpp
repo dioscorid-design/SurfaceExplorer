@@ -1774,8 +1774,51 @@ void MainWindow::prepareDock(QDockWidget *dock)
     }
 }
 
+void MainWindow::lockDocksForRecording(bool on)
+{
+    if (on == m_docksLockedForRec) return;
+    m_docksLockedForRec = on;
+    if (on) {
+        m_recDockLimits.clear();
+        m_recDockWidth = 0;
+        for (QDockWidget *dock : dockPanels()) {
+            m_recDockLimits.insert(dock, { dock->minimumWidth(), dock->maximumWidth() });
+            dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
+            if (dock->isVisible() && !dock->isFloating()) m_recDockWidth = dock->width();
+        }
+        for (QDockWidget *dock : dockPanels())
+            if (dock->isVisible() && !dock->isFloating()) dock->setFixedWidth(m_recDockWidth);
+        return;
+    }
+    for (auto it = m_recDockLimits.cbegin(); it != m_recDockLimits.cend(); ++it) {
+        it.key()->setMinimumWidth(it->first);
+        it.key()->setMaximumWidth(it->second);
+        it.key()->setFeatures(QDockWidget::DockWidgetClosable);   // come lockDock all'avvio
+    }
+    m_recDockLimits.clear();
+    m_recDockWidth = 0;
+}
+
 void MainWindow::toggleDock(QDockWidget *dock, bool noDebounce)
 {
+    // Durante il REC solo il passaggio da un dock aperto a un altro, largo uguale
+    // (lockDocksForRecording).
+    if (m_docksLockedForRec) {
+        if (m_recDockWidth <= 0 || dock->isVisible()) return;
+        dock->setFixedWidth(m_recDockWidth);
+        // Senza DockWidgetClosable Qt rifiuta anche il close() del codice: lo si
+        // riaccende per il dock che esce, il tempo di chiuderlo.
+        for (QDockWidget *other : dockPanels()) {
+            if (other == dock || !other->isVisible()) continue;
+            other->setFeatures(QDockWidget::DockWidgetClosable);
+            other->close();
+            other->setFeatures(QDockWidget::NoDockWidgetFeatures);
+        }
+        addDockWidget(Qt::RightDockWidgetArea, dock);
+        dock->show();
+        dock->raise();
+        return;
+    }
 #if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
     if (!noDebounce) {
         static qint64 lastToggleTime = 0;

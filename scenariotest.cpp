@@ -7482,6 +7482,62 @@ void ScenarioTest::runVideoFrameScenarios()
         }
     }
 #endif
+    recordingDockChecks();
+}
+
+// I DOCK DURANTE IL REC (scelta dell'utente, 2026-12-16): la vista non si ridisegna,
+// e un dock chiuso lasciava sporca la sua striscia. Il blocco come lo mette il
+// recorder (lockDocksForRecording): il dock aperto non si chiude, ne' dal suo tasto
+// ne' da Docks, non si stacca ne' si allarga; un altro dock prende il suo posto,
+// largo uguale; la vista non cambia misura. Senza dock aperto non se ne apre nessuno.
+// Finito il REC tutto torna come prima.
+void ScenarioTest::recordingDockChecks()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    Ui::MainWindow *ui = m_mw->ui;
+    for (QDockWidget *d : m_mw->dockPanels()) d->close();
+    m_mw->toggleDock(ui->dock3D, true);
+    wait(400);
+    const QSize view = gl->size();
+    const int width = ui->dock3D->width();
+    m_mw->lockDocksForRecording(true);
+    m_mw->toggleDock(ui->dock3D, true);   // lo chiuderebbe
+    m_mw->onDocksButtonClicked();          // anche questo
+    wait(300);
+    const bool stays = ui->dock3D->isVisible() && gl->size() == view;
+    const bool fixed = ui->dock3D->features() == QDockWidget::NoDockWidgetFeatures
+                       && ui->dock3D->minimumWidth() == width && ui->dock3D->maximumWidth() == width;
+    ui->dock3D->close();   // la X del dock: senza DockWidgetClosable non chiude
+    wait(200);
+    const bool noClose = ui->dock3D->isVisible() && gl->size() == view;
+    m_mw->toggleDock(ui->dockRenders, true);
+    wait(400);
+    const bool swapped = ui->dockRenders->isVisible() && !ui->dock3D->isVisible()
+                         && ui->dockRenders->width() == width && gl->size() == view;
+    const QSize during = gl->size();
+    m_mw->lockDocksForRecording(false);
+    const bool free = ui->dockRenders->features() == QDockWidget::DockWidgetClosable;
+    m_mw->toggleDock(ui->dockRenders, true);
+    wait(400);
+    const bool closes = !ui->dockRenders->isVisible() && gl->width() > view.width();
+    check(stays && fixed && noClose && swapped && free && closes,
+          QStringLiteral("REC con un dock aperto: non si chiude dal suo tasto, da Docks ne' dalla sua X (%1), senza staccarsi ne' "
+                         "ridimensionarsi (%2); si passa a Renderer, largo uguale, e la vista resta %3x%4 (%5, %6x%7); "
+                         "finito il REC il dock e' di nuovo libero (%8) e si chiude (%9)")
+              .arg(stays && noClose).arg(fixed).arg(view.width()).arg(view.height()).arg(swapped).arg(during.width())
+              .arg(during.height()).arg(free).arg(closes));
+    // Senza dock aperto: nessuno si apre.
+    const QSize bare = gl->size();
+    m_mw->lockDocksForRecording(true);
+    m_mw->toggleDock(ui->dockSurfaces, true);
+    m_mw->onDocksButtonClicked();
+    wait(300);
+    bool none = true;
+    for (QDockWidget *d : m_mw->dockPanels()) none = none && !d->isVisible();
+    m_mw->lockDocksForRecording(false);
+    check(none && gl->size() == bare,
+          QStringLiteral("REC senza dock aperto: ne' Library ne' Docks ne aprono uno, la vista resta %1x%2")
+              .arg(bare.width()).arg(bare.height()));
 }
 
 void ScenarioTest::runImageCaptureScenarios()

@@ -1775,6 +1775,17 @@ private:
     // altri, o lo chiude se e' gia' aperto (noDebounce: il cambio di linguetta
     // del dock unico, dove un tocco rapido non e' un rimbalzo).
     void toggleDock(QDockWidget *dock, bool noDebounce = false);
+    // I DOCK DURANTE IL REC (scelta dell'utente, 2026-12-16). La vista non si
+    // ridisegna durante il REC (videorecorder.cpp, setUpdatesEnabled): un dock
+    // chiuso lasciava sporca la sua striscia, e col motore Screen la vista che
+    // cambia misura cambiava i fotogrammi. Il dock aperto all'avvio resta,
+    // largo uguale, senza chiudersi, staccarsi o ridimensionarsi; si passa a un
+    // altro (i comandi entrano nel video), che prende la sua larghezza. Senza
+    // dock aperto non se ne apre nessuno.
+    void lockDocksForRecording(bool on);
+    bool m_docksLockedForRec = false;
+    int m_recDockWidth = 0;   // la larghezza del dock aperto, 0 = nessuno
+    QHash<QDockWidget*, QPair<int, int>> m_recDockLimits;   // minimo e massimo di prima
     // Cio' che serve prima di aprire un dock: la Library chiede la cartella
     // della libreria se manca, Objects si riallinea alla scena.
     void prepareDock(QDockWidget *dock);
