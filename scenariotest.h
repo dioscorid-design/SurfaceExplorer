@@ -265,6 +265,7 @@ private:
     // nere (non stirata, non a meta' misura su Retina). Da sola: --scenario-only
     // video-frame.
     void runVideoFrameScenarios();
+    void recordingDockChecks();   // i dock durante il REC (lockDocksForRecording)
     // Lo scatto di un'immagine a risoluzione libera (ImageCapture): dimensioni dal
     // rapporto, riquadro guida, e che il riquadro dica la verita'. Da sola:
     // --scenario-only image-capture.

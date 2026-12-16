@@ -1470,6 +1470,8 @@ void MainWindow::setupStatusBar()
     };
 
     auto safeOpenDock = [this, closeAllDocks](QDockWidget* dock) {
+        // Durante il REC solo il passaggio da un dock aperto a un altro, largo uguale.
+        if (recordingDockSwitch(dock)) return;
 
 #if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
         static qint64 lastToggleTime = 0;
@@ -1590,6 +1592,55 @@ void MainWindow::setupStatusBar()
     // residuo. No-op su desktop.
     StatusBarScroller::install(ui->statusbar, btnEq,
                                { m_renderProgress, m_statusLabel });
+}
+
+QList<QDockWidget*> MainWindow::recordingDocks() const
+{
+    return { ui->dockEquations, ui->dockRenders, ui->dock3D, ui->dock4D, ui->dockScripts, ui->dockSurfaces };
+}
+
+void MainWindow::lockDocksForRecording(bool on)
+{
+    if (on == m_docksLockedForRec) return;
+    m_docksLockedForRec = on;
+    if (on) {
+        m_recDockLimits.clear();
+        m_recDockWidth = 0;
+        for (QDockWidget *dock : recordingDocks()) {
+            m_recDockLimits.insert(dock, { dock->minimumWidth(), dock->maximumWidth() });
+            dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
+            if (dock->isVisible() && !dock->isFloating()) m_recDockWidth = dock->width();
+        }
+        for (QDockWidget *dock : recordingDocks())
+            if (dock->isVisible() && !dock->isFloating()) dock->setFixedWidth(m_recDockWidth);
+        return;
+    }
+    for (auto it = m_recDockLimits.cbegin(); it != m_recDockLimits.cend(); ++it) {
+        it.key()->setMinimumWidth(it->first);
+        it.key()->setMaximumWidth(it->second);
+        it.key()->setFeatures(QDockWidget::DockWidgetClosable);   // come lockDock all'avvio
+    }
+    m_recDockLimits.clear();
+    m_recDockWidth = 0;
+}
+
+bool MainWindow::recordingDockSwitch(QDockWidget *dock)
+{
+    if (!m_docksLockedForRec) return false;
+    if (m_recDockWidth <= 0 || dock->isVisible()) return true;
+    dock->setFixedWidth(m_recDockWidth);
+    // Senza DockWidgetClosable Qt rifiuta anche il close() del codice: lo si
+    // riaccende per il dock che esce, il tempo di chiuderlo.
+    for (QDockWidget *other : recordingDocks()) {
+        if (other == dock || !other->isVisible()) continue;
+        other->setFeatures(QDockWidget::DockWidgetClosable);
+        other->close();
+        other->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    }
+    addDockWidget(Qt::RightDockWidgetArea, dock);
+    dock->show();
+    dock->raise();
+    return true;
 }
 
 // La vista a dock chiusi e' la vista di adesso piu' lo spazio che le tolgono i

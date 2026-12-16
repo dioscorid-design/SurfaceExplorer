@@ -1469,6 +1469,20 @@ private:
     // per la texture procedurale di sfondo): ricalcolate a ogni cambio di misura
     // della vista (GLWidget::viewResized).
     void updateFullViewAspect();
+    // I DOCK DURANTE IL REC (scelta dell'utente, 2026-12-16, come nella 2.0). La
+    // vista non si ridisegna durante il REC (videorecorder.cpp,
+    // setUpdatesEnabled): un dock chiuso lasciava sporca la sua striscia, e col
+    // motore Screen la vista che cambia misura cambiava i fotogrammi. Il dock
+    // aperto all'avvio resta, largo uguale, senza chiudersi, staccarsi o
+    // ridimensionarsi; si passa a un altro (i comandi entrano nel video), che
+    // prende la sua larghezza. Senza dock aperto non se ne apre nessuno.
+    void lockDocksForRecording(bool on);
+    // Il tasto di un dock durante il REC: true = gestito qui (lo scambio, o niente).
+    bool recordingDockSwitch(QDockWidget *dock);
+    QList<QDockWidget*> recordingDocks() const;
+    bool m_docksLockedForRec = false;
+    int m_recDockWidth = 0;   // la larghezza del dock aperto, 0 = nessuno
+    QHash<QDockWidget*, QPair<int, int>> m_recDockLimits;   // minimo e massimo di prima
     void connectSidePanels();
     void connectNavButton(QPushButton *btn, int action);
     // Abilita/disabilita in blocco i tasti di spostamento dei dock 3D/4D e blocca i
