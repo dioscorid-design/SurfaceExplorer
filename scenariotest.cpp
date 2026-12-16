@@ -6947,6 +6947,79 @@ void ScenarioTest::runVideoFrameScenarios()
 #endif
     recordingDockChecks();
     recordingControlsChecks();
+    recordingRealCheck();
+}
+
+// UN REC VERO su una superficie che gira (segnalato dall'utente, 2026-12-16, come nella
+// 2.0): col master su STOP prima, durante la registrazione resta STOP (il recorder ferma
+// i moti per i dialoghi e li riaccende: il master va letto dopo); NEW e' spento. Finito
+// il REC si riaccende, e il video c'e'.
+void ScenarioTest::recordingRealCheck()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
+    if (!gl->isAnimating()) {
+        gl->setSpinSpeed(0.5f);
+        m_mw->onStopClicked();
+    }
+    wait(300);
+    const QString before = m_mw->m_btnStart->text();
+    QString during;
+    bool newOff = false;
+    const bool recorded = recordRealVideo(1, 24, QStringLiteral("rec-real.mp4"), [&]() {
+        if (!during.isEmpty()) return;
+        during = m_mw->m_btnStart->text();
+        newOff = !m_mw->m_btnNew->isEnabled();
+    });
+    const bool backOn = m_mw->m_btnNew->isEnabled();
+    check(recorded && before.toUpper() == QLatin1String("STOP") && during.toUpper() == QLatin1String("STOP") && newOff
+              && backOn,
+          QStringLiteral("REC vero (rec-real.mp4, %1): il master su %2 prima resta %3 durante; NEW spento durante (%4), "
+                         "acceso dopo (%5)")
+              .arg(recorded).arg(before, during).arg(newOff).arg(backOn));
+}
+
+bool ScenarioTest::recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during)
+{
+    const QString file = m_outDir + QLatin1Char('/') + name;
+    QFile::remove(file);
+    bool dialogOk = false, fileChosen = false, sawRecording = false;
+    VideoRecorder::setTestDialogHandler([&](QDialog *d) {
+        const QList<QSpinBox *> spins = d->findChildren<QSpinBox *>();
+        const QList<QComboBox *> combos = d->findChildren<QComboBox *>();
+        if (spins.size() != 2 || combos.size() != 3) { d->reject(); return; }
+        spins[0]->setValue(seconds);
+        spins[1]->setValue(fps);
+        combos[0]->setCurrentIndex(0);   // la vista
+        combos[2]->setCurrentIndex(0);   // Native Resolution
+        dialogOk = true;
+        d->accept();
+    });
+    QTimer driver;
+    driver.setInterval(1);
+    QObject::connect(&driver, &QTimer::timeout, [&]() {
+        if (auto *fd = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+            m_leaveOpen = fd;
+            fd->setDirectory(m_outDir);
+            fd->selectFile(name);
+            QMetaObject::invokeMethod(fd, "accept");   // protetto in QFileDialog: come il tasto Save
+            m_leaveOpen = nullptr;
+            fileChosen = true;
+            return;
+        }
+        if (m_mw->m_isRecording) {
+            sawRecording = true;
+            if (during) during();
+        }
+    });
+    m_popupAnswer = QStringLiteral("Video");
+    driver.start();
+    m_mw->m_videoRecorder->toggleRecord();
+    driver.stop();
+    m_popupAnswer.clear();
+    VideoRecorder::setTestDialogHandler(nullptr);
+    for (int i = 0; i < 100 && !QFileInfo::exists(file); ++i) wait(100);
+    return dialogOk && fileChosen && sawRecording && QFileInfo::exists(file);
 }
 
 // I COMANDI DURANTE IL REC (scelta dell'utente, 2026-12-16, come nella 2.0), come li
