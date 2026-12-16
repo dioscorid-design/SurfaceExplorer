@@ -15161,6 +15161,23 @@ void ScenarioTest::runSceneS3Scenarios()
             }
         }
     }
+    // LE SHAPES DI S3 RESTANO FUORI (decisione dell'utente, 2026-12-16, dopo il
+    // prototipo del 15): disegnate sulla 3-sfera hanno la grandezza dello spazio, e
+    // nella scena S3 entrano solo superfici di R3, come in H3.
+    {
+        const QString cliffordPath = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/S3/Clifford's Torus.json"));
+        newScene();
+        m_mw->startScene(Space::SpaceS3);
+        wait(300);
+        const int before = gl->objectCount();
+        m_lastPopup.clear();
+        if (!cliffordPath.isEmpty()) m_mw->addShapeToScene(cliffordPath);
+        wait(400);
+        check(!cliffordPath.isEmpty() && gl->sphericalSpace() && gl->objectCount() == before
+                  && m_lastPopup.contains(QLatin1String("S3 geometry")),
+              QStringLiteral("scena S3: Clifford's Torus (Equations/S3) e' rifiutato (oggetti %1, popup: %2)")
+                  .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
+    }
     newScene();
 }
 
