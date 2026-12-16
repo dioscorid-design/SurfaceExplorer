@@ -7483,6 +7483,64 @@ void ScenarioTest::runVideoFrameScenarios()
     }
 #endif
     recordingDockChecks();
+    recordingControlsChecks();
+}
+
+// I COMANDI DURANTE IL REC (scelta dell'utente, 2026-12-16), come li mette il
+// recorder (m_isRecording, enterRecordingUi): NEW, RESET, Projection, DRIVE e lo
+// spazio spenti col perche' nel tooltip; il master STOP ferma l'oggetto che gira e
+// lo START lo fa ripartire, senza Run; Add to Scene e la Library rifiutati con un
+// avviso, la scena com'era. Finito il REC tutto torna com'era.
+void ScenarioTest::recordingControlsChecks()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json") })) return;
+    m_mw->selectSceneObject(1);
+    if (!gl->isObjectRotating(1)) {
+        gl->setSpinSpeed(0.5f);
+        m_mw->onStopClicked();
+    }
+    wait(300);
+    QList<QPushButton *> buttons = { m_mw->m_btnNew, m_mw->m_btnResetView, m_mw->m_btnProjection, m_mw->m_btnDrive };
+    if (m_mw->m_btnSceneSpace->isVisible()) buttons << m_mw->m_btnSceneSpace;
+    // (Il tooltip di Projection: quello della vista di adesso. Nella scena R3 appena
+    // composta non c'e' ancora, lo mette il primo updateProjectionButtonText.)
+    m_mw->updateProjectionButtonText();
+    QStringList tipsBefore;
+    for (QPushButton *b : buttons) tipsBefore << b->toolTip();
+    const bool turning = gl->isObjectRotating(1) && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP");
+    m_mw->m_isRecording = true;
+    m_mw->enterRecordingUi(true);
+    QStringList on;
+    for (QPushButton *b : buttons)
+        if (b->isEnabled() || !b->toolTip().contains(QLatin1String("record"))) on << b->text();
+    m_mw->m_btnStart->click();
+    wait(200);
+    const bool stopped = !gl->isObjectRotating(1) && m_mw->m_btnStart->text().toUpper() == QLatin1String("START");
+    m_mw->m_btnStart->click();
+    wait(200);
+    const bool restarted = gl->isObjectRotating(1) && m_mw->m_btnStart->text().toUpper() == QLatin1String("STOP");
+    const int objects = gl->objectCount();
+    m_lastPopup.clear();
+    m_mw->addShapeToScene(shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json")));
+    wait(300);
+    const bool noAdd = gl->objectCount() == objects && m_lastPopup.contains(QLatin1String("being recorded"));
+    m_lastPopup.clear();
+    selectTexture(QStringLiteral("Volumes/Nebula.json"));
+    const bool noLoad = m_lastPopup.contains(QLatin1String("being recorded")) && !gl->m_objects[1]->volume.enabled
+                        && !m_mw->m_scene.volume.enabled;
+    m_mw->m_isRecording = false;
+    m_mw->enterRecordingUi(false);
+    QStringList notBack;
+    for (int i = 0; i < buttons.size(); ++i)
+        if (!buttons[i]->isEnabled() || buttons[i]->toolTip() != tipsBefore[i]) notBack << buttons[i]->text();
+    check(turning && on.isEmpty() && stopped && restarted && noAdd && noLoad && notBack.isEmpty(),
+          QStringLiteral("durante il REC: NEW, RESET, Projection, DRIVE e lo spazio spenti col perche' (accesi: %1); "
+                         "il master STOP ferma il toro che gira (%2) e lo START lo fa ripartire senza Run (%3); Add to "
+                         "Scene (%4) e la Library (%5) rifiutati con un avviso; finito il REC i tasti tornano come "
+                         "prima (diversi: %6)")
+              .arg(on.isEmpty() ? QStringLiteral("nessuno") : on.join(QStringLiteral(", "))).arg(stopped).arg(restarted)
+              .arg(noAdd).arg(noLoad).arg(notBack.isEmpty() ? QStringLiteral("nessuno") : notBack.join(QStringLiteral(", "))));
 }
 
 // I DOCK DURANTE IL REC (scelta dell'utente, 2026-12-16): la vista non si ridisegna,

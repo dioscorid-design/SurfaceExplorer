@@ -30,6 +30,13 @@ void InputValidator::showSceneNotice(QWidget* parent, const QString& reason, con
     notify(parent, QMessageBox::Information, "Scene", reason + "\n\n" + way);
 }
 
+void InputValidator::showRecordingNotice(QWidget* parent)
+{
+    notify(parent, QMessageBox::Information, "Recording",
+           "A video is being recorded: nothing can be loaded or added until it ends.\n\n"
+           "Stop the recording first, with the STOP button next to the progress bar.");
+}
+
 // Warning: e' un Run fallito (errorCount), e a schermo resta l'applicato.
 void InputValidator::showSceneObjectPError(QWidget* parent, const QString &scene, bool fromScript)
 {

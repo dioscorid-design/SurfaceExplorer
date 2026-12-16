@@ -602,6 +602,8 @@ void MainWindow::onExampleItemClicked(QTreeWidgetItem *item, int column)
     // ramo textures/ anziche' sulla radice dell'albero. Stessa cosa per i
     // suoni, in onSoundItemClicked (albero servito da un altro slot).
     QTreeWidget *src = qobject_cast<QTreeWidget*>(sender());
+    // Durante il REC la Library si sfoglia ma non carica (le cartelle si aprono).
+    if (item && item->childCount() == 0 && refusedWhileRecording()) return;
     if (!confirmLibraryClick(src, item)) return;
 
     // Solo per le FOGLIE: il clic su una cartella apre o chiude il ramo e non
@@ -1182,6 +1184,7 @@ void MainWindow::onSoundItemClicked(QTreeWidgetItem *item, int column)
     }
 #endif
 
+    if (item->childCount() == 0 && refusedWhileRecording()) return;   // durante il REC non carica
     QVariant vSound = item->data(0, LibraryManager::itemRole(LibraryType::Sound));
     if (!vSound.isValid()) return;
 

@@ -295,6 +295,7 @@ private:
     // video-frame.
     void runVideoFrameScenarios();
     void recordingDockChecks();   // i dock durante il REC (lockDocksForRecording)
+    void recordingControlsChecks();   // i tasti della barra, il master e la Library durante il REC
     // Lo scatto di un'immagine a risoluzione libera (ImageCapture): dimensioni dal
     // rapporto, riquadro guida, e che il riquadro dica la verita' (un'immagine piu'
     // larga della vista mostra il soggetto alla stessa frazione di larghezza: il

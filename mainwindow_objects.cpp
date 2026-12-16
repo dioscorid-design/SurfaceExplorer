@@ -1087,6 +1087,7 @@ float MainWindow::sceneFitScale(const LibraryItem &shape) const
 // schermo, nell'origine. La posizione si regola dal dock Objects.
 void MainWindow::addShapeToScene(const QString &shapePath)
 {
+    if (refusedWhileRecording()) return;   // durante il REC la scena non cambia
     if (driveRefusesSelection(-1)) return;   // l'oggetto nuovo sarebbe selezionato
     const LibraryItem *d = m_libraryManager.getSurfaceByPath(shapePath);
     if (!d || d->name.isEmpty()) return;

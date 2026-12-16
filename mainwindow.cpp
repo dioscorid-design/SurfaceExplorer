@@ -1799,6 +1799,31 @@ void MainWindow::lockDocksForRecording(bool on)
     m_recDockWidth = 0;
 }
 
+void MainWindow::enterRecordingUi(bool on)
+{
+    lockDocksForRecording(on);
+    static const QString kWhy = QStringLiteral("Not while a video is being recorded: stop the recording first.");
+    for (QWidget *w : std::initializer_list<QWidget*>{ m_btnNew, m_btnResetView, m_btnSceneSpace, m_btnDrive }) {
+        if (!w) continue;
+        if (on) {
+            m_recSavedTooltips.insert(w, w->toolTip());
+            w->setToolTip(kWhy);
+        } else if (m_recSavedTooltips.contains(w)) {
+            w->setToolTip(m_recSavedTooltips.take(w));
+        }
+        w->setEnabled(!on);
+    }
+    refreshDriveButton();   // DRIVE e Projection (refreshProjectionForDrive) guardano m_isRecording
+    updateMasterButtonState();
+}
+
+bool MainWindow::refusedWhileRecording()
+{
+    if (!m_isRecording) return false;
+    InputValidator::showRecordingNotice(this);
+    return true;
+}
+
 void MainWindow::toggleDock(QDockWidget *dock, bool noDebounce)
 {
     // Durante il REC solo il passaggio da un dock aperto a un altro, largo uguale

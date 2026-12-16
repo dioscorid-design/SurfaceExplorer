@@ -38,6 +38,8 @@ public:
     static void showEmptySceneNotice(QWidget* parent, const QString& nothingTo);
     // Un ambiente che non sta nella scena 3D o 4D: perche' e come uscirne.
     static void showSceneNotice(QWidget* parent, const QString& reason, const QString& way);
+    // Un caricamento dalla Library durante il REC (MainWindow::refusedWhileRecording).
+    static void showRecordingNotice(QWidget* parent);
     // Il Run darebbe la P a un oggetto di una scena 3D o H3
     // (MainWindow::refuseSceneObjectP): dal campo P o dallo script.
     // `scene`: l'inizio della frase, "This scene is 3D" o lo spazio curvo.

@@ -318,7 +318,8 @@ void MainWindow::releaseDriveCamera()
 
 bool MainWindow::driveLocksProjection() const
 {
-    return driveRunning() && ui->glWidget && ui->glWidget->curvedSpace();
+    // E durante il REC (enterRecordingUi): la cattura e' decisa all'avvio.
+    return m_isRecording || (driveRunning() && ui->glWidget && ui->glWidget->curvedSpace());
 }
 
 void MainWindow::refreshProjectionForDrive()
@@ -329,7 +330,10 @@ void MainWindow::refreshProjectionForDrive()
     m_btnProjection->setEnabled(!locked);
     // Spento, il tooltip dice perche'; riacceso, torna quello della vista
     // (updateProjectionButtonText, che richiama qui: a tasto gia' acceso).
-    if (locked)
+    if (locked && m_isRecording)
+        m_btnProjection->setToolTip(QStringLiteral(
+            "Not while a video is being recorded: the capture is set when the recording starts."));
+    else if (locked)
         m_btnProjection->setToolTip(QStringLiteral(
             "While DRIVE flies in a hyperbolic or spherical scene the view stays Perspective, from the camera: the "
             "views from outside show a model of the space, where the camera cannot be seen. Stop DRIVE to change it."));
@@ -344,8 +348,9 @@ void MainWindow::refreshDriveButton()
     const bool on = driveRunning();
     m_btnDrive->setText(on ? QStringLiteral("STOP DRIVE") : QStringLiteral("DRIVE"));
     // Solo in una scena, non in vista 2D (driveAvailable). In volo resta
-    // acceso: fermarla si puo' sempre.
-    m_btnDrive->setEnabled(on || driveAvailable());
+    // acceso: fermarla si puo' sempre. Non durante il REC (enterRecordingUi):
+    // li' i comandi di volo non si leggono, il REC rifa' il volo registrato.
+    m_btnDrive->setEnabled(!m_isRecording && (on || driveAvailable()));
 }
 
 void MainWindow::refreshDriveHud()
