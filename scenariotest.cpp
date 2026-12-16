@@ -6998,13 +6998,26 @@ bool ScenarioTest::recordRealVideo(int seconds, int fps, const QString &name, co
     QTimer driver;
     driver.setInterval(1);
     QObject::connect(&driver, &QTimer::timeout, [&]() {
-        if (auto *fd = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+        QWidget *modal = QApplication::activeModalWidget();
+        // La domanda di sovrascrittura del selettore (un file rimasto con quel nome):
+        // si', una volta. Prima il selettore veniva riconfermato a raffica.
+        if (auto *mb = qobject_cast<QMessageBox *>(modal); mb && fileChosen && !m_mw->m_isRecording) {
+            if (QAbstractButton *yes = mb->button(QMessageBox::Yes)) {
+                m_leaveOpen = mb;
+                yes->click();
+                m_leaveOpen = nullptr;
+            }
+            return;
+        }
+        if (auto *fd = qobject_cast<QFileDialog *>(modal); fd && !fileChosen) {
             m_leaveOpen = fd;
             fd->setDirectory(m_outDir);
-            fd->selectFile(name);
+            // Il nome nel suo campo: selectFile lasciava "NewVideo.mp4".
+            if (auto *edit = fd->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) edit->setText(name);
+            else fd->selectFile(name);
+            fileChosen = true;
             QMetaObject::invokeMethod(fd, "accept");   // protetto in QFileDialog: come il tasto Save
             m_leaveOpen = nullptr;
-            fileChosen = true;
             return;
         }
         if (m_mw->m_isRecording) {
