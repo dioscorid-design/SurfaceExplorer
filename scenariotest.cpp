@@ -7485,12 +7485,71 @@ void ScenarioTest::runVideoFrameScenarios()
     recordingDockChecks();
     recordingControlsChecks();
     recordingRealCheck();
+    recordingSelectionCheck();
 }
 
 // UN REC VERO, dal tasto al file: il dialogo del video (durata, fps, la vista, motore
 // Native Resolution), il selettore del file (non nativo) puntato su m_outDir, poi il
 // loop del recorder. during() gira a ogni passata del timer mentre m_isRecording e'
 // acceso: il loop fa processEvents ogni 5 fotogrammi. Torna se ha registrato.
+// CAMBIARE OGGETTO DURANTE IL REC dal selettore della barra di stato (segnalato
+// dall'utente, 2026-12-16: nel video un fermo di 8,75 s; non piu' riprodotto). Il
+// menu aperto sospende il loop (nessun fotogramma), la scelta seleziona e il loop
+// riparte: il toro che gira continua a girare fra un cambio e l'altro, e il master
+// resta STOP. Due oggetti, il secondo fermo; ambiente, poi il fermo, poi il toro.
+void ScenarioTest::recordingSelectionCheck()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"),
+                             QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json") })) return;
+    m_mw->selectSceneObjectFromUi(2);
+    if (gl->isObjectRotating(2)) m_mw->onStopClicked();
+    m_mw->selectSceneObjectFromUi(1);
+    // La precessione: lo spin gira il toro attorno al suo asse, e nel video non si vede.
+    gl->setSpinSpeed(0.0f);
+    gl->setNutationSpeed(0.0f);
+    gl->setPrecessionSpeed(2.0f);
+    if (!gl->isObjectRotating(1)) m_mw->onStopClicked();
+    m_mw->selectSceneObjectFromUi(0);
+    wait(300);
+    // Il selettore: il menu, poi la voce k.
+    const auto pick = [&](int k) {
+        QTimer::singleShot(300, this, [k]() {
+            if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                const QList<QAction *> acts = menu->actions();
+                if (k < acts.size()) acts[k]->trigger();
+                menu->close();
+            }
+        });
+        m_mw->m_btnObjectSelector->click();
+    };
+    QList<float> angles;
+    QStringList masters, selected;
+    int step = 0;
+    bool busy = false;
+    const auto note = [&]() {
+        angles << gl->m_objects[1]->rotationQuat.scalar();
+        masters << m_mw->m_btnStart->text();
+        selected << QString::number(gl->selectedObject());
+    };
+    const bool recorded = recordRealVideo(3, 24, QStringLiteral("rec-selection.mp4"), [&]() {
+        if (busy) return;
+        busy = true;
+        ++step;
+        if (step == 2 || step == 5 || step == 7 || step == 10 || step == 12) note();
+        if (step == 3) pick(2);
+        if (step == 8) pick(1);
+        busy = false;
+    }, 1, 1);
+    bool turning = angles.size() == 5;
+    for (int i = 1; i < angles.size(); ++i) turning = turning && std::abs(angles[i] - angles[i - 1]) > 1e-4f;
+    const bool masterStop = masters.size() == 5 && masters.filter(QStringLiteral("STOP"), Qt::CaseInsensitive).size() == 5;
+    check(recorded && turning && masterStop && selected.join(QString()) == QLatin1String("02211"),
+          QStringLiteral("REC vero (Screen Upscale 1080p), oggetto cambiato dal selettore: il toro gira fra un cambio e "
+                         "l'altro (%1), il master resta %2, selezionati %3")
+              .arg(turning).arg(masters.join(QLatin1Char('/')), selected.join(QLatin1Char(' '))));
+}
+
 // UN REC VERO su una superficie sola che gira (segnalato dall'utente, 2026-12-16): col
 // master su STOP prima, durante la registrazione resta STOP (il recorder ferma i moti
 // per i dialoghi e li riaccende: il master va letto dopo); Scene e NEW sono spenti.
@@ -7521,7 +7580,8 @@ void ScenarioTest::recordingRealCheck()
               .arg(recorded).arg(before, during).arg(sceneOff).arg(newOff).arg(backOn));
 }
 
-bool ScenarioTest::recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during)
+bool ScenarioTest::recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during,
+                                   int resolution, int engine)
 {
     const QString file = m_outDir + QLatin1Char('/') + name;
     QFile::remove(file);
@@ -7532,21 +7592,34 @@ bool ScenarioTest::recordRealVideo(int seconds, int fps, const QString &name, co
         if (spins.size() != 2 || combos.size() != 3) { d->reject(); return; }
         spins[0]->setValue(seconds);
         spins[1]->setValue(fps);
-        combos[0]->setCurrentIndex(0);   // la vista
-        combos[2]->setCurrentIndex(0);   // Native Resolution
+        combos[0]->setCurrentIndex(resolution);   // 0 = la vista
+        combos[2]->setCurrentIndex(engine);       // 0 = Native Resolution, 1 = Screen Upscale
         dialogOk = true;
         d->accept();
     });
     QTimer driver;
     driver.setInterval(1);
     QObject::connect(&driver, &QTimer::timeout, [&]() {
-        if (auto *fd = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+        QWidget *modal = QApplication::activeModalWidget();
+        // La domanda di sovrascrittura del selettore (un file rimasto con quel nome):
+        // si', una volta. Prima il selettore veniva riconfermato a raffica.
+        if (auto *mb = qobject_cast<QMessageBox *>(modal); mb && fileChosen && !m_mw->m_isRecording) {
+            if (QAbstractButton *yes = mb->button(QMessageBox::Yes)) {
+                m_leaveOpen = mb;
+                yes->click();
+                m_leaveOpen = nullptr;
+            }
+            return;
+        }
+        if (auto *fd = qobject_cast<QFileDialog *>(modal); fd && !fileChosen) {
             m_leaveOpen = fd;
             fd->setDirectory(m_outDir);
-            fd->selectFile(name);
+            // Il nome nel suo campo: selectFile lasciava "NewVideo.mp4".
+            if (auto *edit = fd->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) edit->setText(name);
+            else fd->selectFile(name);
+            fileChosen = true;
             QMetaObject::invokeMethod(fd, "accept");   // protetto in QFileDialog: come il tasto Save
             m_leaveOpen = nullptr;
-            fileChosen = true;
             return;
         }
         if (m_mw->m_isRecording) {
