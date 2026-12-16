@@ -275,8 +275,8 @@ void MainWindow::stopDrive(bool resumeEnvironmentMotion)
     if (!driveRunning()) return;
     m_drive->stop();
     QSettings().setValue(QStringLiteral("drive/collisions"), m_drive->controls().collisions);
-    // Di nuovo fuori, nella vista da cui si era partiti, se la proiezione e'
-    // ancora quella messa all'accensione (una scelta fatta in volo resta).
+    // Di nuovo fuori, nella vista da cui si era partiti (in volo nelle scene
+    // curve la proiezione non cambia: driveLocksProjection).
     GLWidget *gl = ui->glWidget;
     if (m_driveLeftProjection >= 0 && gl && gl->curvedSpace() && gl->projectionMode == GLWidget::Perspective4D) {
         gl->setProjectionMode(m_driveLeftProjection);
@@ -316,8 +316,30 @@ void MainWindow::releaseDriveCamera()
     if (m_objectList && !m_objectList->isEnabled()) refreshObjectsUi();
 }
 
+bool MainWindow::driveLocksProjection() const
+{
+    return driveRunning() && ui->glWidget && ui->glWidget->curvedSpace();
+}
+
+void MainWindow::refreshProjectionForDrive()
+{
+    if (!m_btnProjection) return;
+    const bool locked = driveLocksProjection();
+    const bool wasLocked = !m_btnProjection->isEnabled();
+    m_btnProjection->setEnabled(!locked);
+    // Spento, il tooltip dice perche'; riacceso, torna quello della vista
+    // (updateProjectionButtonText, che richiama qui: a tasto gia' acceso).
+    if (locked)
+        m_btnProjection->setToolTip(QStringLiteral(
+            "While DRIVE flies in a hyperbolic or spherical scene the view stays Perspective, from the camera: the "
+            "views from outside show a model of the space, where the camera cannot be seen. Stop DRIVE to change it."));
+    else if (wasLocked)
+        updateProjectionButtonText();
+}
+
 void MainWindow::refreshDriveButton()
 {
+    refreshProjectionForDrive();
     if (!m_btnDrive) return;
     const bool on = driveRunning();
     m_btnDrive->setText(on ? QStringLiteral("STOP DRIVE") : QStringLiteral("DRIVE"));

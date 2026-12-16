@@ -1239,6 +1239,11 @@ private:
     void releaseDriveCamera();
     void refreshDriveButton();
     void refreshDriveHud();
+    // IN VOLO NELLE SCENE H3 E S3 LA PROIEZIONE E' LA PERSPECTIVE (scelta
+    // dell'utente, 2026-12-16): le viste da fuori mostrano un modello dello
+    // spazio dove la camera non si vede. true = il tasto Projection e' spento.
+    bool driveLocksProjection() const;
+    void refreshProjectionForDrive();
     // Verso W si va dove vanno i tasti P+/P- del dock 4D.
     bool driveMovesW() const;
     // LA SELEZIONE NELLA GUIDA (scelta dell'utente, 2026-12-11): l'ambiente,

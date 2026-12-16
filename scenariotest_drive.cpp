@@ -120,6 +120,18 @@ void ScenarioTest::runDriveScenarios()
               && gl->m_driveCamera && (camPos() - p0).length() < 1e-4f,
           QStringLiteral("DRIVE: guida accesa dalla camera di adesso, tasti a scatto del dock 3D spenti, indicatore "
                          "sulla vista, piani near/far della guida"));
+    // In R3 in volo la proiezione resta libera (sono tutte viste dalla camera; il
+    // Panorama e' il volo a 360 gradi); la si rimette com'era.
+    {
+        const int before = gl->projectionMode;
+        const bool enabled = m_mw->m_btnProjection->isEnabled();
+        for (int k = 0; k < 3 && gl->projectionMode != GLWidget::PerspectiveWide4D; ++k) m_mw->toggleProjection();
+        const bool panorama = gl->panoramaView();
+        for (int k = 0; k < 3 && gl->projectionMode != before; ++k) m_mw->toggleProjection();
+        check(enabled && panorama && gl->projectionMode == before,
+              QStringLiteral("scena R3, in volo: il tasto Projection resta acceso (%1) e porta al Panorama (%2)")
+                  .arg(enabled ? 1 : 0).arg(panorama ? 1 : 0));
+    }
 
     // I comandi: tasti e mouse arrivano ai comandi della guida.
     sendKey(QEvent::KeyPress, Qt::Key_W);
@@ -500,8 +512,9 @@ void ScenarioTest::runDriveScenarios()
 
     // --- LA VISTA ESTERNA DI H3: si vola in prospettiva, poi si torna fuori ---
     // Da fuori la palla di Poincare' scivolava nello schermo e non si vedeva
-    // dove si volava (scelta dell'utente, 2026-11-28). Una proiezione scelta in
-    // volo resta.
+    // dove si volava (scelta dell'utente, 2026-11-28). In volo la proiezione
+    // non cambia (2026-12-16): il tasto Projection e' spento, e il clic non fa
+    // niente; da fuori e dal semispazio.
     {
         pressNew();
         m_discardOnPrompt = true;
@@ -514,24 +527,33 @@ void ScenarioTest::runDriveScenarios()
         const bool inside = m_mw->driveRunning() && gl->projectionMode == GLWidget::Perspective4D
                             && !gl->hyperbolicOutsideView();
         const QString buttonInFlight = m_mw->m_btnProjection->text();
+        const bool lockedInFlight = !m_mw->m_btnProjection->isEnabled()
+                                    && m_mw->m_btnProjection->toolTip().contains(QLatin1String("Stop DRIVE"));
+        m_mw->toggleProjection();
+        const bool stillPerspective = gl->projectionMode == GLWidget::Perspective4D;
         c.throttleUp = true;
         fly(60);
         c.throttleUp = false;
         m_mw->stopDrive();
         const bool backOutside = gl->hyperbolicOutsideView();
-        // Una proiezione cambiata in volo resta allo spegnimento (in H3 dopo
-        // la prospettiva viene il semispazio, dal 2026-12-10; la Stereographic
-        // non c'e', decisione dell'utente del 2026-12-06).
+        const bool freeAgain = m_mw->m_btnProjection->isEnabled()
+                               && m_mw->m_btnProjection->toolTip().contains(QLatin1String("Poincar"));
+        check(outside && inside && backOutside && lockedInFlight && stillPerspective && freeAgain,
+              QStringLiteral("vista esterna di H3: DRIVE passa alla prospettiva (tasto \"%1\"), in volo il tasto "
+                             "Projection e' spento (%2) e il clic non cambia vista (%3); spento DRIVE torna fuori (%4) e il "
+                             "tasto si riaccende col suo tooltip (%5)")
+                  .arg(buttonInFlight).arg(lockedInFlight ? 1 : 0).arg(stillPerspective ? 1 : 0).arg(backOutside ? 1 : 0)
+                  .arg(freeAgain ? 1 : 0));
+        // Dal semispazio lo stesso.
+        for (int k = 0; k < 3 && gl->projectionMode != GLWidget::PerspectiveWide4D; ++k) m_mw->toggleProjection();
+        const bool halfSpace = gl->hyperbolicHalfSpaceView();
         m_mw->m_btnDrive->click();
-        m_mw->toggleProjection();   // prospettiva -> semispazio
-        const int chosen = gl->projectionMode;
+        const bool perspective = gl->projectionMode == GLWidget::Perspective4D && !m_mw->m_btnProjection->isEnabled();
         m_mw->stopDrive();
-        const bool kept = gl->projectionMode == chosen && chosen == GLWidget::PerspectiveWide4D
-                          && gl->hyperbolicHalfSpaceView();
-        check(outside && inside && backOutside && kept,
-              QStringLiteral("vista esterna di H3: DRIVE passa alla prospettiva (tasto \"%1\"), spento torna fuori "
-                             "(%2); una proiezione scelta in volo resta (%3)")
-                  .arg(buttonInFlight).arg(backOutside ? 1 : 0).arg(gl->projectionMode));
+        check(halfSpace && perspective && gl->hyperbolicHalfSpaceView() && m_mw->m_btnProjection->isEnabled(),
+              QStringLiteral("dal semispazio di H3: DRIVE passa alla prospettiva col tasto Projection spento (%1), "
+                             "spento torna al semispazio (%2)")
+                  .arg(perspective ? 1 : 0).arg(gl->hyperbolicHalfSpaceView() ? 1 : 0));
         // Di nuovo la prospettiva, come le prove che seguono si aspettano.
         for (int k = 0; k < 3 && gl->projectionMode != GLWidget::Perspective4D; ++k) m_mw->toggleProjection();
     }
@@ -654,14 +676,17 @@ void ScenarioTest::runDriveScenarios()
             const bool outside = gl->projectionMode == view && gl->curvedOutsideView();
             m_mw->m_btnDrive->click();
             const bool inside = m_mw->driveRunning() && gl->projectionMode == GLWidget::Perspective4D
-                                && gl->curvedView() == GLWidget::CurvedView::Inside;
+                                && gl->curvedView() == GLWidget::CurvedView::Inside
+                                && !m_mw->m_btnProjection->isEnabled();
+            m_mw->toggleProjection();   // spento: niente
             c.throttleUp = true;
             fly(30);
             c.throttleUp = false;
             m_mw->stopDrive();
-            const bool back = gl->projectionMode == view;
+            const bool back = gl->projectionMode == view && m_mw->m_btnProjection->isEnabled();
             check(outside && inside && back,
-                  QStringLiteral("vista esterna di S3 (%1, %2): DRIVE passa alla prospettiva (%3), spento torna li' (%4)")
+                  QStringLiteral("vista esterna di S3 (%1, %2): DRIVE passa alla prospettiva col tasto Projection spento "
+                                 "(%3), spento torna li' col tasto acceso (%4)")
                       .arg(view == GLWidget::Ortho4D ? QStringLiteral("Orthogonal") : QStringLiteral("Stereographic"))
                       .arg(outside ? 1 : 0).arg(inside ? 1 : 0).arg(back ? 1 : 0));
         }

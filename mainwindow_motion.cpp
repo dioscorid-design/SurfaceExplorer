@@ -1708,6 +1708,7 @@ void MainWindow::updateProjectionButtonText()
     refreshBackgroundTextureControls();
     // Nel Panorama il campo visivo non vale: lo slider FOV si spegne.
     refreshFovControls();
+    refreshProjectionForDrive();   // in volo in H3 e S3: spento, col suo tooltip
 }
 
 
@@ -1739,6 +1740,7 @@ void MainWindow::toggleProjection()
     // texture di sfondo: li' la proiezione si sceglie (richiesta dell'utente,
     // 2026-11-15).
     GLWidget *gl = ui->glWidget;
+    if (driveLocksProjection()) return;   // in volo in H3 e S3 resta la Perspective
     const bool latticeShown = gl && gl->sceneLatticeShown();
     const bool backgroundShown = gl && gl->isBackgroundTextureEnabled();
     if (isWholeSceneEmpty() && !latticeShown && !backgroundShown) {
