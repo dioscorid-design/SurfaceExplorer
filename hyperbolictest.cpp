@@ -564,8 +564,9 @@ F3 rmRayOutside(const RmPose &pose, float bx, float by, float a)
     return fapply(pose.Minv, fmul(dir, rho));
 }
 
-// h3ShadingVectors: vista e luce negli assi del modello, nel punto p di normale n.
-void rmShading(const RmPose &pose, bool outside, F3 p, F3 n, F3 light, F3 &viewM, F3 &lightM)
+// h3ViewDirection: la vista (che in H3 e' anche la luce) negli assi del modello,
+// nel punto p di normale n.
+F3 rmViewDirection(const RmPose &pose, bool outside, F3 p, F3 n)
 {
     const F33 &M = pose.M, &K = pose.K;
     const float R = pose.R, chR = std::cosh(R), shR = std::sinh(R);
@@ -602,8 +603,7 @@ void rmShading(const RmPose &pose, bool outside, F3 p, F3 n, F3 light, F3 &viewM
     };
     const auto toModel = [&](F3 x) { return F3{fdot(cols[0], x), fdot(cols[1], x), fdot(cols[2], x)}; };
     const F3 viewV = outside ? F3{0.0f, 0.0f, 1.0f} : fmul(dHat, -1.0f);
-    viewM = rotateTo(toModel(viewV));
-    lightM = rotateTo(toModel(light));
+    return rotateTo(toModel(viewV));
 }
 
 // Una posa a caso: camera entro 4 raggi dal centro della scena, oggetto entro 2,
@@ -739,13 +739,13 @@ void testRayMarching()
                  "il raggio della sfera (prospettiva %.1e su %d raggi, vista da fuori %.1e su %d)",
                  perspBound, perspHits, outsideBound, outsideHits));
 
-    // 5. LA LUCE: il prodotto con n_model (il gradiente nel modello) dei vettori
-    // di h3ShadingVectors e' il coseno vero di H3 fra la normale della
-    // superficie e la luce della camera trasportata lungo il raggio (in
-    // prospettiva), o la luce euclidea sulla palla (vista da fuori). La normale
-    // vera: perpendicolare alle immagini delle tangenti, con le differenze finite.
+    // 5. LA LUCE: il prodotto con n_model (il gradiente nel modello) del vettore
+    // di h3ViewDirection e' il coseno vero di H3 fra la normale della superficie
+    // e il raggio verso la camera (in prospettiva), o l'asse di vista euclideo
+    // della palla (vista da fuori): il coseno con cui surface.frag illumina le
+    // mesh. La normale vera: perpendicolare alle immagini delle tangenti, con le
+    // differenze finite.
     double perspLight = 0.0, outsideLight = 0.0;
-    const Vec3 lightCam = normalized({1.0, 1.5, 1.0});
     for (int i = 0; i < 300; ++i) {
         const RmScene sc = randomRmScene();
         const Vec3 p = randomVec(2.0);
@@ -770,24 +770,18 @@ void testRayMarching()
             N = add4(N, scale4(b1, -dot(N, b1)));
             N = add4(N, scale4(b2, -dot(N, b2)));
             N = scale4(N, 1.0 / std::sqrt(dot(N, N)));
-            double cosLight, cosView;
+            double cosView;
             const Vec3 qx = {Q.x, Q.y, Q.z};
             if (view == 0) {
                 const double sh = len3(qx), ch = Q.w;
                 const Vec3 d = mul(qx, 1.0 / sh);
-                const double ld = dot3(lightCam, d);
-                const Vec3 lperp = sub(lightCam, mul(d, ld));
-                const Vec4 L = {ld * ch * d.x + lperp.x, ld * ch * d.y + lperp.y, ld * ch * d.z + lperp.z, ld * sh};
-                cosLight = dot(N, L);
                 cosView = -dot(N, {ch * d.x, ch * d.y, ch * d.z, sh});
             } else {
                 const Vec3 nm = normalized(sub({N.x, N.y, N.z}, mul(qx, N.w / (1.0 + Q.w))));
-                cosLight = dot3(nm, lightCam);
                 cosView = nm.z;
             }
-            F3 viewM, lightM;
-            rmShading(pose, view == 1, f3(p), f3(n), f3(lightCam), viewM, lightM);
-            const double err = std::max(std::abs(fdot(f3(n), lightM) - cosLight), std::abs(fdot(f3(n), viewM) - cosView));
+            const F3 viewM = rmViewDirection(pose, view == 1, f3(p), f3(n));
+            const double err = std::abs(fdot(f3(n), viewM) - cosView);
             (view == 0 ? perspLight : outsideLight) = std::max(view == 0 ? perspLight : outsideLight, err);
         }
     }

@@ -16458,6 +16458,54 @@ void ScenarioTest::runSceneH3Scenarios()
                   QStringLiteral("sfera in ray marching e sfera parametrica nella stessa posa in H3: stessi pixel "
                                  "(sovrapposizione %1 in prospettiva, %2 nella vista da fuori; scene-h3-mesh-sphere*.png)")
                       .arg(persp, 0, 'f', 3).arg(outside, 0, 'f', 3));
+            // LA STESSA LUCE: in H3 il ray marching illumina come le mesh (luce
+            // lungo il raggio, shadeSurface). La parametrica in Basic (il Phong
+            // del suo preset aggiunge il riflesso, che il ray marching non ha:
+            // niente radio Phong), stesso colore dei due preset: dentro il 90%
+            // del raggio del disco i colori quasi uguali. Nell'anello esterno la
+            // luce cambia in fretta e la mesh si scosta di qualche unita' (la
+            // tassellazione vicino alla sagoma); li' il ray marching e' quello
+            // esatto (coseno dalla legge dei seni di H3, controllato a mano il
+            // 2026-12-17).
+            gl->setSpecularEnabled(false);
+            const QImage basicPerspImg = grab(1), basicOutsideImg = grab(0);
+            gl->setProjectionMode(1);
+            basicPerspImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-basic.png"));
+            basicOutsideImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-basic-outside.png"));
+            const auto sameColour = [](const QImage &a, const QImage &b, const std::vector<bool> &ma,
+                                       const std::vector<bool> &mb) {
+                // Il disco della sfera in ray marching: centro e raggio dal suo riquadro.
+                int x0 = a.width(), x1 = -1, y0 = a.height(), y1 = -1;
+                for (int y = 0; y < a.height(); ++y)
+                    for (int x = 0; x < a.width(); ++x) {
+                        const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
+                        if (i >= ma.size() || !ma[i]) continue;
+                        x0 = std::min(x0, x); x1 = std::max(x1, x);
+                        y0 = std::min(y0, y); y1 = std::max(y1, y);
+                    }
+                const double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1), inner = 0.9 * 0.5 * (x1 - x0);
+                int both = 0, close = 0;
+                for (int y = 0; y < a.height() && a.size() == b.size(); ++y)
+                    for (int x = 0; x < a.width(); ++x) {
+                        const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
+                        if (i >= ma.size() || i >= mb.size() || !ma[i] || !mb[i]) continue;
+                        if (std::hypot(x - cx, y - cy) > inner) continue;
+                        const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                        const int d = std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)),
+                                                std::abs(qBlue(p) - qBlue(q))});
+                        ++both;
+                        close += d <= 4 ? 1 : 0;
+                    }
+                return both > 0 ? double(close) / double(both) : 0.0;
+            };
+            const double lightPersp = sameColour(rmPerspImg, basicPerspImg, rmPersp, changed(basicPerspImg, emptyPersp));
+            const double lightOutside = sameColour(rmOutsideImg, basicOutsideImg, rmOutside,
+                                                   changed(basicOutsideImg, emptyOutside));
+            check(lightPersp > 0.99 && lightOutside > 0.99,
+                  QStringLiteral("sfera in ray marching e sfera parametrica (Basic) in H3: la stessa luce (colori entro "
+                                 "4/255 sul %1% dei pixel dentro il 90% del raggio in prospettiva, %2% nella vista da "
+                                 "fuori; scene-h3-mesh-sphere-basic*.png)")
+                      .arg(100.0 * lightPersp, 0, 'f', 2).arg(100.0 * lightOutside, 0, 'f', 2));
         } else {
             check(false, QStringLiteral("sfera parametrica R3/Sphere nella libreria"));
         }

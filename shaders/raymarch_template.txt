@@ -122,8 +122,6 @@ float g_h3LineHalf;
 float g_h3TanhHalfR, g_h3Sech2HalfR;
 // Dove il raggio esce dalla sfera che contiene il cubo di taglio (o dalla portata).
 float g_h3TFar;
-// Le luci di setupLights, nel riferimento della camera.
-vec3  g_h3MainLight, g_h3BackLight;
 
 // asinh(|y|) e la direzione di y, senza traboccare: |y| = sinh della distanza
 // dal centro dell'oggetto, che per un oggetto lontano supera 1e19.
@@ -195,22 +193,24 @@ vec4 h3Point(vec3 p) {
     return vec4(mat3(ubuf.u_mvMatrix) * z.xyz, z.w);
 }
 
-// LA LUCE IN H3. In euclideo shadeSurface lavora nel modello con le luci della
-// camera ruotate nel modello. In H3 non ci sono direzioni parallele: le luci
-// della camera sono trasportate lungo il raggio fino al punto colpito (in
-// prospettiva; nella vista da fuori la luce e' euclidea sulla palla, come per le
-// mesh), e da li' riportate negli assi del modello con l'isometria O = trasporto
-// del riferimento del modello lungo la mappa esponenziale. La normale vera di H3
-// non e' quella del modello (la mappa esponenziale allunga di sinh(r)/r le
-// direzioni perpendicolari al raggio dal centro): negli assi del modello e'
-// nVera. Per lasciare a n_model il gradiente del campo (le texture lo usano per
-// le proiezioni sugli assi) i tre vettori si girano ancora della rotazione che
-// porta nVera in n: cosi' ogni prodotto scalare con n_model e' quello vero di H3.
+// LA LUCE IN H3, quella delle mesh (surface.frag, ramo HYPERBOLIC): in H3 non
+// ci sono direzioni parallele, la luce arriva lungo il raggio che forma
+// l'immagine, come la vista, e conta solo il coseno fra quel raggio e la
+// normale (shadeSurface). Qui la direzione verso chi guarda nel punto colpito:
+// in prospettiva il raggio trasportato fino al punto, nella vista da fuori
+// l'asse di vista euclideo della palla (o del semispazio), riportata negli assi
+// del modello con l'isometria O = trasporto del riferimento del modello lungo la
+// mappa esponenziale. La normale vera di H3 non e' quella del modello (la mappa
+// esponenziale allunga di sinh(r)/r le direzioni perpendicolari al raggio dal
+// centro): negli assi del modello e' nVera. Per lasciare a n_model il gradiente
+// del campo (le texture lo usano per le proiezioni sugli assi) il vettore si
+// gira ancora della rotazione che porta nVera in n: cosi' il prodotto scalare
+// con n_model e' il coseno vero di H3.
 vec3 h3RotateTo(vec3 x, vec3 axis, float c) {
     return x * c + cross(axis, x) + axis * (dot(axis, x) / (1.0 + c));
 }
 
-void h3ShadingVectors(vec3 p, vec3 n, out vec3 viewM, out vec3 mainM, out vec3 backM) {
+vec3 h3ViewDirection(vec3 p, vec3 n) {
     mat3 M = mat3(ubuf.u_mMatrix);
     mat3 K = mat3(ubuf.u_mvMatrix);
     float R = g_h3R, chR = g_h3CoshR, shR = g_h3SinhR;
@@ -238,8 +238,8 @@ void h3ShadingVectors(vec3 p, vec3 n, out vec3 viewM, out vec3 mainM, out vec3 b
         vec3 up = u - a * w;
         vec4 X = a * radial + vec4(K * vec3(up.x, up.y, chR * up.z), shR * up.z);
         // Nel semispazio il differenziale della sua carta, anche lei conforme,
-        // e le colonne sono negli assi del semispazio (come la vista e le luci,
-        // h3SetupRay).
+        // e le colonne sono negli assi del semispazio (come la vista,
+        // halfSpaceBack).
         cols[i] = g_h3HalfSpace ? normalize(halfSpaceVector(P, X))
                 : g_h3Outside ? normalize(X.xyz - P.xyz * (X.w / (1.0 + P.w)))
                               : X.xyz - dot(X.xyz, dHat) * (1.0 - 1.0 / P.w) * dHat;
@@ -253,9 +253,7 @@ void h3ShadingVectors(vec3 p, vec3 n, out vec3 viewM, out vec3 mainM, out vec3 b
     vec3 axis = cross(nTrue, n);
     float c = dot(nTrue, n);
     vec3 viewV = g_h3HalfSpace ? halfSpaceBack(ubuf.u_mvpMatrix) : g_h3Outside ? vec3(0.0, 0.0, 1.0) : -dHat;
-    viewM = h3RotateTo(vec3(dot(cols[0], viewV), dot(cols[1], viewV), dot(cols[2], viewV)), axis, c);
-    mainM = h3RotateTo(vec3(dot(cols[0], g_h3MainLight), dot(cols[1], g_h3MainLight), dot(cols[2], g_h3MainLight)), axis, c);
-    backM = h3RotateTo(vec3(dot(cols[0], g_h3BackLight), dot(cols[1], g_h3BackLight), dot(cols[2], g_h3BackLight)), axis, c);
+    return h3RotateTo(vec3(dot(cols[0], viewV), dot(cols[1], viewV), dot(cols[2], viewV)), axis, c);
 }
 
 // Il raggio del pixel: lo stato di h3RayAt, e l'intervallo di t da marciare,
@@ -275,15 +273,6 @@ bool h3SetupRay(vec2 ndc, inout float tStart) {
     g_h3SinhR = sinh(g_h3R);
     g_h3Outside = (ubuf.u_projMode == 0 || ubuf.u_projMode == 2);
     g_h3HalfSpace = (ubuf.u_projMode == 2);
-    g_h3MainLight = normalize(vec3(1.0, 1.5, 1.0));
-    g_h3BackLight = normalize(vec3(-1.0, -0.5, -2.0));
-    if (g_h3HalfSpace) {
-        // Le luci della camera negli assi del semispazio.
-        mat3 eyeToHs = mat3(halfSpaceRight(ubuf.u_mvpMatrix), halfSpaceUp(ubuf.u_mvpMatrix),
-                            halfSpaceBack(ubuf.u_mvpMatrix));
-        g_h3MainLight = eyeToHs * g_h3MainLight;
-        g_h3BackLight = eyeToHs * g_h3BackLight;
-    }
     // La sfera del cubo di taglio, in raggi (con il margine dello smax di map()).
     // Un cubo enorme (i +/-1000 di default: superfici infinite) non limita nulla.
     vec3 bMin = vec3(ubuf.x_min, ubuf.y_min, ubuf.z_min);
@@ -520,7 +509,7 @@ vec3 s3RotateTo(vec3 x, vec3 from, vec3 to) {
     return 2.0 * dot(u, x) * u - x;
 }
 
-// LA LUCE IN S3, come in H3 (h3ShadingVectors), scritta al contrario con lo
+// LA LUCE IN S3, come la vista in H3 (h3ViewDirection), scritta al contrario con lo
 // stesso risultato. La normale vera di S3 nel punto (quella delle mesh,
 // surface.vert, sceneViewNormal: la mappa esponenziale accorcia di sin r / r
 // le direzioni perpendicolari al raggio dal centro, e la parte perpendicolare
@@ -1365,11 +1354,9 @@ void setupLights() {
 vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
     vec3 n_model = useInner ? calcNormalInner(pModel) : calcNormal(pModel);
 #ifdef HYPERBOLIC
-    // In H3 vista e luci dipendono dal punto (h3ShadingVectors); rayDir non serve.
-    vec3 viewDir_model, mainLight_model, backLight_model;
-    h3ShadingVectors(pModel, n_model, viewDir_model, mainLight_model, backLight_model);
-
-    float ao = withAO ? calcAO(pModel, n_model) : 1.0;
+    // In H3 la vista dipende dal punto (h3ViewDirection); rayDir non serve. La
+    // luce e' quella delle mesh: lungo il raggio, niente luci laterali ne' AO.
+    vec3 viewDir_model = h3ViewDirection(pModel, n_model);
 #elif defined(SPHERICAL)
     // In S3 lo stesso (s3ShadingVectors).
     vec3 viewDir_model, mainLight_model, backLight_model;
@@ -1385,8 +1372,10 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
     vec3 backLight_model = g_backLight_model;
 #endif
 
+#ifndef HYPERBOLIC
     float diffMain = max(dot(n_model, mainLight_model), 0.0);
     float diffBack = max(dot(n_model, backLight_model), 0.0) * 0.4;
+#endif
 
     // LUCE DI RIEMPIMENTO dall'osservatore, regolata dall'utente (0 = spenta).
     //
@@ -1426,19 +1415,31 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
     float fillWrap = 0.65 * (dot(n_model, viewDir_model) * 0.5 + 0.5) + 0.35;
     float diffFill = fillWrap * ubuf.u_fillLight;
 
+#ifdef HYPERBOLIC
+    // H3: la luce delle superfici parametriche (surface.frag, ILLUMINAZIONE
+    // DIFFUSA): 0.3 + 0.7 |coseno fra raggio e normale|, su tutti e due i lati.
+    float cosView = clamp(abs(dot(n_model, viewDir_model)) / max(length(viewDir_model), 1.0e-12), 0.0, 1.0);
+    float totalLight = 0.3 + 0.7 * cosView + diffFill;
+#else
     float ambient  = 0.15 * ao;
     float totalLight = diffMain + diffBack + diffFill + ambient;
+#endif
 
     vec3 textureCol = ubuf.color;
     %TEXTURE_CODE%
     vec3 baseColor = textureCol * totalLight * ubuf.u_lightIntensity;
 
     float spec = 0.0;
+#ifdef HYPERBOLIC
+    // Come le parametriche: luce e vista sono lo stesso raggio.
+    if (ubuf.useSpecular != 0) spec = pow(cosView, 64.0) * 0.3 * ubuf.u_lightIntensity;
+#else
     if (ubuf.useSpecular != 0 && diffMain > 0.0) {
         vec3 reflectDir = reflect(-mainLight_model, n_model);
         float specAngle = max(dot(viewDir_model, reflectDir), 0.0);
         spec = pow(specAngle, 64.0) * 0.4 * ubuf.u_lightIntensity;
     }
+#endif
 #ifdef SPHERICAL
     // La nebbia di S3, alla distanza del punto lungo il raggio.
     return s3Fog(baseColor + vec3(spec), pModel);
@@ -1527,8 +1528,8 @@ void main() {
 
 #ifdef HYPERBOLIC
     // IN H3 il raggio e' quello di h3RayAt (RAY_AT): rayPos e rayDir non
-    // servono, ma i marcher li ricevono. Le luci le trasporta shadeSurface
-    // (h3ShadingVectors) punto per punto: niente setupLights, che legge
+    // servono, ma i marcher li ricevono. La vista la trasporta shadeSurface
+    // (h3ViewDirection) punto per punto: niente setupLights, che legge
     // u_mvMatrix come una vista euclidea. Il near del marcher come in
     // euclideo; h3SetupRay lo porta all'ingresso nella sfera dell'oggetto, e un
     // raggio che non la incontra non marcia affatto.
