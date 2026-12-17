@@ -80,9 +80,7 @@ void MainWindow::stopObjectForMaster()
     }
 
     // Ferma il flusso geodetico
-    if (m_geoAnimTimer && m_geoAnimTimer->isActive()) {
-        m_geoAnimTimer->stop();
-    }
+    setSelectedGeoFlowRunning(false);
 
     // Ferma le rotazioni 3D/4D delegando al suo tasto dedicato
     if (ui->glWidget && ui->glWidget->isAnimating()) onStopClicked();
@@ -220,9 +218,7 @@ void MainWindow::performEquationsStop()
         ui->glWidget->setSurfaceAnimating(false);
     }
 
-    if (m_geoAnimTimer && m_geoAnimTimer->isActive()) {
-        m_geoAnimTimer->stop();
-    }
+    setSelectedGeoFlowRunning(false);
 
     // Riallinea i pulsanti (il dock torna a "Run", il master a STOP/START a
     // seconda di cosa resta in movimento).
@@ -1904,7 +1900,7 @@ bool MainWindow::isEquationModuleMoving() const
     if (!ui->glWidget) return false;
 
     // Flusso geodetico: l'integrazione e' moto a prescindere da 't'.
-    if (m_geoAnimTimer && m_geoAnimTimer->isActive()) return true;
+    if (selectedGeoFlowRunning()) return true;
 
     // Geometria animata da 't': serve sia l'orologio acceso sia un 't' che lo
     // usi -- un clock acceso su equazioni statiche non muove niente.

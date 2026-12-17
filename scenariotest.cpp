@@ -7486,6 +7486,7 @@ void ScenarioTest::runVideoFrameScenarios()
     recordingControlsChecks();
     recordingRealCheck();
     recordingSelectionCheck();
+    recordingGeoFlowCheck();
 }
 
 // UN REC VERO, dal tasto al file: il dialogo del video (durata, fps, la vista, motore
@@ -7548,6 +7549,116 @@ void ScenarioTest::recordingSelectionCheck()
           QStringLiteral("REC vero (Screen Upscale 1080p), oggetto cambiato dal selettore: il toro gira fra un cambio e "
                          "l'altro (%1), il master resta %2, selezionati %3")
               .arg(turning).arg(masters.join(QLatin1Char('/')), selected.join(QLatin1Char(' '))));
+}
+
+// IL FLUSSO GEODETICO ANIMATO DURANTE UN REC VERO (il sospetto rimasto del fermo
+// segnalato il 2026-12-16). Il flusso del selezionato lo fa avanzare il loop del
+// recorder, col suo timer dal vivo spento; quelli degli altri oggetti pure
+// (advanceGeodesicObjectsBy). Cambiando oggetto dal selettore, o col master, il
+// flusso in moto continua nel video e quello fermato resta fermo. Tre REC: partito
+// col flusso selezionato (poi l'ambiente, poi di nuovo il flusso), partito con
+// l'ambiente (poi il flusso, poi l'ambiente), e master STOP poi START col flusso
+// selezionato. Il tempo del flusso si legge a cinque passate del loop.
+void ScenarioTest::recordingGeoFlowCheck()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json") })) return;
+    LibraryManager lm;
+    LibraryItem breathing = lm.parseJson(m_root + QStringLiteral("/records/Animations/Parametric/Surfaces/Geodesic Flows/Breathing Hyperboloid.json"),
+                                         LibraryType::Motion);
+    breathing.type = LibraryType::Surface;   // la sola superficie del record
+    if (breathing.name.isEmpty()) { check(false, QStringLiteral("Breathing Hyperboloid non caricabile")); return; }
+    const int flow = m_mw->addPresetAsObject(breathing, QStringLiteral("Breathing"));
+    gl->setObjectPosition(QVector3D(-2.5f, 0.0f, 0.0f));
+    wait(2500);
+    const bool flowing = gl->selectedObject() == flow && m_mw->m_geoAnimTimer && m_mw->m_geoAnimTimer->isActive();
+    check(flowing, QStringLiteral("REC col flusso animato: Breathing Hyperboloid selezionato, il suo flusso gira (oggetto %1)")
+                       .arg(gl->selectedObject()));
+    if (!flowing) return;
+    const auto flowTime = [&]() {
+        return gl->selectedObject() == flow ? m_mw->m_geoTime : m_mw->m_objectSessions[flow].geoTime;
+    };
+    const auto pick = [&](int k) {
+        QTimer::singleShot(300, this, [k]() {
+            if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                const QList<QAction *> acts = menu->actions();
+                if (k < acts.size()) acts[k]->trigger();
+                menu->close();
+            }
+        });
+        m_mw->m_btnObjectSelector->click();
+    };
+    // Un REC di 3 s: alla passata 3 e alla 8 l'azione, alle 2, 5, 7, 10 e 12 si
+    // annotano il tempo del flusso, l'oggetto selezionato e il timer dal vivo.
+    struct Run { QList<double> times; QString selected; bool liveTimer = false; bool recorded = false; };
+    const auto record = [&](const QString &name, const std::function<void()> &at3, const std::function<void()> &at8) {
+        Run r;
+        int step = 0;
+        bool busy = false;
+        r.recorded = recordRealVideo(3, 24, name, [&]() {
+            if (busy) return;
+            busy = true;
+            ++step;
+            if (step == 2 || step == 5 || step == 7 || step == 10 || step == 12) {
+                r.times << flowTime();
+                r.selected += QString::number(gl->selectedObject());
+                r.liveTimer = r.liveTimer || m_mw->m_geoAnimTimer->isActive();
+            }
+            if (step == 3) at3();
+            if (step == 8) at8();
+            busy = false;
+        }, 1, 1);
+        return r;
+    };
+    const auto times = [](const Run &r) {
+        QStringList t;
+        for (double v : r.times) t << QString::number(v, 'f', 3);
+        return t.join(QLatin1Char(' '));
+    };
+    const auto rising = [](const Run &r) {
+        bool up = r.times.size() == 5;
+        for (int i = 1; i < r.times.size(); ++i) up = up && r.times[i] > r.times[i - 1] + 1e-6;
+        return up;
+    };
+    const QString flowDigit = QString::number(flow);
+
+    // 1. Partito col flusso selezionato.
+    {
+        const Run r = record(QStringLiteral("rec-geo-selected.mp4"), [&]() { pick(0); }, [&]() { pick(flow); });
+        const bool after = gl->selectedObject() == flow && m_mw->m_geoAnimTimer->isActive();
+        check(r.recorded && rising(r) && !r.liveTimer && r.selected == flowDigit + QStringLiteral("00") + flowDigit + flowDigit
+                  && after,
+              QStringLiteral("REC partito col flusso selezionato, poi l'ambiente, poi il flusso: il flusso avanza (t %1), "
+                             "timer dal vivo spento nel REC %2, selezionati %3; dopo il REC gira %4")
+                  .arg(times(r)).arg(!r.liveTimer).arg(r.selected).arg(after));
+    }
+    // 2. Partito con l'ambiente selezionato.
+    {
+        m_mw->selectSceneObjectFromUi(0);
+        wait(300);
+        const Run r = record(QStringLiteral("rec-geo-other.mp4"), [&]() { pick(flow); }, [&]() { pick(0); });
+        const bool after = m_mw->m_objectSessions[flow].geoAnimating && m_mw->m_geoObjectsTimer
+                        && m_mw->m_geoObjectsTimer->isActive();
+        check(r.recorded && rising(r) && !r.liveTimer && r.selected == QStringLiteral("0") + flowDigit + flowDigit + QStringLiteral("00")
+                  && after,
+              QStringLiteral("REC partito con l'ambiente, poi il flusso, poi l'ambiente: il flusso avanza (t %1), timer dal "
+                             "vivo spento nel REC %2, selezionati %3; dopo il REC gira %4")
+                  .arg(times(r)).arg(!r.liveTimer).arg(r.selected).arg(after));
+    }
+    // 3. Il master col flusso selezionato: STOP lo ferma nel video, START lo fa ripartire.
+    {
+        m_mw->selectSceneObjectFromUi(flow);
+        wait(300);
+        const Run r = record(QStringLiteral("rec-geo-master.mp4"), [&]() { m_mw->m_btnStart->click(); },
+                             [&]() { m_mw->m_btnStart->click(); });
+        const bool shape = r.times.size() == 5 && r.times[1] == r.times[2] && r.times[4] > r.times[3] + 1e-6
+                        && r.times[1] > r.times[0];
+        const bool after = m_mw->m_geoAnimTimer->isActive();
+        check(r.recorded && shape && !r.liveTimer && after,
+              QStringLiteral("REC col flusso selezionato, master STOP poi START: fermo fra i due, poi riparte (t %1), timer "
+                             "dal vivo spento nel REC %2; dopo il REC gira %3")
+                  .arg(times(r)).arg(!r.liveTimer).arg(after));
+    }
 }
 
 // UN REC VERO su una superficie sola che gira (segnalato dall'utente, 2026-12-16): col

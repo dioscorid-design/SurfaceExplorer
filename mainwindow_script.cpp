@@ -1604,7 +1604,7 @@ void MainWindow::updateScriptButtonText() {
         // Per gli script metrici la geometria è la mesh geodetica (ricalcolo CPU
         // via m_geoAnimTimer), non lo shader della superficie: vanno considerati
         // entrambi i clock, così il tasto resta sincronizzato col dock Equations.
-        bool geoFlowRunning = (m_geoAnimTimer && m_geoAnimTimer->isActive());
+        bool geoFlowRunning = selectedGeoFlowRunning();
         bool isSurfaceMoving = (ui->glWidget && ui->glWidget->isSurfaceAnimating())
                 || geoFlowRunning;
 

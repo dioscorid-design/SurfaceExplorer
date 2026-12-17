@@ -299,6 +299,7 @@ private:
     bool recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during,
                          int resolution = 0, int engine = 0);
     void recordingRealCheck();
+    void recordingGeoFlowCheck();     // il flusso geodetico animato durante un REC vero (selettore, master)
     void recordingSelectionCheck();   // cambio di oggetto dal selettore durante un REC vero   // un REC vero: il master e i tasti durante   // i tasti della barra, il master e la Library durante il REC
     // Lo scatto di un'immagine a risoluzione libera (ImageCapture): dimensioni dal
     // rapporto, riquadro guida, e che il riquadro dica la verita' (un'immagine piu'

@@ -66,7 +66,7 @@ void MainWindow::saveObjectSession(ObjectSession &s) const
     // Il flusso geodetico: dove e' arrivato e se avanza. Da qui, finche' non lo
     // si riseleziona, lo porta avanti advanceGeodesicObjectsBy.
     s.geoTime = m_geoTime;
-    s.geoAnimating = m_geoAnimTimer && m_geoAnimTimer->isActive();
+    s.geoAnimating = selectedGeoFlowRunning();
     // I suoi moduli per il master della scena (sceneMasterState).
     const MasterActivity a = masterActivity();
     s.activity.eqAvailable = a.eqAvailable;
@@ -145,12 +145,12 @@ void MainWindow::selectSceneObject(int index)
     saveObjectSession(m_objectSessions[current]);
     // m_geoAnimTimer e' il flusso del SELEZIONATO: passa all'oggetto aperto.
     // Quello lasciato, se era in moto, continua con m_geoObjectsTimer.
-    if (m_geoAnimTimer) m_geoAnimTimer->stop();
+    setSelectedGeoFlowRunning(false);
     gl->selectObject(index);
     loadObjectPathText();
     openObjectSession(m_objectSessions[index]);
     m_geoTime = m_objectSessions[index].geoTime;
-    if (m_objectSessions[index].geoAnimating && m_geoAnimTimer) m_geoAnimTimer->start();
+    if (m_objectSessions[index].geoAnimating && m_geoAnimTimer) setSelectedGeoFlowRunning(true);
     showSelectedObject();
     // La Library segue l'oggetto: la sua Shape/il suo record, e la sua texture
     // (showSelectedObject), non piu' solo la scena dell'ambiente.

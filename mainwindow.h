@@ -722,6 +722,17 @@ private:
     bool m_transparencyGuardActive = false;
     QHash<QLineEdit*, float> m_lastValidConst;
     QTimer* m_geoAnimTimer = nullptr;   // timer del flusso geodetico (creato al primo updateGeodesicMesh)
+    // IL FLUSSO DEL SELEZIONATO E' IN MOTO? Uno stato solo, letto e scritto da
+    // tutti con queste due: fuori dal REC e' m_geoAnimTimer acceso; durante il REC
+    // il timer resta spento (il tempo lo detta il loop, advanceSceneBy) e lo stato
+    // e' m_recGeoFlowRunning, che selezione, master, Stop del dock ed errori
+    // cambiano come cambierebbero il timer. Prima il recorder ne teneva una copia
+    // fatta all'avvio: cambiando oggetto il flusso lasciato si salvava fermo
+    // (fermo nel video), quello riselezionato riaccendeva il timer dal vivo, e lo
+    // STOP del master non lo fermava.
+    bool selectedGeoFlowRunning() const;
+    void setSelectedGeoFlowRunning(bool on);
+    bool m_recGeoFlowRunning = false;
     QTimer* m_geoObjectsTimer = nullptr; // flusso degli oggetti non selezionati (syncGeodesicObjectsTimer)
     // IL FLUSSO GEODETICO DEGLI OGGETTI NON SELEZIONATI (2.0): ognuno col suo
     // tempo e coi suoi ingressi gia' applicati (sessione, motore, costanti

@@ -2022,7 +2022,7 @@ bool MainWindow::commitLimitFieldOnEnter(const QString& fieldName)
     const bool geodesicActive = isGeodesicRoutingActive();
 
     const bool geomMoving = ui->glWidget && ui->glWidget->isSurfaceAnimating();
-    const bool geoFlowMoving = (m_geoAnimTimer && m_geoAnimTimer->isActive());
+    const bool geoFlowMoving = selectedGeoFlowRunning();
     if (geomMoving || geoFlowMoving) {
         if (ui->glWidget) {
             if (geodesicActive) {
@@ -2643,8 +2643,7 @@ void MainWindow::commitUiFieldsDuringMotion() {
 
         // Riavvia il timer con i dati ripristinati (se era in moto).
         if (wasTimerActive) {
-            if (m_geoAnimTimer && !m_geoAnimTimer->isActive())
-                m_geoAnimTimer->start();
+            if (!selectedGeoFlowRunning()) setSelectedGeoFlowRunning(true);
         }
     }
 
@@ -2874,7 +2873,7 @@ bool MainWindow::updateGeodesicMesh(bool useAppliedLimits, bool useAppliedEquati
 
         if (lambdaVal <= 1e-8f) {
             m_geodesicErrorPending = true;
-            if (m_geoAnimTimer && m_geoAnimTimer->isActive()) m_geoAnimTimer->stop();
+            setSelectedGeoFlowRunning(false);
             if (!m_geoErrorShown) {
                 m_geoErrorShown = true;
                 InputValidator::showInvalidConformalConstantError(this);
@@ -2903,7 +2902,7 @@ bool MainWindow::updateGeodesicMesh(bool useAppliedLimits, bool useAppliedEquati
                                          uMin, uMax, vMin, vMax,
                                          cA, cB, cC, cD, cE, cF, cS)) {
             m_geodesicErrorPending = true;
-            if (m_geoAnimTimer && m_geoAnimTimer->isActive()) m_geoAnimTimer->stop();
+            setSelectedGeoFlowRunning(false);
             m_geoErrorType = GeoError::NonFinite;
             if (!m_geoErrorShown) {
                 m_geoErrorShown = true;
@@ -2945,20 +2944,20 @@ bool MainWindow::updateGeodesicMesh(bool useAppliedLimits, bool useAppliedEquati
     if (result == GeoMeshResult::EmptyGrid) {
         if (!shaderError.isEmpty()) {
             m_geodesicErrorPending = true;
-            if (m_geoAnimTimer && m_geoAnimTimer->isActive()) m_geoAnimTimer->stop();
+            setSelectedGeoFlowRunning(false);
             m_geoErrorShown = true;
             showShaderError("Geodesic Shader Error", shaderError);
             m_geoErrorType = GeoError::Syntax;
         } else {
             m_geodesicErrorPending = true;
-            if (m_geoAnimTimer && m_geoAnimTimer->isActive()) m_geoAnimTimer->stop();
+            setSelectedGeoFlowRunning(false);
             m_geoErrorType = GeoError::Singularity;
         }
         return false;
     }
     if (result == GeoMeshResult::MeshRejected) {
         m_geodesicErrorPending = true;
-        if (m_geoAnimTimer && m_geoAnimTimer->isActive()) m_geoAnimTimer->stop();
+        setSelectedGeoFlowRunning(false);
         m_geoErrorType = GeoError::Singularity;
         return false;
     }
@@ -3032,15 +3031,17 @@ bool MainWindow::updateGeodesicMesh(bool useAppliedLimits, bool useAppliedEquati
     // 7 campi sono congelati sui ricalcoli di servizio, quindi un 't' non
     // confermato non arriva nemmeno fin qui: la guardia resta come rete.
     const bool runCanStartFlow = !useAppliedEquations;
-    if (hasTime && !m_masterStopped && !m_userStoppedGeomClock && !m_isRecording) {
+    // Durante il REC il timer resta spento (il tempo lo detta il loop):
+    // setSelectedGeoFlowRunning accende allora lo stato che il loop legge.
+    if (hasTime && !m_masterStopped && !m_userStoppedGeomClock) {
         // Il flusso puo' ESSERE AVVIATO solo da un Run vero. La condizione va
         // QUI, sull'avvio, e non sull'if esterno: messa la' faceva cadere nel
         // ramo else ogni ricalcolo di servizio, che FERMA un timer gia' in
         // corsa -- il moto si arrestava modificando un limite ad animazione
         // avviata. Un ricalcolo di servizio non avvia e non ferma: lascia il
         // flusso com'e'.
-        if (!m_geoAnimTimer->isActive() && runCanStartFlow) {
-            m_geoAnimTimer->start();
+        if (!selectedGeoFlowRunning() && runCanStartFlow) {
+            setSelectedGeoFlowRunning(true);
             // Il bottone master deve riflettere subito il timer appena avviato,
             // senza dipendere dal fatto che un chiamante a valle richiami
             // updateMasterButtonState: lo facciamo qui, fuori dai tick (durante
@@ -3048,8 +3049,8 @@ bool MainWindow::updateGeodesicMesh(bool useAppliedLimits, bool useAppliedEquati
             if (!m_inGeoAnimTick) updateMasterButtonState();
         }
     } else {
-        if (m_geoAnimTimer->isActive()) {
-            m_geoAnimTimer->stop();
+        if (selectedGeoFlowRunning()) {
+            setSelectedGeoFlowRunning(false);
             if (!m_inGeoAnimTick) updateMasterButtonState();
         }
     }
@@ -3156,7 +3157,7 @@ void MainWindow::checkAndTriggerMeshUpdate(bool useAppliedEquations) {
 
 void MainWindow::stopGeodesicAnimation()
 {
-    if (m_geoAnimTimer && m_geoAnimTimer->isActive()) m_geoAnimTimer->stop();
+    setSelectedGeoFlowRunning(false);
 
     if (m_btnStart) m_btnStart->setText("START");
 
@@ -3174,7 +3175,25 @@ bool MainWindow::isGeodesicMotionActive() const {
     // updateGeodesicMesh nel REC saltava il disaccoppiamento scritto/applicato e
     // leggeva i campi UI (vuoti/diversi negli script metrici): la superficie
     // si appiattiva in una lamina solo in registrazione.
-    return m_inGeoAnimTick || (m_geoAnimTimer && m_geoAnimTimer->isActive());
+    return m_inGeoAnimTick || selectedGeoFlowRunning();
+}
+
+bool MainWindow::selectedGeoFlowRunning() const
+{
+    return m_isRecording ? m_recGeoFlowRunning : (m_geoAnimTimer && m_geoAnimTimer->isActive());
+}
+
+void MainWindow::setSelectedGeoFlowRunning(bool on)
+{
+    if (m_isRecording) {
+        m_recGeoFlowRunning = on;
+        if (m_geoAnimTimer) m_geoAnimTimer->stop();
+        return;
+    }
+    m_recGeoFlowRunning = false;
+    if (!m_geoAnimTimer) return;
+    if (on && !m_geoAnimTimer->isActive()) m_geoAnimTimer->start();
+    if (!on) m_geoAnimTimer->stop();
 }
 
 bool MainWindow::hasGeodesicText() const {

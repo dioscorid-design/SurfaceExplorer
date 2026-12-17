@@ -639,14 +639,13 @@ void VideoRecorder::toggleRecord()
 
     // ---> FIX: GESTIONE FLUSSO GEODETICO <---
     QTimer* geoAnimTimer = m_mainWindow->findChild<QTimer*>("geoAnimTimer");
-    bool wasGeoAnimating = false;
-    if (geoAnimTimer && geoAnimTimer->isActive()) {
-        wasGeoAnimating = true;
-        geoAnimTimer->stop(); // Fermiamo i calcoli asincroni
-    }
+    const bool wasGeoAnimating = m_mainWindow->selectedGeoFlowRunning();
+    if (geoAnimTimer) geoAnimTimer->stop(); // Fermiamo i calcoli asincroni
 
-    // Il loop avanza il flusso solo se il suo timer era acceso (wasGeoAnimating),
-    // con la stessa funzione del vivo (advanceGeodesicFlowBy). Qui c'era anche
+    // Il loop avanza il flusso del selezionato finche' e' in moto, con la stessa
+    // funzione del vivo (advanceGeodesicFlowBy). Lo stato e' quello vivo di
+    // MainWindow (selectedGeoFlowRunning, durante il REC m_recGeoFlowRunning):
+    // selezione, master e Stop del dock lo cambiano a meta' REC. Qui c'era anche
     // una regola ricostruita dai testi (equazioni con U/V/W, campi geodetici
     // pieni, linguetta parametrica) che nessuno usava.
     double startGeoTime = m_mainWindow->m_geoTime;
@@ -831,6 +830,8 @@ void VideoRecorder::toggleRecord()
     // 3. PREPARAZIONE REGISTRAZIONE
     // ==============================================================
     m_mainWindow->m_isRecording = true;
+    // Il flusso del selezionato: da qui lo stato e' m_recGeoFlowRunning, timer spento.
+    m_mainWindow->setSelectedGeoFlowRunning(wasGeoAnimating);
     // Durante il REC il mouse non modella la traiettoria dei path: RESET spento.
     m_mainWindow->refreshPathReshapeButtons();
     // Sopprime il watchdog di performance durante l'export (rendering frame-by-frame
@@ -1158,8 +1159,9 @@ void VideoRecorder::toggleRecord()
         // timeline) col dt del frame virtuale. Niente copie locali di questa
         // logica (divergevano: vista Center diversa, base 4D del Departure
         // ignorata, flusso geodetico congelato nel video). Il flusso del
-        // selezionato avanza se il suo timer era acceso: lo si ferma all'avvio.
-        m_mainWindow->advanceSceneBy(timeStep, wasGeoAnimating);
+        // selezionato avanza se e' in moto ADESSO (selectedGeoFlowRunning): il
+        // suo timer dal vivo resta spento per tutto il REC.
+        m_mainWindow->advanceSceneBy(timeStep, m_mainWindow->selectedGeoFlowRunning());
 
         // 1. Estrazione del frame (con o senza FBO)
         QImage frame = m_mainWindow->ui->glWidget->getFrameForVideo(targetWidth, targetHeight, useFBO);
@@ -1338,7 +1340,12 @@ void VideoRecorder::toggleRecord()
     // ==============================================================
     // 5. RIPRISTINO E PULIZIA
     // ==============================================================
+    // Il flusso del selezionato torna al suo timer dal vivo, se e' in moto:
+    // geoTime prosegue dal punto raggiunto nel video. Prima di enterRecordingUi,
+    // che rilegge il master.
+    const bool geoFlowRunning = m_mainWindow->selectedGeoFlowRunning();
     m_mainWindow->m_isRecording = false;
+    m_mainWindow->setSelectedGeoFlowRunning(geoFlowRunning);
     m_mainWindow->enterRecordingUi(false);
     m_mainWindow->refreshPathReshapeButtons();
     // Clock esterno spento INSIEME a m_isRecording: i timer dei moti (rimasti
@@ -1408,9 +1415,6 @@ void VideoRecorder::toggleRecord()
     if (wasTimeAnimating) {
         m_mainWindow->ui->glWidget->setSurfaceAnimating(true);
         m_mainWindow->ui->glWidget->startAnimationTimer();
-    }
-    if (wasGeoAnimating && geoAnimTimer) {
-        geoAnimTimer->start(); // geoTime prosegue dal punto raggiunto nel video
     }
     m_mainWindow->ui->glWidget->update();
 
