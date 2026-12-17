@@ -7487,6 +7487,7 @@ void ScenarioTest::runVideoFrameScenarios()
     recordingRealCheck();
     recordingSelectionCheck();
     recordingGeoFlowCheck();
+    recordingGeometryClockCheck();
 }
 
 // UN REC VERO, dal tasto al file: il dialogo del video (durata, fps, la vista, motore
@@ -7658,6 +7659,83 @@ void ScenarioTest::recordingGeoFlowCheck()
               QStringLiteral("REC col flusso selezionato, master STOP poi START: fermo fra i due, poi riparte (t %1), timer "
                              "dal vivo spento nel REC %2; dopo il REC gira %3")
                   .arg(times(r)).arg(!r.liveTimer).arg(after));
+    }
+}
+
+// L'OROLOGIO DELLA GEOMETRIA A FINE REC (modello "live-through": lo stato e' quello
+// lasciato coi comandi durante il REC). Prima il recorder lo riaccendeva se era
+// acceso all'avvio: ripartiva anche se fermato col master, e se nel frattempo si
+// era cambiato oggetto lo accendeva sul selezionato di allora. Due REC veri con la
+// Dynamic Mobius Band (t nelle equazioni) accanto al toro: master STOP a meta', poi
+// il selettore sull'ambiente col master acceso.
+void ScenarioTest::recordingGeometryClockCheck()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json") })) return;
+    LibraryManager lm;
+    LibraryItem mobius = lm.parseJson(m_root + QLatin1Char('/') + QLatin1String(kParametricRecord), LibraryType::Motion);
+    mobius.type = LibraryType::Surface;   // la sola superficie del record
+    if (mobius.name.isEmpty()) { check(false, QStringLiteral("Dynamic Mobius Band non caricabile")); return; }
+    const int band = m_mw->addPresetAsObject(mobius, QStringLiteral("Mobius"));
+    gl->setObjectPosition(QVector3D(-2.5f, 0.0f, 0.0f));
+    wait(1500);
+    if (m_mw->m_btnStart->text().toUpper() == QLatin1String("START")) m_mw->m_btnStart->click();
+    wait(500);
+    const auto animating = [&](int k) { return gl->m_objects[size_t(k)]->surfaceAnimating; };
+    const bool ready = gl->selectedObject() == band && animating(band) && !animating(0) && !animating(1);
+    check(ready, QStringLiteral("REC e orologio della geometria: Dynamic Mobius Band selezionata e animata, toro e ambiente "
+                                "fermi (selezionato %1, orologi %2 %3 %4)")
+                     .arg(gl->selectedObject()).arg(animating(0)).arg(animating(1)).arg(animating(band)));
+    if (!ready) return;
+    const auto pick = [&](int k) {
+        QTimer::singleShot(300, this, [k]() {
+            if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                const QList<QAction *> acts = menu->actions();
+                if (k < acts.size()) acts[k]->trigger();
+                menu->close();
+            }
+        });
+        m_mw->m_btnObjectSelector->click();
+    };
+    // Alla passata 3 l'azione; alle 2, 5 e 8 il tempo della geometria della banda.
+    const auto record = [&](const QString &name, const std::function<void()> &at3, QList<float> &times) {
+        int step = 0;
+        bool busy = false;
+        return recordRealVideo(2, 24, name, [&]() {
+            if (busy) return;
+            busy = true;
+            ++step;
+            if (step == 2 || step == 5 || step == 8) times << gl->m_objects[size_t(band)]->timeGeom;
+            if (step == 3) at3();
+            busy = false;
+        }, 1, 1);
+    };
+    // 1. Master STOP durante il REC: la banda resta ferma anche dopo.
+    {
+        QList<float> times;
+        const bool recorded = record(QStringLiteral("rec-geom-stop.mp4"), [&]() { m_mw->m_btnStart->click(); }, times);
+        const bool frozen = times.size() == 3 && times[1] == times[2];
+        wait(300);
+        check(recorded && frozen && !animating(band) && m_mw->m_btnStart->text().toUpper() == QLatin1String("START"),
+              QStringLiteral("REC, master STOP a meta': la geometria si ferma nel video (t %1) e resta ferma dopo il REC "
+                             "(orologio della banda %2, master %3)")
+                  .arg(times.size() == 3 ? QStringLiteral("%1 %2 %3").arg(times[0]).arg(times[1]).arg(times[2]) : QString())
+                  .arg(animating(band)).arg(m_mw->m_btnStart->text()));
+    }
+    // 2. Col master acceso, il selettore sull'ambiente: la banda continua, e a fine
+    // REC l'orologio non si accende sull'ambiente.
+    {
+        m_mw->m_btnStart->click();   // START
+        wait(500);
+        QList<float> times;
+        const bool recorded = record(QStringLiteral("rec-geom-select.mp4"), [&]() { pick(0); }, times);
+        const bool rising = times.size() == 3 && times[1] > times[0] && times[2] > times[1];
+        wait(300);
+        check(recorded && rising && gl->selectedObject() == 0 && !animating(0) && !animating(1) && animating(band),
+              QStringLiteral("REC, ambiente selezionato a meta': la banda continua (t %1), a fine REC l'orologio della "
+                             "geometria resta suo (orologi ambiente %2, toro %3, banda %4)")
+                  .arg(times.size() == 3 ? QStringLiteral("%1 %2 %3").arg(times[0]).arg(times[1]).arg(times[2]) : QString())
+                  .arg(animating(0)).arg(animating(1)).arg(animating(band)));
     }
 }
 

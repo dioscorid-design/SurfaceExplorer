@@ -1411,11 +1411,12 @@ void VideoRecorder::toggleRecord()
     // era fermo solo il loro OROLOGIO). restoreState resta per i soli percorsi
     // di annullamento pre-loop, dove il ripristino completo e' ancora giusto.
     //
-    // Qui si riavviano solo i clock live che il loop pilotava direttamente:
-    if (wasTimeAnimating) {
-        m_mainWindow->ui->glWidget->setSurfaceAnimating(true);
-        m_mainWindow->ui->glWidget->startAnimationTimer();
-    }
+    // Anche gli orologi: quello della geometria e' dell'oggetto, e lo hanno gia'
+    // scritto i comandi durante il REC (master STOP/START, Stop del dock). Qui
+    // c'era setSurfaceAnimating(true) se era acceso all'avvio: ripartiva anche
+    // fermato col master, e dopo un cambio di oggetto si accendeva sul
+    // selezionato di adesso. Resta solo la pompa dei ridisegni, accesa come prima.
+    if (wasTimeAnimating) m_mainWindow->ui->glWidget->startAnimationTimer();
     m_mainWindow->ui->glWidget->update();
 
     // WATCHDOG SOSPESO FINO A FILE CREATO.
