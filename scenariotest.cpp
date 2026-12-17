@@ -1151,6 +1151,11 @@ QStringList ScenarioTest::surfaceControlsProblems()
     // sonda dei lati coperti, GLWidget::borderAvailability).
     GLWidget *gl = ui->glWidget;
     const bool closed = gl->borderAvailability() == GLWidget::BorderAvailability::None;
+    // Sonda non ancora arrivata (Unknown): il radio tiene l'ultimo stato
+    // conosciuto, che non si puo' giudicare. Succedeva sulle curve solide
+    // chiuse dei record animati o in rotazione: la sonda riparte quando la forma
+    // cambia, il radio resta giustamente spento, e il test lo voleva acceso.
+    const bool borderKnown = rm || gl->borderAvailability() != GLWidget::BorderAvailability::Unknown;
     // L'ambiente di una scena non ha superficie: il bersaglio e' lo sfondo.
     const bool sceneEnvironment = m_mw->sceneEnvironmentSelected();
 
@@ -1161,7 +1166,7 @@ QStringList ScenarioTest::surfaceControlsProblems()
         // la via del ritorno e devono restare cliccabili (non sull'ambiente di
         // una scena, dove non c'e' superficie a cui tornare).
         { "radio Surface",      ui->radioSurface,    !sceneEnvironment },
-        { "radio Border",       ui->radioBorder,     !rm && !closed && !sceneEnvironment },
+        { "radio Border",       borderKnown ? ui->radioBorder : nullptr, !rm && !closed && !sceneEnvironment },
         // Lo sfondo di una scena e' dell'ambiente (2026-12-13).
         { "radio Background",   ui->radioBackground, !m_mw->sceneStarted() || sceneEnvironment },
         { "Base",               ui->radioBasic,      !onBg },
@@ -18986,6 +18991,10 @@ void ScenarioTest::runRendererAllScenarios()
     int ok = 0;
     for (const QString &rel : rels) {
         if (!(rel.startsWith(QLatin1String("records/")) ? loadRecord(rel) : loadSurface(rel))) continue;
+        // La sonda dei lati coperti (radio Border), al massimo 2 s.
+        for (int i = 0; i < 20 && !m_mw->implicitMode()
+                        && m_mw->ui->glWidget->borderAvailability() == GLWidget::BorderAvailability::Unknown; ++i)
+            wait(100);
         QStringList bad;
         if (m_mw->isSceneEmpty()) bad << QStringLiteral("scena vuota");
         if (m_mw->m_emptySceneGated || !ui->stepSlider->isEnabled())
