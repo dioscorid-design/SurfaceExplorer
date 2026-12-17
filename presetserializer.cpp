@@ -651,6 +651,8 @@ void PresetSerializer::captureCommonState(LibraryItem &d)
     } else {
         d.renderMode = mw->m_scene.renderMode;
     }
+    // La luce, nel file solo se non e' quella di partenza del tipo.
+    d.lightStyle = mw->m_scene.lightStyle == MainWindow::defaultLightStyle(d.isImplicitMode) ? -1 : mw->m_scene.lightStyle;
     // Spessore del guscio: dipende da come e' scritta l'equazione, quindi e' un
     // parametro della superficie. Marcher: quale dei due radio (Fast/Precise).
     d.shellThickness = gl->shellThickness();

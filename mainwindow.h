@@ -1719,6 +1719,11 @@ private:
     // di un record: viste e velocita' dei path (0 = chiave assente: il
     // default), ultimo moto camera ("none" = fermo: nessuno).
     static void choicesFromItem(const LibraryItem &d, SceneState *s);
+    // La luce di partenza di un tipo di superficie, quella di sempre: Side il ray
+    // marching (le due luci laterali), Front le parametriche. Un preset senza la
+    // chiave "lighting" si apre con lei, e Save la scrive solo se diversa.
+    static int defaultLightStyle(bool rayMarching) { return rayMarching ? 1 : 0; }
+    void refreshLightStyleUi();   // il selettore Lighting: la luce della superficie
     static void motionFromItem(const LibraryItem &d, SceneState *s);
     // La superficie -- o la fascia selezionata, in ambito Mesh -- e' in
     // wireframe: la texture non si disegna. Vedi l'implementazione.

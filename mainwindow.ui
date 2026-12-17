@@ -631,6 +631,23 @@ QFrame#panelBackgroundTarget QRadioButton { background: transparent; }</string>
             </widget>
            </item>
            <item>
+            <widget class="QComboBox" name="comboLightStyle">
+             <property name="toolTip">
+              <string>Front light: from the viewer, like the parametric surfaces. Side lights: two lights from the side, like the ray marching surfaces.</string>
+             </property>
+             <item>
+              <property name="text">
+               <string>Front light</string>
+              </property>
+             </item>
+             <item>
+              <property name="text">
+               <string>Side lights</string>
+              </property>
+             </item>
+            </widget>
+           </item>
+           <item>
             <widget class="QLabel" name="lblFill">
              <property name="text">
               <string>Headlight</string>
@@ -639,7 +656,7 @@ QFrame#panelBackgroundTarget QRadioButton { background: transparent; }</string>
               <set>Qt::AlignmentFlag::AlignCenter</set>
              </property>
              <property name="toolTip">
-              <string>Extra light coming from the viewer. Not active with parametric surfaces.</string>
+              <string>Extra light coming from the viewer.</string>
              </property>
             </widget>
            </item>
@@ -659,7 +676,7 @@ QFrame#panelBackgroundTarget QRadioButton { background: transparent; }</string>
                  <enum>Qt::Orientation::Horizontal</enum>
                 </property>
                 <property name="toolTip">
-                 <string>Extra light coming from the viewer. Not active with parametric surfaces.</string>
+                 <string>Extra light coming from the viewer.</string>
                 </property>
                </widget>
               </item>

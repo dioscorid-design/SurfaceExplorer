@@ -243,6 +243,7 @@ private:
     void runRollScenarios();
     // Il polo di una sfera: la normale di ripiego sul polo ha il verso dei
     // vicini (surface.vert, calculateFinalNormal). Da sola: --scenario-only pole-normal.
+    void runLightingScenarios();   // la luce della superficie, Front e Side (selettore Lighting)
     void runPoleNormalScenario();
     void runErgosphereInsideScenario();
     // Il Panorama 360, terzo posto di Projection sulle implicite. Da sola:

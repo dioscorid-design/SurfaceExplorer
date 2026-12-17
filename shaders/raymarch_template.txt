@@ -33,6 +33,8 @@ layout(std140, binding=0) uniform SceneUBO {
     float u_tubeRings; float u_tubeFramesOn; float u_tubeFrameBlend; float u_sharedEdgesOn;
     float u_globalTexture; float u_wireHalfWidth; float u_wireViewW; float u_wireViewH;
     float u_captureVerticalScale;
+    // La luce della superficie: 0 = Front, 1 = Side (vedi UboData::u_lightStyle).
+    float u_lightStyle;
 } ubuf;
 
 layout(binding=1) uniform sampler2D tex;
@@ -664,6 +666,7 @@ bool marchInnerExit(vec3 rayPos, vec3 rayDir, float tStart, out vec3 pHit) {
 // pixel. Ora zero inversioni nel loop di shading.
 vec3 g_mainLight_model;
 vec3 g_backLight_model;
+vec3 g_frontLight_model;
 
 void setupLights() {
     // LUCE PRINCIPALE: laterale (da destra-alto, spazio camera) per dare modellato
@@ -677,6 +680,8 @@ void setupLights() {
     mat3 camToModel = mat3(inverse(ubuf.u_mvMatrix));
     g_mainLight_model = normalize(camToModel * mainLight_cam);
     g_backLight_model = normalize(camToModel * backLight_cam);
+    // La luce Front (u_lightStyle 0): quella delle mesh, lungo l'asse di vista.
+    g_frontLight_model = normalize(camToModel * vec3(0.0, 0.0, 1.0));
 }
 
 // --- SHADING CONDIVISO ---
@@ -697,7 +702,8 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
     vec3 n_model = useInner ? calcNormalInner(pModel) : calcNormal(pModel);
     vec3 viewDir_model = -rayDir;
 
-    float ao = withAO ? calcAO(pModel, n_model) : 1.0;
+    // L'occlusione serve solo alla luce Side (l'ambiente 0.15 * ao).
+    float ao = (withAO && ubuf.u_lightStyle > 0.5) ? calcAO(pModel, n_model) : 1.0;
 
     vec3 mainLight_model = g_mainLight_model;
     vec3 backLight_model = g_backLight_model;
@@ -745,17 +751,28 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
 
     float ambient  = 0.15 * ao;
     float totalLight = diffMain + diffBack + diffFill + ambient;
-
-    vec3 textureCol = ubuf.color;
-    %TEXTURE_CODE%
-    vec3 baseColor = textureCol * totalLight * ubuf.u_lightIntensity;
-
     float spec = 0.0;
     if (ubuf.useSpecular != 0 && diffMain > 0.0) {
         vec3 reflectDir = reflect(-mainLight_model, n_model);
         float specAngle = max(dot(viewDir_model, reflectDir), 0.0);
         spec = pow(specAngle, 64.0) * 0.4 * ubuf.u_lightIntensity;
     }
+    // FRONT (u_lightStyle 0), la luce delle superfici parametriche
+    // (surface.frag, ILLUMINAZIONE DIFFUSA e SPECULARE): frontale, lungo l'asse
+    // di vista della camera, diffusa 0.3 + 0.7 |coseno|, su tutti e due i lati;
+    // il riflesso del Phong 0.3 |coseno fra mediano e normale|^64. Quella sopra
+    // e' la SIDE (u_lightStyle 1), la luce storica del ray marching.
+    if (ubuf.u_lightStyle < 0.5) {
+        float cosLight = clamp(abs(dot(n_model, g_frontLight_model)), 0.0, 1.0);
+        float cosHalf = clamp(abs(dot(n_model, normalize(g_frontLight_model + viewDir_model))), 0.0, 1.0);
+        totalLight = 0.3 + 0.7 * cosLight + diffFill;
+        spec = (ubuf.useSpecular != 0) ? pow(cosHalf, 64.0) * 0.3 * ubuf.u_lightIntensity : 0.0;
+    }
+
+    vec3 textureCol = ubuf.color;
+    %TEXTURE_CODE%
+    vec3 baseColor = textureCol * totalLight * ubuf.u_lightIntensity;
+
     return baseColor + vec3(spec);
 }
 

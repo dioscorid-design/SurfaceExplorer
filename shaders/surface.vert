@@ -163,8 +163,11 @@ layout(std140, binding = 0) uniform SceneUBO {
     float u_wireViewH;
     // La fascia di una cattura piu' larga della vista: NON USATO QUI (lo legge
     // il ray marching in stereografica), dichiarato per la regola Adreno.
-    // Ultimo campo di UboData.
     float u_captureVerticalScale;
+    // La luce della superficie (Front/Side): NON USATO QUI (la applica il
+    // fragment), dichiarato per la regola Adreno. Ultimo campo di UboData
+    // (prima di _pad4).
+    float u_lightStyle;
 } ubuf;
 
 float sq(float x) { return x*x; }

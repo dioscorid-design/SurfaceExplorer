@@ -2192,6 +2192,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
     m_uboData.renderMode = renderMode;
     m_uboData.lightingMode = is4DActive() ? m_lightingMode4D : 0;
     m_uboData.useSpecular = m_isSpecularEnabled ? 1 : 0;
+    m_uboData.u_lightStyle = float(m_lightStyle);
 
     m_uboData.isFlat = m_isFlatView ? 1 : 0;
     // TRASFORMAZIONE 2D GLOBALE (non il buffer di lavoro della vista 2D): e' la
@@ -3952,7 +3953,8 @@ static_assert(offsetof(UboData, u_sharedEdgesOn) == 480, "UboData: u_sharedEdges
 static_assert(offsetof(UboData, u_globalTexture) == 484, "UboData: u_globalTexture fuori posto");
 static_assert(offsetof(UboData, u_wireHalfWidth) == 488, "UboData: u_wireHalfWidth fuori posto");
 static_assert(offsetof(UboData, u_captureVerticalScale) == 500, "UboData: u_captureVerticalScale fuori posto");
-static_assert(sizeof(UboData) == 512, "UboData: dopo u_globalTexture, i tre campi del wireframe, la fascia della cattura e _pad4 il blocco e' di 512 byte");
+static_assert(offsetof(UboData, u_lightStyle) == 504, "UboData: u_lightStyle fuori posto");
+static_assert(sizeof(UboData) == 512, "UboData: dopo u_globalTexture, i tre campi del wireframe, la fascia della cattura, la luce e _pad4 il blocco e' di 512 byte");
 static_assert(sizeof(UboData) % 16 == 0, "UboData: dimensione non multipla di 16 (std140)");
 
 bool GLWidget::setTubeCurve(const QString &xEq, const QString &yEq, const QString &zEq, const QString &wEq,

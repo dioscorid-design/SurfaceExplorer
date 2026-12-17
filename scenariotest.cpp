@@ -1103,7 +1103,14 @@ QStringList ScenarioTest::surfaceControlsProblems()
         { "Light",              ui->lightSlider,     !onBg && !(m_mw->editingBorder()
                                                                 ? (!rm && m_mw->m_scene.renderMode == 2)
                                                                 : wire) },
-        { "Headlight",          ui->fillLightSlider, !onBg && rm },
+        // Headlight e la luce della superficie seguono Light, per tutti e due i
+        // tipi (2026-12-17).
+        { "Headlight",          ui->fillLightSlider, !onBg && !(m_mw->editingBorder()
+                                                                ? (!rm && m_mw->m_scene.renderMode == 2)
+                                                                : wire) },
+        { "Lighting",           ui->comboLightStyle, !onBg && !(m_mw->editingBorder()
+                                                                ? (!rm && m_mw->m_scene.renderMode == 2)
+                                                                : wire) },
         { "FOV",                ui->fovSliderMain,   !onBg },
         // Gli slider RGB no: in Background seguono la texture dello sfondo
         // (spenti se e' un'immagine, che non usa colori) -- onColorTargetChanged.
@@ -1985,6 +1992,11 @@ void ScenarioTest::run()
     }
     if (m_only == QLatin1String("roll")) {
         runRollScenarios();
+        finish();
+        return;
+    }
+    if (m_only == QLatin1String("lighting")) {
+        runLightingScenarios();
         finish();
         return;
     }
@@ -3880,6 +3892,7 @@ void ScenarioTest::run()
     runStepsScenarios();
     runShapeBackgroundScenarios();
     runRollScenarios();
+    runLightingScenarios();
     runPoleNormalScenario();
     runErgosphereInsideScenario();
     runPanoramaScenarios();
@@ -7858,6 +7871,139 @@ void ScenarioTest::runPanoramaScenarios()
     }
 }
 
+
+// LA LUCE DELLA SUPERFICIE (selettore Lighting del Renderer, SceneState::lightStyle,
+// UboData::u_lightStyle; come nella 2.0): Front, la luce frontale delle
+// parametriche; Side, le due luci laterali del ray marching. Vale per tutti e due
+// i tipi di superficie. Un preset senza la chiave "lighting" si apre con la luce di
+// sempre del suo tipo (Front le parametriche, Side il ray marching), e Save la
+// scrive solo se diversa. La sfera in ray marching e quella parametrica, con la
+// stessa camera, hanno la stessa luce in Front e in Side, in Basic e in Phong
+// (sulla sfera l'occlusione del ray marching non toglie niente). Da guardare:
+// lighting-*.png.
+void ScenarioTest::runLightingScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    QComboBox *combo = m_mw->ui->comboLightStyle;
+    const QString kMesh = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json");
+    const QString kRm = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Luce della superficie: Front e Side, parametriche e ray marching =="));
+    // I pixel della sfera: diversi dallo sfondo (uniforme, l'angolo).
+    const auto sphereMask = [](const QImage &img) {
+        std::vector<bool> m(size_t(img.width()) * size_t(img.height()), false);
+        const QRgb bg = img.pixel(5, 5);
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                m[size_t(y) * size_t(img.width()) + size_t(x)] = img.pixel(x, y) != bg;
+        return m;
+    };
+    // Colori entro 4/255 dentro il 90% del raggio del disco di a.
+    const auto sameColour = [](const QImage &a, const QImage &b, const std::vector<bool> &ma, const std::vector<bool> &mb) {
+        int x0 = a.width(), x1 = -1, y0 = a.height(), y1 = -1;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x) {
+                const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
+                if (i >= ma.size() || !ma[i]) continue;
+                x0 = std::min(x0, x); x1 = std::max(x1, x);
+                y0 = std::min(y0, y); y1 = std::max(y1, y);
+            }
+        const double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1), inner = 0.9 * 0.5 * (x1 - x0);
+        int both = 0, close = 0;
+        for (int y = 0; y < a.height() && a.size() == b.size(); ++y)
+            for (int x = 0; x < a.width(); ++x) {
+                const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
+                if (i >= ma.size() || i >= mb.size() || !ma[i] || !mb[i]) continue;
+                if (std::hypot(x - cx, y - cy) > inner) continue;
+                const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                ++both;
+                close += std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)),
+                                   std::abs(qBlue(p) - qBlue(q))}) <= 4 ? 1 : 0;
+            }
+        return both > 0 ? double(close) / double(both) : 0.0;
+    };
+
+    // 1. LA LUCE DI PARTENZA DEL TIPO, e le foto con la stessa camera.
+    QImage shots[2][2][2];   // [tipo][luce][phong]
+    int startStyle[2] = { -1, -1 }, startCombo[2] = { -1, -1 };
+    bool loaded = true;
+    for (int kind = 0; kind < 2; ++kind) {
+        loaded = loadSurface(kind == 0 ? kMesh : kRm) && loaded;
+        startStyle[kind] = gl->lightStyle();
+        startCombo[kind] = combo->currentIndex();
+        if (gl->isAnimating()) m_mw->onStopClicked();
+        gl->setRotationQuat(QQuaternion());
+        gl->setCameraPos(QVector3D(0.0f, 0.0f, 4.0f));
+        for (int style = 0; style < 2; ++style) {
+            combo->setCurrentIndex(style);
+            for (int phong = 0; phong < 2; ++phong) {
+                gl->setSpecularEnabled(phong == 1);
+                wait(400);
+                shots[kind][style][phong] = gl->grabFramebuffer();
+                shots[kind][style][phong].save(m_outDir + QStringLiteral("/lighting-%1-%2-%3.png")
+                                                   .arg(kind ? QStringLiteral("rm") : QStringLiteral("mesh"),
+                                                        style ? QStringLiteral("side") : QStringLiteral("front"),
+                                                        phong ? QStringLiteral("phong") : QStringLiteral("basic")));
+            }
+        }
+    }
+    check(loaded && startStyle[0] == 0 && startCombo[0] == 0 && startStyle[1] == 1 && startCombo[1] == 1,
+          QStringLiteral("preset senza la chiave \"lighting\": la sfera parametrica si apre in Front (%1, selettore %2), "
+                         "quella in ray marching in Side (%3, selettore %4)")
+              .arg(startStyle[0]).arg(startCombo[0]).arg(startStyle[1]).arg(startCombo[1]));
+
+    // 2. LA STESSA LUCE.
+    for (int style = 0; style < 2; ++style) {
+        const double basic = sameColour(shots[1][style][0], shots[0][style][0], sphereMask(shots[1][style][0]),
+                                        sphereMask(shots[0][style][0]));
+        const double phong = sameColour(shots[1][style][1], shots[0][style][1], sphereMask(shots[1][style][1]),
+                                        sphereMask(shots[0][style][1]));
+        check(basic > 0.99 && phong > 0.99,
+              QStringLiteral("luce %1: la sfera in ray marching e quella parametrica con la stessa camera hanno la stessa "
+                             "luce (colori entro 4/255 dentro il 90% del raggio: %2% in Basic, %3% in Phong; "
+                             "lighting-*-%4-*.png)")
+                  .arg(style ? QStringLiteral("Side") : QStringLiteral("Front")).arg(100.0 * basic, 0, 'f', 2)
+                  .arg(100.0 * phong, 0, 'f', 2).arg(style ? QStringLiteral("side") : QStringLiteral("front")));
+    }
+
+    // 3. NEL FILE, NEL LAVORO NON SALVATO, SALVATA E RIAPERTA.
+    {
+        const auto lightingKey = [&]() {
+            return m_mw->m_presetSerializer->buildSurfaceJson(QStringLiteral("L")).value(QLatin1String("lighting")).toString();
+        };
+        const auto unsaved = [&]() { return m_mw->unsavedKeys().contains(QStringLiteral("scena:lighting")); };
+        loadSurface(kMesh);
+        m_mw->markSceneClean();
+        const QString meshDefault = lightingKey();
+        combo->setCurrentIndex(1);
+        const QString meshSide = lightingKey();
+        const bool dirtySide = unsaved();
+        const QJsonObject sideJson = m_mw->m_presetSerializer->buildSurfaceJson(QStringLiteral("Lighting Side"));
+        combo->setCurrentIndex(0);
+        const bool cleanBack = !unsaved();
+        loadSurface(kRm);
+        const QString rmDefault = lightingKey();
+        combo->setCurrentIndex(0);
+        const QString rmFront = lightingKey();
+        check(meshDefault.isEmpty() && meshSide == QLatin1String("side") && rmDefault.isEmpty()
+                  && rmFront == QLatin1String("front") && dirtySide && cleanBack,
+              QStringLiteral("la chiave \"lighting\" solo se la luce non e' quella del tipo (parametrica: '%1', in Side '%2'; "
+                             "ray marching: '%3', in Front '%4'); cambiarla e' lavoro non salvato (%5), tornare indietro "
+                             "no (%6)")
+                  .arg(meshDefault, meshSide, rmDefault, rmFront).arg(dirtySide).arg(cleanBack));
+        const QString path = m_outDir + QStringLiteral("/lighting-side.json");
+        QFile f(path);
+        const bool written = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(sideJson).toJson()) > 0;
+        f.close();
+        LibraryManager lm;
+        const LibraryItem item = lm.parseJson(path, LibraryType::Surface);
+        if (written && !item.name.isEmpty()) m_mw->applySurfaceExample(item);
+        wait(1000);
+        check(written && gl->lightStyle() == 1 && combo->currentIndex() == 1,
+              QStringLiteral("la sfera parametrica salvata in Side e riaperta: Side (%1, selettore %2)")
+                  .arg(gl->lightStyle()).arg(combo->currentIndex()));
+    }
+}
 
 void ScenarioTest::runPoleNormalScenario()
 {

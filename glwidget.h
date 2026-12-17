@@ -201,7 +201,14 @@ struct UboData {
     // blocco resta di 512 byte. Dichiarato in ENTRAMBI gli shader parametrici
     // (regola Adreno, vedi CLAUDE.md), che non lo usano.
     float u_captureVerticalScale;
-    float _pad4[2];
+    // LA LUCE DELLA SUPERFICIE (selettore Lighting del Renderer): 0 = Front,
+    // quella delle parametriche (frontale, 0.3 + 0.7 |cos|); 1 = Side, quella
+    // storica del ray marching (due luci laterali e ambiente). Secondo posto di
+    // _pad4: il blocco resta di 512 byte, nessun offset si sposta. Dichiarato in
+    // ENTRAMBI gli shader parametrici (regola Adreno, vedi CLAUDE.md) e nel ray
+    // marching; lo usano i due fragment.
+    float u_lightStyle;
+    float _pad4[1];
 };
 
 class GLWidget : public QRhiWidget
@@ -616,6 +623,9 @@ public:
     void setColor(float r, float g, float b);
     void setAlpha(float a);
     void setSpecularEnabled(bool enabled);
+    // La luce della superficie: 0 = Front, 1 = Side (SceneState::lightStyle).
+    void setLightStyle(int style) { m_lightStyle = style; update(); }
+    int lightStyle() const { return m_lightStyle; }
     void setLightIntensity(float intensity);
     // Luce di riempimento dall'osservatore (0 = spenta, default). Vedi
     // u_fillLight in UboData per il perche'. GLOBALE, non per-mesh: e' una
@@ -1817,6 +1827,7 @@ private:
     bool m_raymarchHasInner = false;
     bool m_textureEnabled = false;
     bool m_isSpecularEnabled = false;
+    int m_lightStyle = 0;   // 0 = Front, 1 = Side (UboData::u_lightStyle)
     float alpha = 0.5f;
     float red = 1, green = 1, blue = 1;
     float m_lightIntensity = 1.0f;
