@@ -2024,6 +2024,11 @@ MainWindow::MasterActivity MainWindow::masterActivity() const
     for (int k = 0; k < ui->glWidget->objectCount() && !a.audioAvailable; ++k)
         a.audioAvailable = AudioController::containsAudio(audioSourceOf(k));
     a.audioRunning = m_audioController && m_audioController->isPlaying();
+    // Durante il REC il suono non e' del master: la colonna sonora si decide
+    // all'avvio (il recorder spegne le voci dal vivo e le mescola nel video), e
+    // START/STOP non la toccano (masterStartWhileRecording). Contato, teneva il
+    // master su START con tutto in moto, e premerlo non fermava niente.
+    if (m_isRecording) a.audioAvailable = a.audioRunning = false;
     return a;
 }
 

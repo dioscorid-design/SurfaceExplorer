@@ -7488,6 +7488,7 @@ void ScenarioTest::runVideoFrameScenarios()
     recordingSelectionCheck();
     recordingGeoFlowCheck();
     recordingGeometryClockCheck();
+    recordingSoundMasterCheck();
 }
 
 // UN REC VERO, dal tasto al file: il dialogo del video (durata, fps, la vista, motore
@@ -7737,6 +7738,47 @@ void ScenarioTest::recordingGeometryClockCheck()
                   .arg(times.size() == 3 ? QStringLiteral("%1 %2 %3").arg(times[0]).arg(times[1]).arg(times[2]) : QString())
                   .arg(animating(0)).arg(animating(1)).arg(animating(band)));
     }
+}
+
+// IL MASTER DURANTE IL REC DI UN RECORD COL SUONO. Il recorder spegne le voci dal
+// vivo (la colonna sonora si mescola nel video), e il suono contato dal master lo
+// teneva su START con tutto in moto: il clic chiamava lo START e non fermava niente.
+// La Dynamic Mobius Band (t nelle equazioni, e un suono), superficie sola: master
+// su STOP durante, lo STOP a meta' ferma la geometria nel video e dopo.
+void ScenarioTest::recordingSoundMasterCheck()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!loadRecord(QLatin1String(kParametricRecord))) return;
+    wait(1000);
+    if (m_mw->m_btnStart->text().toUpper() == QLatin1String("START")) m_mw->m_btnStart->click();
+    wait(500);
+    const bool ready = gl->isSurfaceAnimating() && AudioController::containsAudio(m_mw->sceneAudioSource());
+    check(ready, QStringLiteral("REC col suono: la Dynamic Mobius Band e' animata e ha un suono"));
+    if (!ready) return;
+    QList<float> times;
+    QString masterDuring;
+    int step = 0;
+    bool busy = false;
+    const bool recorded = recordRealVideo(2, 24, QStringLiteral("rec-sound-stop.mp4"), [&]() {
+        if (busy) return;
+        busy = true;
+        ++step;
+        if (step == 2 || step == 5 || step == 8) times << gl->m_obj->timeGeom;
+        if (step == 3) {
+            masterDuring = m_mw->m_btnStart->text();
+            m_mw->m_btnStart->click();
+        }
+        busy = false;
+    }, 1, 1);
+    const bool frozen = times.size() == 3 && times[1] == times[2];
+    wait(300);
+    check(recorded && masterDuring.toUpper() == QLatin1String("STOP") && frozen && !gl->isSurfaceAnimating()
+              && m_mw->m_btnStart->text().toUpper() == QLatin1String("START"),
+          QStringLiteral("REC (record col suono), master su %1 durante, STOP a meta': la geometria si ferma nel video "
+                         "(t %2) e resta ferma dopo il REC (orologio %3, master %4)")
+              .arg(masterDuring)
+              .arg(times.size() == 3 ? QStringLiteral("%1 %2 %3").arg(times[0]).arg(times[1]).arg(times[2]) : QString())
+              .arg(gl->isSurfaceAnimating()).arg(m_mw->m_btnStart->text()));
 }
 
 // UN REC VERO su una superficie sola che gira (segnalato dall'utente, 2026-12-16): col

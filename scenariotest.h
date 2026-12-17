@@ -299,6 +299,7 @@ private:
     bool recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during,
                          int resolution = 0, int engine = 0);
     void recordingRealCheck();
+    void recordingSoundMasterCheck();  // il master durante il REC di un record col suono
     void recordingGeometryClockCheck(); // l'orologio della geometria a fine REC (master, selettore)
     void recordingGeoFlowCheck();     // il flusso geodetico animato durante un REC vero (selettore, master)
     void recordingSelectionCheck();   // cambio di oggetto dal selettore durante un REC vero   // un REC vero: il master e i tasti durante   // i tasti della barra, il master e la Library durante il REC
