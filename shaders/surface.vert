@@ -190,6 +190,9 @@ layout(std140, binding = 0) uniform SceneUBO {
     // Dove comincia la marcia del ray marching: NON USATO QUI (lo legge
     // raymarch_template.txt), dichiarato per la regola Adreno.
     float u_rayNear;
+    // La luce dell'oggetto (Front/Side): NON USATO QUI (la applica il
+    // fragment), dichiarato per la regola Adreno.
+    float u_lightStyle;
     // La nebbia della scena S3 (colore, densita'): NON USATO QUI (la applica
     // il fragment, sphericalFog; il vertex passa solo la distanza lungo il
     // raggio, v_spherical), dichiarato per la regola Adreno. Ultimo campo di

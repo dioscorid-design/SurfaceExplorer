@@ -836,8 +836,8 @@ Vec3 rmRotateTo(const Vec3 &x, const Vec3 &from, const Vec3 &to)
     const Vec3 u = normalized(std::abs(from.x) < 0.9 ? cross(from, {1.0, 0.0, 0.0}) : cross(from, {0.0, 1.0, 0.0}));
     return sub(mul(u, 2.0 * dot3(u, x)), x);
 }
-// s3ShadingVectors: la normale nel riferimento di vista e luci (nc), e vista
-// e una luce negli assi del modello.
+// s3ViewDirection: la normale nel riferimento della vista (nc), e la vista (che
+// in S3 e' anche la luce) negli assi del modello.
 Vec3 rmShadingNormal(const RmRay &ray, const Vec3 &p, const Vec3 &n)
 {
     const Vec4 N = shaderNormal(*ray.pose, p, normalized(n));
@@ -852,12 +852,11 @@ Vec3 rmShadingNormal(const RmRay &ray, const Vec3 &p, const Vec3 &n)
     const Vec3 raw = sub(mul(spatial(N), P.w), mul(spatial(P), N.w));
     return normalized(P.w < 0.0 ? Vec3{raw.x, -raw.y, -raw.z} : raw);
 }
-void rmShading(const RmRay &ray, const Vec3 &p, const Vec3 &n, const Vec3 &light, Vec3 &viewM, Vec3 &lightM)
+Vec3 rmViewDirection(const RmRay &ray, const Vec3 &p, const Vec3 &n)
 {
     const Vec3 nc = rmShadingNormal(ray, p, n);
     const Vec3 viewV = ray.view == 1 ? mul(ray.d, -1.0) : Vec3{0.0, 0.0, 1.0};
-    viewM = rmRotateTo(viewV, nc, n);
-    lightM = rmRotateTo(light, nc, n);
+    return rmRotateTo(viewV, nc, n);
 }
 
 void testRayMarching()
@@ -991,14 +990,13 @@ void testRayMarching()
           format("la palla dell'oggetto lungo il raggio: agli estremi della finestra la distanza dal centro e' il "
                  "raggio della palla (errore %.1e su %d raggi)", bound, hits));
 
-    // 4. LA LUCE: il prodotto con n_model (il gradiente nel modello) dei
-    // vettori di s3ShadingVectors e' il coseno vero di S3 fra la normale della
-    // superficie e la luce della camera trasportata lungo il raggio (e la
-    // vista, la tangente del raggio verso la camera). La normale vera:
-    // perpendicolare alle immagini delle tangenti, con le differenze finite.
-    // Nell'immagine diretta e nell'altra.
+    // 4. LA LUCE: il prodotto con n_model (il gradiente nel modello) del
+    // vettore di s3ViewDirection e' il coseno vero di S3 fra la normale della
+    // superficie e la tangente del raggio verso la camera, il coseno con cui
+    // surface.frag illumina le mesh. La normale vera: perpendicolare alle
+    // immagini delle tangenti, con le differenze finite. Nell'immagine diretta
+    // e nell'altra.
     double lightErr = 0.0;
-    const Vec3 lightCam = normalized({1.0, 1.5, 1.0});
     for (int i = 0; i < 300; ++i) {
         const ShaderPose pose = randomPose();
         const Vec3 p = randomVec(2.0);
@@ -1026,16 +1024,11 @@ void testRayMarching()
             const Vec3 d = mul(spatial(P), (img == 0 ? 1.0 : -1.0) / lp);
             double s = std::atan2(dot3(spatial(P), d), P.w);
             if (s < 0.0) s += 2.0 * kPi;
-            // La tangente del raggio in P, e la luce trasportata: la sua
-            // componente lungo d va sulla tangente, il resto resta.
+            // La tangente del raggio in P.
             const Vec4 T = {std::cos(s) * d.x, std::cos(s) * d.y, std::cos(s) * d.z, -std::sin(s)};
-            const double ld = dot3(lightCam, d);
-            const Vec3 lperp = sub(lightCam, mul(d, ld));
-            const Vec4 L = add4(scale4(T, ld), {lperp.x, lperp.y, lperp.z, 0.0});
-            const double cosLight = dot(N, L), cosView = -dot(N, T);
-            Vec3 viewM, lightM;
-            rmShading(rmRay(pose, d), p, n, lightCam, viewM, lightM);
-            lightErr = std::max({lightErr, std::abs(dot3(n, lightM) - cosLight), std::abs(dot3(n, viewM) - cosView)});
+            const double cosView = -dot(N, T);
+            const Vec3 viewM = rmViewDirection(rmRay(pose, d), p, n);
+            lightErr = std::max(lightErr, std::abs(dot3(n, viewM) - cosView));
         }
     }
     check(lightErr < 1e-6,
@@ -1075,10 +1068,8 @@ void testRayMarching()
             const Vec3 a1 = image(t1), a2 = image(t2), an = image(n);
             chartOff = std::max({chartOff, std::abs(dot3(nc, a1)) / len3(a1), std::abs(dot3(nc, a2)) / len3(a2)});
             if (dot3(nc, an) <= 0.0) ++wrongSide;
-            Vec3 viewM, lightM;
-            rmShading(ray, p, n, lightCam, viewM, lightM);
-            chartLight = std::max({chartLight, std::abs(dot3(n, lightM) - dot3(nc, lightCam)),
-                                   std::abs(dot3(n, viewM) - nc.z)});
+            const Vec3 viewM = rmViewDirection(ray, p, n);
+            chartLight = std::max(chartLight, std::abs(dot3(n, viewM) - nc.z));
         }
     }
     check(chartOff < 1e-6 && chartLight < 1e-9 && wrongSide == 0,

@@ -799,6 +799,7 @@ MainWindow::SceneState MainWindow::defaultScene(int index, bool loadDefaultSurfa
     s.meshCount = QStringLiteral("1");
     s.space.clear();
     s.renderMode = 0;
+    s.lightStyle = defaultLightStyle(index == 1);   // la luce di partenza del tipo
     s.lightingMode4D = 0;
     s.bgColor = defaultBackgroundColor();
     s.bgTexColor1 = QColor::fromRgbF(0.2f, 0.2f, 0.8f);
@@ -884,6 +885,7 @@ void MainWindow::assignSceneTexts(const SceneState &s)
     m_scene.space = s.space;
     setTubesTab(s.tubesTab);
     m_scene.renderMode = s.renderMode;
+    m_scene.lightStyle = s.lightStyle;
 
     m_scene.discreteConsts = s.discreteConsts;
     m_scene.minConsts = s.minConsts;
@@ -982,6 +984,9 @@ void MainWindow::choicesFromItem(const LibraryItem &d, SceneState *s)
     s->implicitShell = !d.isImplicitMode || d.renderMode >= 10;
     s->renderMode = (d.isImplicitMode && d.renderMode >= 10) ? d.renderMode - 10 : d.renderMode;
     if (s->renderMode != 1 && s->renderMode != 2) s->renderMode = 0;
+    // La luce: senza chiave quella di partenza del tipo, che e' l'aspetto di
+    // sempre (Front le parametriche, Side il ray marching).
+    s->lightStyle = d.lightStyle >= 0 ? d.lightStyle : defaultLightStyle(d.isImplicitMode);
 }
 
 void MainWindow::motionFromItem(const LibraryItem &d, SceneState *s)

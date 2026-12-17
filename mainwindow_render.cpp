@@ -1206,6 +1206,14 @@ void MainWindow::setupRendererDock()
         ui->borderThicknessSlider->setSliderPosition(sliderFromBorderThickness(t));
     });
 
+    // LA LUCE DELL'OGGETTO (Front / Side), per il selezionato, mesh e ray
+    // marching (ObjectState::lightStyle, UboData::u_lightStyle).
+    connect(ui->comboLightStyle, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (index < 0 || index == m_scene.lightStyle) return;
+        m_scene.lightStyle = index;
+        ui->glWidget->setLightStyle(index);
+    });
+
     connect(ui->fillLightSlider, &QSlider::valueChanged, this, [this](int val){
         const float v = val * 0.012f;          // 0..100 -> 0.00..1.20
         ui->glWidget->setFillLight(v);
@@ -2073,6 +2081,8 @@ void MainWindow::updateRenderState()
     // 4. APPLICAZIONE AL MOTORE GRAFICO
     if (ui->glWidget) {
         ui->glWidget->setSpecularEnabled(isPhong);
+        ui->glWidget->setLightStyle(m_scene.lightStyle);
+        refreshLightStyleUi();
 
         // Texture di superficie: accesa = intenzione e non wireframe (il
         // wireframe di UNA fascia non la spegne). Regola in un punto solo.
@@ -2135,19 +2145,14 @@ void MainWindow::updateRenderState()
         if (ui->shellThicknessSlider) ui->shellThicknessSlider->setEnabled(shellUsable);
     }
 
-    // FILL LIGHT: solo in Ray Marching. Lo shader parametrico DICHIARA
-    // u_fillLight (il blocco UBO deve combaciare campo per campo col fragment,
-    // regola Adreno) ma non lo usa, e non per una dimenticanza: il ramo
-    // parametrico illumina con abs(dot(N,L)) -- two-sided, quindi la faccia
-    // interna di un tubo e' gia' illuminata quanto l'esterna -- e alza il
-    // risultato con un fondo fisso (0.3 + 0.7*diff), per cui nessuna faccia
-    // scende sotto il 30%. Non ha le zone nere che questa luce va a recuperare:
-    // nel ray marching una faccia radente misurava 0.06 su 1.
-    // Sommarci un riempimento schiarirebbe tutto invece di recuperare le ombre,
-    // appiattendo il modellato. Quindi il controllo si SPEGNE qui, invece di
-    // restare acceso senza fare nulla.
-    if (ui->lblFill)    ui->lblFill->setEnabled(isImplicitMode);
-    if (ui->widgetFill) ui->widgetFill->setEnabled(isImplicitMode);
+    // FILL LIGHT (Headlight): per tutti e due i tipi di superficie, dal
+    // 2026-12-17. Fino ad allora solo in ray marching: le parametriche avevano
+    // la sola luce frontale (0.3 + 0.7 |cos|, nessuna faccia sotto il 30%), e
+    // non c'erano zone nere da recuperare. Con la luce Side (le due luci
+    // laterali, selettore Lighting) anche le mesh le hanno. Segue la luce: spenta
+    // in wireframe, dove la superficie e' a colore piatto.
+    if (ui->lblFill)    ui->lblFill->setEnabled(transpUsable);
+    if (ui->widgetFill) ui->widgetFill->setEnabled(transpUsable);
 
     // RAY STEPS e STEP RELAX restano ACCESI anche col marcher "Precise". Erano
     // stati spenti come "senza effetto", ed era sbagliato: in Precise governano
@@ -2289,11 +2294,13 @@ void MainWindow::updateSurfaceControlsGate()
     const bool onBackground = editingSceneLayer();
     if (ui->panelSurfaceModes) ui->panelSurfaceModes->setEnabled(!onBackground);
     refreshFovControls();
-    if (!onBackground) return;
-    for (QWidget *w : { static_cast<QWidget*>(ui->lblTrans), static_cast<QWidget*>(ui->panelSliderTrans),
-                        static_cast<QWidget*>(ui->lblLight), static_cast<QWidget*>(ui->widget_2),
-                        static_cast<QWidget*>(ui->lblFill),  static_cast<QWidget*>(ui->widgetFill) })
-        if (w) w->setEnabled(false);
+    if (onBackground) {
+        for (QWidget *w : { static_cast<QWidget*>(ui->lblTrans), static_cast<QWidget*>(ui->panelSliderTrans),
+                            static_cast<QWidget*>(ui->lblLight), static_cast<QWidget*>(ui->widget_2),
+                            static_cast<QWidget*>(ui->lblFill),  static_cast<QWidget*>(ui->widgetFill) })
+            if (w) w->setEnabled(false);
+    }
+    refreshLightStyleUi();   // segue Light
 }
 
 // Gate dei controlli di RESA sulla scena vuota. Sede unica, chiamata sia da
@@ -2317,6 +2324,9 @@ void MainWindow::applyEmptySceneGating()
         if (ui->panelSliderTrans) ui->panelSliderTrans->setEnabled(false);
         if (ui->lblLight)         ui->lblLight->setEnabled(false);
         if (ui->widget_2)         ui->widget_2->setEnabled(false);
+        if (ui->lblFill)          ui->lblFill->setEnabled(false);
+        if (ui->widgetFill)       ui->widgetFill->setEnabled(false);
+        refreshLightStyleUi();   // segue Light
 
         ui->uDensity->setEnabled(false);
         ui->vDensity->setEnabled(false);
@@ -3071,6 +3081,8 @@ int MainWindow::shownRenderMode() const
 // spento.
 void MainWindow::refreshRenderRadios()
 {
+    // Il selettore della luce segue l'oggetto come i radio (selezione, load).
+    refreshLightStyleUi();
     if (!ui->radioBasic || !ui->radioPhong || !ui->radioWF) return;
     const int mode = shownRenderMode();
 
@@ -3652,4 +3664,23 @@ void MainWindow::updateMeshCountControls()
         ui->lineMeshCount->setText(shown);
     }
     pushMeshCountSlider();
+}
+
+// Il selettore della luce mostra quella dell'oggetto selezionato. In H3 e in S3
+// e' spento: li' la luce arriva lungo il raggio che forma l'immagine (non ci
+// sono direzioni parallele da cui far arrivare le luci laterali), e lo shader
+// usa sempre la Front (GLWidget, u_lightStyle).
+void MainWindow::refreshLightStyleUi()
+{
+    if (!ui->comboLightStyle || !ui->glWidget) return;
+    const QSignalBlocker blocker(ui->comboLightStyle);
+    const bool curved = ui->glWidget->curvedSpace();
+    ui->comboLightStyle->setCurrentIndex(curved ? 0 : m_scene.lightStyle);
+    // Acceso come lo slider Light (spento in wireframe, sullo sfondo, a scena
+    // vuota e sugli oggetti fissi), e mai in H3/S3.
+    ui->comboLightStyle->setEnabled(!curved && (!ui->widget_2 || ui->widget_2->isEnabled()));
+    ui->comboLightStyle->setToolTip(curved
+        ? tr("In H3 and S3 the light comes along the ray that makes the image: front light only.")
+        : tr("Front light: from the viewer, like the parametric surfaces. Side lights: two lights from the side, "
+             "like the ray marching surfaces. For the selected object, both kinds of surface."));
 }

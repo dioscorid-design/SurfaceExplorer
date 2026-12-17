@@ -220,7 +220,13 @@ struct UboData {
     // Dichiarato in ENTRAMBI gli shader parametrici (regola Adreno, vedi
     // CLAUDE.md), che non lo usano.
     float u_rayNear;
-    float _pad4[1];
+    // LA LUCE DELL'OGGETTO (selettore Lighting del Renderer): 0 = Front, quella
+    // delle parametriche (frontale, 0.3 + 0.7 |cos|); 1 = Side, quella storica
+    // del ray marching (due luci laterali e ambiente). In H3 e in S3 sempre 0.
+    // Ultimo posto di _pad4: il blocco resta di 528 byte, nessun offset si
+    // sposta. Dichiarato in ENTRAMBI gli shader parametrici (regola Adreno,
+    // vedi CLAUDE.md) e nel ray marching; lo usano i due fragment.
+    float u_lightStyle;
     // LA NEBBIA DELLA SCENA S3 (surface.frag, sphericalFog): rgb = il colore,
     // quello di fondo della scena (m_bgColor); a = la densita' per raggio di
     // curvatura lungo il raggio di luce (0 = niente nebbia). Fuori da S3 vale
@@ -878,6 +884,9 @@ public:
     void setColor(float r, float g, float b);
     void setAlpha(float a);
     void setSpecularEnabled(bool enabled);
+    // La luce dell'oggetto selezionato: 0 = Front, 1 = Side (ObjectState::lightStyle).
+    void setLightStyle(int style) { m_obj->lightStyle = style; update(); }
+    int lightStyle() const { return m_obj->lightStyle; }
     void setLightIntensity(float intensity);
     // Luce di riempimento dall'osservatore (0 = spenta, default). Vedi
     // u_fillLight in UboData per il perche'. GLOBALE, non per-mesh: e' una

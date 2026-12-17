@@ -602,6 +602,7 @@ void MainWindow::setSceneSpace(SceneSpace space)
             .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic")));
     }
     refreshFogControls();
+    refreshLightStyleUi();   // in H3 e in S3 solo la luce frontale
     // Il pannello del reticolo dello spazio nuovo: nascosto fuori dalle scene
     // e nel 4D, il suo reticolo in 3D, H3 e S3.
     refreshLatticeControls();

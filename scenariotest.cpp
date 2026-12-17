@@ -97,6 +97,36 @@
 #include "inputhandler.h"
 
 namespace {
+// LA STESSA LUCE SU DUE IMMAGINI DELLA STESSA SFERA (ray marching e parametrica
+// nella stessa posa): la frazione dei pixel coperti da tutte e due, dentro il
+// 90% del raggio del disco di `a` (centro e raggio dal riquadro della maschera
+// ma), con i colori entro 4/255. Nell'anello esterno la luce cambia in fretta e
+// la mesh si scosta di qualche unita' per la tassellazione vicino alla sagoma.
+double sameColourInDisc(const QImage &a, const QImage &b, const std::vector<bool> &ma, const std::vector<bool> &mb)
+{
+    int x0 = a.width(), x1 = -1, y0 = a.height(), y1 = -1;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x) {
+            const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
+            if (i >= ma.size() || !ma[i]) continue;
+            x0 = std::min(x0, x); x1 = std::max(x1, x);
+            y0 = std::min(y0, y); y1 = std::max(y1, y);
+        }
+    const double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1), inner = 0.9 * 0.5 * (x1 - x0);
+    int both = 0, close = 0;
+    for (int y = 0; y < a.height() && a.size() == b.size(); ++y)
+        for (int x = 0; x < a.width(); ++x) {
+            const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
+            if (i >= ma.size() || i >= mb.size() || !ma[i] || !mb[i]) continue;
+            if (std::hypot(x - cx, y - cy) > inner) continue;
+            const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+            const int d = std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)),
+                                    std::abs(qBlue(p) - qBlue(q))});
+            ++both;
+            close += d <= 4 ? 1 : 0;
+        }
+    return both > 0 ? double(close) / double(both) : 0.0;
+}
 const char *kParametricRecord = "records/Animations/Parametric/Surfaces/Equations/R3/Dynamic Mobius Band.json";
 const char *kImplicitRecord   = "records/Animations/Implicit/3D/Morphing Rosette.json";
 const char *kMultiMeshRecord  = "records/Rotations/Parametric/Surfaces/Multi Meshes/Brieskorn-Pham (3,5).json";
@@ -1143,7 +1173,13 @@ QStringList ScenarioTest::surfaceControlsProblems()
         { "Light",              ui->lightSlider,     !onBg && !(m_mw->editingBorder()
                                                                 ? (!rm && m_mw->m_scene.renderMode == 2)
                                                                 : wire) },
-        { "Headlight",          ui->fillLightSlider, !onBg && rm },
+        // Headlight e la luce dell'oggetto seguono Light, per tutti e due i tipi
+        // (2026-12-17; il selettore e' spento anche in H3/S3).
+        { "Headlight",          ui->fillLightSlider, !onBg && !(m_mw->editingBorder()
+                                                                ? (!rm && m_mw->m_scene.renderMode == 2)
+                                                                : wire) },
+        { "Lighting",           ui->comboLightStyle, !onBg && !gl->curvedSpace()
+                                                     && !(m_mw->editingBorder() ? (!rm && m_mw->m_scene.renderMode == 2) : wire) },
         { "FOV",                ui->fovSliderMain,   !onBg },
         // Gli slider RGB no: in Background seguono la texture dello sfondo
         // (spenti se e' un'immagine, che non usa colori) -- onColorTargetChanged.
@@ -2257,6 +2293,11 @@ void ScenarioTest::run()
     }
     if (m_only == QLatin1String("scene-space")) {
         runSceneSpaceScenarios();
+        finish();
+        return;
+    }
+    if (m_only == QLatin1String("lighting")) {
+        runLightingScenarios();
         finish();
         return;
     }
@@ -4258,6 +4299,7 @@ void ScenarioTest::run()
     runObjectFrameScenarios();
     runMovingFrameScenarios();
     runSceneSpaceScenarios();
+    runLightingScenarios();
     runSceneH3Scenarios();
     runSceneS3Scenarios();
     runSceneVolumeScenarios();
@@ -15588,25 +15630,41 @@ void ScenarioTest::runSceneS3Scenarios()
             m_mw->selectSceneObject(1);
             gl->setObjectPosition(QVector3D());
             gl->setObjectScale(1.0f);
+            // In Basic come la sfera in ray marching (il preset parametrico e' in
+            // Phong): per il confronto della luce, qui sotto.
+            gl->setSpecularEnabled(false);
             m_mw->selectSceneObject(0);
             gl->setSphericalFogDensity(0.0);
-            const double sameFront = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere.png")), empty), frontMask);
+            const QImage meshFront = grab(QStringLiteral("scene-s3-mesh-sphere.png"));
+            const double sameFront = overlap(changed(meshFront, empty), frontMask);
             gl->m_s3Camera = startCamera * S3::rotation({0.0, 1.0, 0.0}, M_PI);
-            const double sameBack = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere-other-image.png")), empty),
-                                            backMask);
+            const QImage meshBack = grab(QStringLiteral("scene-s3-mesh-sphere-other-image.png"));
+            const double sameBack = overlap(changed(meshBack, empty), backMask);
             gl->m_s3Camera = startCamera;
             gl->setSphericalFogDensity(fog0);
             gl->setProjectionMode(GLWidget::PerspectiveWide4D);
-            const double sameStereo = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere-stereographic.png")), empty),
-                                              stereoMask);
+            const QImage meshStereo = grab(QStringLiteral("scene-s3-mesh-sphere-stereographic.png"));
+            const double sameStereo = overlap(changed(meshStereo, empty), stereoMask);
             gl->setProjectionMode(GLWidget::Ortho4D);
-            const double sameChart = overlap(changed(grab(QStringLiteral("scene-s3-mesh-sphere-chart.png")), empty),
-                                             chartMask);
+            const QImage meshChart = grab(QStringLiteral("scene-s3-mesh-sphere-chart.png"));
+            const double sameChart = overlap(changed(meshChart, empty), chartMask);
             gl->setProjectionMode(GLWidget::Perspective4D);
             check(sameFront > 0.97 && sameBack > 0.97 && sameStereo > 0.97 && sameChart > 0.97,
                   QStringLiteral("la sfera parametrica nella stessa posa copre gli stessi pixel (sovrapposizione %1, "
                                  "l'altra immagine %2, stereografica %3, carta ortogonale %4)")
                       .arg(sameFront, 0, 'f', 4).arg(sameBack, 0, 'f', 4).arg(sameStereo, 0, 'f', 4).arg(sameChart, 0, 'f', 4));
+            // LA STESSA LUCE: in S3 il ray marching illumina come le mesh, lungo
+            // il raggio (shadeSurface, s3ViewDirection), nelle quattro viste.
+            const double lightFront = sameColourInDisc(front, meshFront, frontMask, changed(meshFront, empty));
+            const double lightBack = sameColourInDisc(back, meshBack, backMask, changed(meshBack, empty));
+            const double lightStereo = sameColourInDisc(stereo, meshStereo, stereoMask, changed(meshStereo, empty));
+            const double lightChart = sameColourInDisc(chart, meshChart, chartMask, changed(meshChart, empty));
+            check(lightFront > 0.99 && lightBack > 0.99 && lightStereo > 0.99 && lightChart > 0.99,
+                  QStringLiteral("sfera in ray marching e sfera parametrica (Basic) in S3: la stessa luce (colori entro "
+                                 "4/255 dentro il 90% del raggio: %1% da dentro, %2% l'altra immagine, %3% "
+                                 "stereografica, %4% carta ortogonale)")
+                      .arg(100.0 * lightFront, 0, 'f', 2).arg(100.0 * lightBack, 0, 'f', 2)
+                      .arg(100.0 * lightStereo, 0, 'f', 2).arg(100.0 * lightChart, 0, 'f', 2));
             m_mw->removeSceneObject(1);
             m_mw->addShapeToScene(rmPath);
             wait(800);
@@ -15677,6 +15735,183 @@ void ScenarioTest::runSceneS3Scenarios()
                   .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
     }
     newScene();
+}
+
+// LA LUCE DELL'OGGETTO (selettore Lighting del Renderer, ObjectState::lightStyle,
+// UboData::u_lightStyle): Front, la luce frontale delle parametriche; Side, le due
+// luci laterali del ray marching. Vale per tutti e due i tipi di superficie. Un
+// preset senza la chiave "lighting" si apre con la luce di sempre del suo tipo
+// (Front le parametriche, Side il ray marching), e Save la scrive solo se
+// diversa. In una scena R3 la sfera in ray marching e quella parametrica nella
+// stessa posa hanno la stessa luce in Front e in Side, in Basic e in Phong (sulla
+// sfera l'occlusione del ray marching non toglie niente). In H3 e in S3 il
+// selettore e' spento: solo Front. Da guardare: lighting-*.png.
+void ScenarioTest::runLightingScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    QComboBox *combo = m_mw->ui->comboLightStyle;
+    const QString kMesh = QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json");
+    const QString kRm = QStringLiteral("surfaces/Implicit/3D/Sphere.json");
+    using Space = MainWindow::SceneSpace;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Luce dell'oggetto: Front e Side, parametriche e ray marching =="));
+
+    // 1. LA LUCE DI PARTENZA DEL TIPO.
+    {
+        const bool meshOk = loadSurface(kMesh);
+        wait(300);
+        const int meshStyle = gl->lightStyle(), meshCombo = combo->currentIndex();
+        const bool rmOk = loadSurface(kRm);
+        wait(300);
+        const int rmStyle = gl->lightStyle(), rmCombo = combo->currentIndex();
+        check(meshOk && rmOk && meshStyle == 0 && meshCombo == 0 && rmStyle == 1 && rmCombo == 1 && combo->isEnabled(),
+              QStringLiteral("preset senza la chiave \"lighting\": la sfera parametrica si apre in Front (%1, selettore %2), "
+                             "quella in ray marching in Side (%3, selettore %4)")
+                  .arg(meshStyle).arg(meshCombo).arg(rmStyle).arg(rmCombo));
+    }
+
+    // 2. LA STESSA LUCE in una scena R3: le due sfere nel centro, una alla volta.
+    const auto changed = [](const QImage &img, const QImage &empty) {
+        std::vector<bool> m(size_t(img.width()) * size_t(img.height()), false);
+        if (img.size() != empty.size()) return m;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                m[size_t(y) * size_t(img.width()) + size_t(x)] = img.pixel(x, y) != empty.pixel(x, y);
+        return m;
+    };
+    const auto differing = [](const QImage &a, const QImage &b) {
+        if (a.size() != b.size() || a.isNull()) return 0.0;
+        qint64 n = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x) {
+                const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                if (std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)), std::abs(qBlue(p) - qBlue(q))}) > 8)
+                    ++n;
+            }
+        return double(n) / double(qint64(a.width()) * a.height());
+    };
+    pressNew();
+    m_mw->startScene(Space::Space3D);
+    wait(400);
+    const QImage empty = gl->grabFramebuffer();
+    // [stile][phong] per ognuna delle due sfere.
+    QImage shots[2][2][2];
+    const char *names[2] = { "mesh", "rm" };
+    for (int kind = 0; kind < 2; ++kind) {
+        while (gl->objectCount() > 1) m_mw->removeSceneObject(gl->objectCount() - 1);
+        m_mw->addShapeToScene(shapePath(kind == 0 ? kMesh : kRm));
+        wait(800);
+        m_mw->selectSceneObject(1);
+        gl->setObjectPosition(QVector3D());
+        gl->setObjectScale(1.0f);
+        for (int style = 0; style < 2; ++style) {
+            combo->setCurrentIndex(style);
+            for (int phong = 0; phong < 2; ++phong) {
+                gl->setSpecularEnabled(phong == 1);
+                wait(400);
+                shots[kind][style][phong] = gl->grabFramebuffer();
+                shots[kind][style][phong].save(m_outDir + QStringLiteral("/lighting-%1-%2-%3.png")
+                                                   .arg(QLatin1String(names[kind]),
+                                                        style ? QStringLiteral("side") : QStringLiteral("front"),
+                                                        phong ? QStringLiteral("phong") : QStringLiteral("basic")));
+            }
+        }
+    }
+    for (int style = 0; style < 2; ++style) {
+        const double basic = sameColourInDisc(shots[1][style][0], shots[0][style][0], changed(shots[1][style][0], empty),
+                                              changed(shots[0][style][0], empty));
+        const double phong = sameColourInDisc(shots[1][style][1], shots[0][style][1], changed(shots[1][style][1], empty),
+                                              changed(shots[0][style][1], empty));
+        check(basic > 0.99 && phong > 0.99,
+              QStringLiteral("scena R3, luce %1: la sfera in ray marching e quella parametrica nella stessa posa hanno la "
+                             "stessa luce (colori entro 4/255 dentro il 90% del raggio: %2% in Basic, %3% in Phong; "
+                             "lighting-*-%4-*.png)")
+                  .arg(style ? QStringLiteral("Side") : QStringLiteral("Front")).arg(100.0 * basic, 0, 'f', 2)
+                  .arg(100.0 * phong, 0, 'f', 2).arg(style ? QStringLiteral("side") : QStringLiteral("front")));
+    }
+    {
+        const double rmChange = differing(shots[1][0][0], shots[1][1][0]);
+        const double meshChange = differing(shots[0][0][0], shots[0][1][0]);
+        check(rmChange > 0.01 && meshChange > 0.01,
+              QStringLiteral("Front e Side danno luci diverse: cambia il %1% dei pixel sulla sfera in ray marching, il %2% "
+                             "su quella parametrica").arg(100.0 * rmChange, 0, 'f', 2).arg(100.0 * meshChange, 0, 'f', 2));
+    }
+
+    // 3. NEL FILE, NEL LAVORO NON SALVATO, NELLA SCENA SALVATA E RIAPERTA. Le due
+    // sfere affiancate: la parametrica (1) e quella in ray marching (2).
+    {
+        while (gl->objectCount() > 1) m_mw->removeSceneObject(gl->objectCount() - 1);
+        m_mw->addShapeToScene(shapePath(kMesh));
+        wait(600);
+        m_mw->addShapeToScene(shapePath(kRm));
+        wait(800);
+        for (int k = 1; k <= 2; ++k) {
+            m_mw->selectSceneObject(k);
+            gl->setObjectPosition(QVector3D(k == 1 ? -1.5f : 1.5f, 0.0f, 0.0f));
+        }
+        const auto lightingKey = [&]() {
+            PresetSerializer::MotionRunState run;
+            return m_mw->m_presetSerializer->buildMotionJson(QString(), run, false).value(QLatin1String("lighting")).toString();
+        };
+        const auto unsaved = [&]() { return m_mw->objectUnsavedKeys().contains(QStringLiteral("scena:lighting")); };
+        m_mw->selectSceneObject(1);
+        m_mw->markSceneClean();
+        const QString meshDefault = lightingKey();
+        combo->setCurrentIndex(1);
+        const QString meshSide = lightingKey();
+        const bool dirtySide = unsaved();
+        combo->setCurrentIndex(0);
+        const bool cleanBack = !unsaved();
+        m_mw->selectSceneObject(2);
+        const QString rmDefault = lightingKey();
+        combo->setCurrentIndex(0);
+        const QString rmFront = lightingKey();
+        check(meshDefault.isEmpty() && meshSide == QLatin1String("side") && rmDefault.isEmpty()
+                  && rmFront == QLatin1String("front") && dirtySide && cleanBack,
+              QStringLiteral("la chiave \"lighting\" solo se la luce non e' quella del tipo (parametrica: '%1', in Side '%2'; "
+                             "ray marching: '%3', in Front '%4'); cambiarla e' lavoro non salvato (%5), tornare indietro "
+                             "no (%6)")
+                  .arg(meshDefault, meshSide, rmDefault, rmFront).arg(dirtySide).arg(cleanBack));
+        // La parametrica in Side, quella in ray marching in Front: salvata e riaperta.
+        m_mw->selectSceneObject(1);
+        combo->setCurrentIndex(1);
+        m_mw->selectSceneObject(0);
+        PresetSerializer::MotionRunState run;
+        const QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Lighting Scene"), run, false);
+        const QString path = m_outDir + QStringLiteral("/lighting-scene.json");
+        QFile f(path);
+        const bool written = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(json).toJson()) > 0;
+        f.close();
+        pressNew();
+        const bool loaded = written && m_mw->loadSceneFile(path);
+        wait(800);
+        int styles[3] = { -1, -1, -1 }, combos[3] = { -1, -1, -1 };
+        for (int k = 1; k <= 2 && k < gl->objectCount(); ++k) {
+            m_mw->selectSceneObject(k);
+            wait(100);
+            styles[k] = gl->lightStyle();
+            combos[k] = combo->currentIndex();
+        }
+        gl->grabFramebuffer().save(m_outDir + QStringLiteral("/lighting-scene-reloaded.png"));
+        check(loaded && gl->objectCount() == 3 && styles[1] == 1 && combos[1] == 1 && styles[2] == 0 && combos[2] == 0,
+              QStringLiteral("scena salvata e riaperta: la parametrica in Side (%1, selettore %2), quella in ray marching "
+                             "in Front (%3, selettore %4)").arg(styles[1]).arg(combos[1]).arg(styles[2]).arg(combos[2]));
+    }
+
+    // 4. IN H3 il selettore e' spento e mostra Front.
+    {
+        pressNew();
+        m_mw->startScene(Space::SpaceH3);
+        m_mw->addShapeToScene(shapePath(kRm));
+        wait(800);
+        m_mw->selectSceneObject(1);
+        wait(200);
+        check(!combo->isEnabled() && combo->currentIndex() == 0 && gl->lightStyle() == 1,
+              QStringLiteral("scena H3: il selettore della luce e' spento e mostra Front (abilitato %1, voce %2), la sfera "
+                             "in ray marching tiene la sua Side per quando torna in R3 (%3)")
+                  .arg(combo->isEnabled()).arg(combo->currentIndex()).arg(gl->lightStyle()));
+        pressNew();
+    }
 }
 
 void ScenarioTest::runSceneH3Scenarios()
@@ -16716,43 +16951,17 @@ void ScenarioTest::runSceneH3Scenarios()
             phongOutsideImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-phong-outside.png"));
             basicPerspImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-basic.png"));
             basicOutsideImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-basic-outside.png"));
-            const auto sameColour = [](const QImage &a, const QImage &b, const std::vector<bool> &ma,
-                                       const std::vector<bool> &mb) {
-                // Il disco della sfera in ray marching: centro e raggio dal suo riquadro.
-                int x0 = a.width(), x1 = -1, y0 = a.height(), y1 = -1;
-                for (int y = 0; y < a.height(); ++y)
-                    for (int x = 0; x < a.width(); ++x) {
-                        const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
-                        if (i >= ma.size() || !ma[i]) continue;
-                        x0 = std::min(x0, x); x1 = std::max(x1, x);
-                        y0 = std::min(y0, y); y1 = std::max(y1, y);
-                    }
-                const double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1), inner = 0.9 * 0.5 * (x1 - x0);
-                int both = 0, close = 0;
-                for (int y = 0; y < a.height() && a.size() == b.size(); ++y)
-                    for (int x = 0; x < a.width(); ++x) {
-                        const size_t i = size_t(y) * size_t(a.width()) + size_t(x);
-                        if (i >= ma.size() || i >= mb.size() || !ma[i] || !mb[i]) continue;
-                        if (std::hypot(x - cx, y - cy) > inner) continue;
-                        const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
-                        const int d = std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)),
-                                                std::abs(qBlue(p) - qBlue(q))});
-                        ++both;
-                        close += d <= 4 ? 1 : 0;
-                    }
-                return both > 0 ? double(close) / double(both) : 0.0;
-            };
-            const double lightPersp = sameColour(rmPerspImg, basicPerspImg, rmPersp, changed(basicPerspImg, emptyPersp));
-            const double lightOutside = sameColour(rmOutsideImg, basicOutsideImg, rmOutside,
+            const double lightPersp = sameColourInDisc(rmPerspImg, basicPerspImg, rmPersp, changed(basicPerspImg, emptyPersp));
+            const double lightOutside = sameColourInDisc(rmOutsideImg, basicOutsideImg, rmOutside,
                                                    changed(basicOutsideImg, emptyOutside));
             check(lightPersp > 0.99 && lightOutside > 0.99,
                   QStringLiteral("sfera in ray marching e sfera parametrica in Basic in H3: la stessa luce (colori entro "
                                  "4/255 sul %1% dei pixel dentro il 90% del raggio in prospettiva, %2% nella vista da "
                                  "fuori; scene-h3-mesh-sphere-basic*.png)")
                       .arg(100.0 * lightPersp, 0, 'f', 2).arg(100.0 * lightOutside, 0, 'f', 2));
-            const double phongPersp = sameColour(rmPhongPerspImg, phongPerspImg, changed(rmPhongPerspImg, emptyPersp),
+            const double phongPersp = sameColourInDisc(rmPhongPerspImg, phongPerspImg, changed(rmPhongPerspImg, emptyPersp),
                                                  changed(phongPerspImg, emptyPersp));
-            const double phongOutside = sameColour(rmPhongOutsideImg, phongOutsideImg,
+            const double phongOutside = sameColourInDisc(rmPhongOutsideImg, phongOutsideImg,
                                                    changed(rmPhongOutsideImg, emptyOutside),
                                                    changed(phongOutsideImg, emptyOutside));
             // Il riflesso c'e' davvero: in Phong il centro del disco e' piu'

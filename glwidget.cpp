@@ -3303,8 +3303,9 @@ static_assert(offsetof(UboData, u_globalTexture) == 484, "UboData: u_globalTextu
 static_assert(offsetof(UboData, u_wireHalfWidth) == 488, "UboData: u_wireHalfWidth fuori posto");
 static_assert(offsetof(UboData, u_captureVerticalScale) == 500, "UboData: u_captureVerticalScale fuori posto");
 static_assert(offsetof(UboData, u_rayNear) == 504, "UboData: u_rayNear fuori posto");
+static_assert(offsetof(UboData, u_lightStyle) == 508, "UboData: u_lightStyle fuori posto");
 static_assert(offsetof(UboData, u_fog) == 512, "UboData: u_fog fuori posto");
-static_assert(sizeof(UboData) == 528, "UboData: dopo u_globalTexture, i tre campi del wireframe, la fascia della cattura, il near del ray marching, _pad4 e la nebbia di S3 il blocco e' di 528 byte");
+static_assert(sizeof(UboData) == 528, "UboData: dopo u_globalTexture, i tre campi del wireframe, la fascia della cattura, il near del ray marching, la luce dell'oggetto e la nebbia di S3 il blocco e' di 528 byte");
 static_assert(sizeof(UboData) % 16 == 0, "UboData: dimensione non multipla di 16 (std140)");
 
 bool GLWidget::setTubeCurve(const QString &xEq, const QString &yEq, const QString &zEq, const QString &wEq,

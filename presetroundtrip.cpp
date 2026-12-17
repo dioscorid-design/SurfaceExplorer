@@ -533,6 +533,7 @@ QStringList PresetRoundTrip::diffScene(const MainWindow::SceneState &want, const
     cmpInt("tubesTab", want.tubesTab, got.tubesTab);
     cmpInt("implicitShell", want.implicitShell, got.implicitShell);
     cmpInt("renderMode", want.renderMode, got.renderMode);
+    cmpInt("lightStyle", want.lightStyle, got.lightStyle);
     cmpInt("pathViewMode4D", want.pathViewMode4D, got.pathViewMode4D);
     cmpInt("pathViewMode3D", want.pathViewMode3D, got.pathViewMode3D);
     cmpInt("pathSpeed3D", want.pathSpeed3D, got.pathSpeed3D);

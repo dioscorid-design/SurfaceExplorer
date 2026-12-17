@@ -148,6 +148,7 @@ struct SurfaceObject
     bool raymarchHasInner = false;
     bool textureEnabled = false;
     bool isSpecularEnabled = false;
+    int lightStyle = 0;   // 0 = Front, 1 = Side (ObjectState::lightStyle)
     float alpha = 0.5f;
     float red = 1, green = 1, blue = 1;
     float lightIntensity = 1.0f;

@@ -150,6 +150,9 @@ layout(std140, binding = 0) uniform SceneUBO {
     // Dove comincia la marcia del ray marching: NON USATO QUI (lo legge
     // raymarch_template.txt), dichiarato per la regola Adreno.
     float u_rayNear;
+    // LA LUCE DELL'OGGETTO (selettore Lighting): 0 = Front, 1 = Side (le due
+    // luci laterali del ray marching). In H3 e in S3 sempre 0.
+    float u_lightStyle;
     // LA NEBBIA DELLA SCENA S3 (sphericalFog): rgb il colore, quello di fondo
     // della scena; a la densita' per raggio di curvatura (0 = niente). Ultimo
     // campo di UboData.
@@ -446,6 +449,7 @@ void main() {
 #endif
 
     // --- 2. ILLUMINAZIONE DIFFUSA ---
+    // Front (u_lightStyle 0): la luce frontale, 0.3 + 0.7 |coseno|.
     float diff = abs(nDotL);
     diff = 0.3 + 0.7 * diff;
 
@@ -457,6 +461,35 @@ void main() {
         spec = pow(specAngle, 64.0);
         spec *= 0.3;
     }
+
+    // LUCE DI RIEMPIMENTO dall'osservatore (slider Headlight, u_fillLight; 0 =
+    // spenta): la stessa del ray marching (shadeSurface), a due facce. In H3 e
+    // in S3 il coseno con la vista e' quello della luce lungo il raggio.
+#if defined(HYPERBOLIC) || defined(SPHERICAL)
+    float cosFill = abs(nDotL);
+#else
+    float cosFill = abs(dot(N, V));
+#endif
+    float diffFill = (0.65 * (cosFill * 0.5 + 0.5) + 0.35) * ubuf.u_fillLight;
+
+#if !defined(HYPERBOLIC) && !defined(SPHERICAL)
+    // Side (u_lightStyle 1): le due luci laterali del ray marching, fisse nel
+    // riferimento della camera (raymarch_template.txt, shadeSurface), con lo
+    // stesso ambiente 0.15 ma senza occlusione (una mesh non la calcola). A due
+    // facce come la Front: la normale si gira verso chi guarda. Il riflesso del
+    // Phong e' quello della luce principale.
+    if (ubuf.u_lightStyle > 0.5) {
+        vec3 Nf = dot(N, V) < 0.0 ? -N : N;
+        vec3 mainL = normalize(vec3(1.0, 1.5, 1.0));
+        vec3 backL = normalize(vec3(-1.0, -0.5, -2.0));
+        float diffMain = max(dot(Nf, mainL), 0.0);
+        diff = diffMain + max(dot(Nf, backL), 0.0) * 0.4 + 0.15;
+        spec = 0.0;
+        if (ubuf.useSpecular != 0 && diffMain > 0.0)
+            spec = pow(max(dot(V, reflect(-mainL, Nf)), 0.0), 64.0) * 0.4;
+    }
+#endif
+    diff += diffFill;
 
     // --- 4. MIX ILLUMINAZIONE 4D E SPECULARE ----
     // Applica l'intensità globale alla luce diffusa base

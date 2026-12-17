@@ -98,6 +98,11 @@ struct ObjectState {
     bool tubesTab = false;              // sotto-tab parametrico Surface / Tubes
     bool implicitShell = true;          // Shell / Solid (vista: due coppie di radio)
     int renderMode = 0;                 // Base / Phong / Wireframe dell'oggetto
+    // La luce dell'oggetto (selettore Lighting del Renderer): 0 = Front, quella
+    // delle parametriche (frontale, dall'osservatore); 1 = Side, quella del ray
+    // marching (due luci laterali, ambiente; in RM anche l'occlusione). In H3 e
+    // in S3 vale sempre Front (UboData::u_lightStyle).
+    int lightStyle = 0;
     bool meshScopeAll = true;           // ambito multi-mesh All / Mesh
     bool surfaceTextureState = false;   // texture di superficie accesa (intenzione)
 

@@ -347,6 +347,7 @@ private:
     // 2.0: il tasto Scene, la scelta 3D/4D e quando la scena resta o finisce.
     void runSceneSpaceScenarios();
     // La scena in H3 (avvio, camera come isometria, rifiuti, RESET, NEW).
+    void runLightingScenarios();   // la luce dell'oggetto, Front e Side (selettore Lighting)
     void runSceneH3Scenarios();
     // In coda a scene-h3: la profondita' lontano dalla camera (z-fighting).
     void runSceneH3DepthScenario();

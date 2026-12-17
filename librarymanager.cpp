@@ -256,6 +256,10 @@ static void parseSceneCommon(const QJsonObject &root, LibraryItem &d)
     // Lo spazio in cui la Shape e' definita ("H3"); vuoto = euclidea.
     d.space = root["space"].toString().trimmed();
     d.renderMode = root.contains("renderMode") ? root["renderMode"].toInt() : 0;
+    {
+        const QString lighting = root["lighting"].toString();
+        d.lightStyle = lighting == QLatin1String("side") ? 1 : lighting == QLatin1String("front") ? 0 : -1;
+    }
     if (root.contains("projectionMode")) {
         d.projectionMode = root["projectionMode"].toInt();
     }
@@ -1310,6 +1314,9 @@ QJsonObject LibraryManager::toJson(const LibraryItem &d)
     root["use4DLighting"] = d.use4DLighting;
     // renderMode e' gia' nella codifica del file (in RM: +10 = Shell).
     root["renderMode"] = d.renderMode;
+    // La luce, solo quando non e' quella di partenza del tipo (-1): i preset di
+    // prima restano scritti uguali.
+    if (d.lightStyle >= 0) root["lighting"] = d.lightStyle == 1 ? QStringLiteral("side") : QStringLiteral("front");
     // Solo le Shape definite in H3: le altre restano scritte uguali.
     if (!d.space.isEmpty()) root["space"] = d.space;
     if (d.isImplicitMode) {

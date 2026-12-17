@@ -241,6 +241,9 @@ struct LibraryItem {
     // RENDERING & LIGHTING STATE
     // ==========================================================
     int renderMode = 0;
+    // "lighting" del file: 0 = Front, 1 = Side, -1 = chiave assente (la luce di
+    // partenza del tipo: Front le parametriche, Side il ray marching).
+    int lightStyle = -1;
     int projectionMode = 1;
     // FOV 3D (gradi). 45 = default storico: i JSON senza chiave lo ripristinano.
     // cameraFov = chiave legacy (unico FOV); fov3D/fov4D = FOV indipendenti dei
