@@ -603,14 +603,13 @@ void VideoRecorder::toggleRecord()
 
     // ---> FIX: GESTIONE FLUSSO GEODETICO <---
     QTimer* geoAnimTimer = m_mainWindow->findChild<QTimer*>("geoAnimTimer");
-    bool wasGeoAnimating = false;
-    if (geoAnimTimer && geoAnimTimer->isActive()) {
-        wasGeoAnimating = true;
-        geoAnimTimer->stop(); // Fermiamo i calcoli asincroni
-    }
+    const bool wasGeoAnimating = m_mainWindow->selectedGeoFlowRunning();
+    if (geoAnimTimer) geoAnimTimer->stop(); // Fermiamo i calcoli asincroni
 
-    // Il loop avanza il flusso solo se il suo timer era acceso (wasGeoAnimating),
-    // con la stessa funzione del vivo (advanceGeodesicFlowBy). Qui c'era anche
+    // Il loop avanza il flusso finche' e' in moto, con la stessa funzione del
+    // vivo (advanceGeodesicFlowBy). Lo stato e' quello vivo di MainWindow
+    // (selectedGeoFlowRunning, durante il REC m_recGeoFlowRunning): il master e
+    // lo Stop del dock lo cambiano a meta' REC. Qui c'era anche
     // una regola ricostruita dai testi (equazioni con U/V/W, campi geodetici
     // pieni, linguetta parametrica) che nessuno usava.
     double startGeoTime = m_mainWindow->m_geoTime;
@@ -778,6 +777,8 @@ void VideoRecorder::toggleRecord()
     // 3. PREPARAZIONE REGISTRAZIONE
     // ==============================================================
     m_mainWindow->m_isRecording = true;
+    // Il flusso: da qui lo stato e' m_recGeoFlowRunning, timer spento.
+    m_mainWindow->setSelectedGeoFlowRunning(wasGeoAnimating);
     // Sopprime il watchdog di performance durante l'export (rendering frame-by-frame
     // = intervalli lentissimi per costruzione, non falso allarme da carico GPU).
     m_mainWindow->ui->glWidget->setRecordingActive(true);
@@ -1102,8 +1103,9 @@ void VideoRecorder::toggleRecord()
         // (advanceGeodesicFlowBy), al recorder cambia solo il dt virtuale del
         // frame. Prima il flusso restava CONGELATO nel video: il timer viene
         // fermato all'avvio del REC e il loop non lo avanzava mai. Indipendente
-        // dai moti camera (a schermo convivono).
-        if (wasGeoAnimating) {
+        // dai moti camera (a schermo convivono). Se e' in moto ADESSO: il
+        // master e lo Stop del dock lo fermano e lo riaccendono durante il REC.
+        if (m_mainWindow->selectedGeoFlowRunning()) {
             m_mainWindow->advanceGeodesicFlowBy(timeStep);
         }
 
@@ -1289,7 +1291,11 @@ void VideoRecorder::toggleRecord()
     // ==============================================================
     // 5. RIPRISTINO E PULIZIA
     // ==============================================================
+    // Il flusso torna al suo timer dal vivo, se e' in moto: geoTime prosegue dal
+    // punto raggiunto nel video. Prima di enterRecordingUi, che rilegge il master.
+    const bool geoFlowRunning = m_mainWindow->selectedGeoFlowRunning();
     m_mainWindow->m_isRecording = false;
+    m_mainWindow->setSelectedGeoFlowRunning(geoFlowRunning);
     m_mainWindow->enterRecordingUi(false);
     // Clock esterno spento INSIEME a m_isRecording: i timer dei moti (rimasti
     // attivi per tutto il REC) riprendono ad avanzare live da qui, proseguendo
@@ -1348,14 +1354,11 @@ void VideoRecorder::toggleRecord()
     // era fermo solo il loro OROLOGIO). restoreState resta per i soli percorsi
     // di annullamento pre-loop, dove il ripristino completo e' ancora giusto.
     //
-    // Qui si riavviano solo i clock live che il loop pilotava direttamente:
-    if (wasTimeAnimating) {
-        m_mainWindow->ui->glWidget->setSurfaceAnimating(true);
-        m_mainWindow->ui->glWidget->startAnimationTimer();
-    }
-    if (wasGeoAnimating && geoAnimTimer) {
-        geoAnimTimer->start(); // geoTime prosegue dal punto raggiunto nel video
-    }
+    // Anche gli orologi: quello della geometria lo hanno gia' scritto i comandi
+    // durante il REC (master STOP/START, Stop del dock). Qui c'era
+    // setSurfaceAnimating(true) se era acceso all'avvio: ripartiva anche fermato
+    // col master. Resta solo la pompa dei ridisegni, accesa come prima.
+    if (wasTimeAnimating) m_mainWindow->ui->glWidget->startAnimationTimer();
     m_mainWindow->ui->glWidget->update();
 
     // WATCHDOG SOSPESO FINO A FILE CREATO.

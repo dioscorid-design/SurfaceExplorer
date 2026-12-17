@@ -6948,6 +6948,8 @@ void ScenarioTest::runVideoFrameScenarios()
     recordingDockChecks();
     recordingControlsChecks();
     recordingRealCheck();
+    recordingGeoFlowCheck();
+    recordingGeometryClockCheck();
 }
 
 // UN REC VERO su una superficie che gira (segnalato dall'utente, 2026-12-16, come nella
@@ -6977,6 +6979,85 @@ void ScenarioTest::recordingRealCheck()
           QStringLiteral("REC vero (rec-real.mp4, %1): il master su %2 prima resta %3 durante; NEW spento durante (%4), "
                          "acceso dopo (%5)")
               .arg(recorded).arg(before, during).arg(newOff).arg(backOn));
+}
+
+// IL FLUSSO GEODETICO ANIMATO E IL MASTER DURANTE UN REC VERO (come nella 2.0). Il
+// flusso lo fa avanzare il loop del recorder, col suo timer dal vivo spento; lo
+// STOP del master lo ferma nel video e lo START lo fa ripartire. Prima il recorder
+// decideva una volta sola, all'avvio, e lo STOP non lo fermava. Il tempo del
+// flusso si legge a cinque passate del loop: STOP alla 3, START alla 8.
+void ScenarioTest::recordingGeoFlowCheck()
+{
+    if (!loadRecord(QStringLiteral("records/Animations/Parametric/Surfaces/Geodesic Flows/Breathing Hyperboloid.json"))) return;
+    wait(2500);
+    const bool flowing = m_mw->m_geoAnimTimer && m_mw->m_geoAnimTimer->isActive();
+    check(flowing, QStringLiteral("REC col flusso animato: Breathing Hyperboloid, il suo flusso gira (t = %1)").arg(m_mw->m_geoTime));
+    if (!flowing) return;
+    QList<double> times;
+    bool liveTimer = false;
+    int step = 0;
+    bool busy = false;
+    const bool recorded = recordRealVideo(3, 24, QStringLiteral("rec-geo-master.mp4"), [&]() {
+        if (busy) return;
+        busy = true;
+        ++step;
+        if (step == 2 || step == 5 || step == 7 || step == 10 || step == 12) {
+            times << m_mw->m_geoTime;
+            liveTimer = liveTimer || m_mw->m_geoAnimTimer->isActive();
+        }
+        if (step == 3 || step == 8) m_mw->m_btnStart->click();
+        busy = false;
+    });
+    const bool shape = times.size() == 5 && times[1] > times[0] && times[1] == times[2] && times[4] > times[3] + 1e-6
+                    && times[3] > times[2];
+    QStringList t;
+    for (double v : times) t << QString::number(v, 'f', 3);
+    const bool after = m_mw->m_geoAnimTimer->isActive();
+    check(recorded && shape && !liveTimer && after,
+          QStringLiteral("REC col flusso animato, master STOP poi START: fermo fra i due, poi riparte (t %1), timer dal "
+                         "vivo spento nel REC %2; dopo il REC gira %3")
+              .arg(t.join(QLatin1Char(' '))).arg(!liveTimer).arg(after));
+}
+
+// L'OROLOGIO DELLA GEOMETRIA A FINE REC (come nella 2.0): lo stato e' quello lasciato
+// coi comandi durante il REC. Prima il recorder lo riaccendeva se era acceso
+// all'avvio, e dopo uno STOP del master ripartiva col master su START. La Dynamic
+// Mobius Band (t nelle equazioni, e un suono), master STOP a meta'.
+void ScenarioTest::recordingGeometryClockCheck()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!loadRecord(QLatin1String(kParametricRecord))) return;
+    wait(1000);
+    if (m_mw->m_btnStart->text().toUpper() == QLatin1String("START")) m_mw->m_btnStart->click();
+    wait(500);
+    check(gl->isSurfaceAnimating(), QStringLiteral("REC e orologio della geometria: la Dynamic Mobius Band e' animata"));
+    if (!gl->isSurfaceAnimating()) return;
+    QList<float> times;
+    QString masterDuring;
+    int step = 0;
+    bool busy = false;
+    const bool recorded = recordRealVideo(2, 24, QStringLiteral("rec-geom-stop.mp4"), [&]() {
+        if (busy) return;
+        busy = true;
+        ++step;
+        if (step == 2 || step == 5 || step == 8) times << gl->m_timeGeom;
+        if (step == 3) {
+            masterDuring = m_mw->m_btnStart->text();
+            m_mw->m_btnStart->click();
+        }
+        busy = false;
+    });
+    const bool frozen = times.size() == 3 && times[1] == times[2];
+    wait(300);
+    // Il record ha un suono: durante il REC non conta per il master (prima lo
+    // teneva su START con tutto in moto, e il clic non fermava niente).
+    check(recorded && masterDuring.toUpper() == QLatin1String("STOP") && frozen && !gl->isSurfaceAnimating()
+              && m_mw->m_btnStart->text().toUpper() == QLatin1String("START"),
+          QStringLiteral("REC (record col suono), master su %1 durante, STOP a meta': la geometria si ferma nel video "
+                         "(t %2) e resta ferma dopo il REC (orologio %3, master %4)")
+              .arg(masterDuring)
+              .arg(times.size() == 3 ? QStringLiteral("%1 %2 %3").arg(times[0]).arg(times[1]).arg(times[2]) : QString())
+              .arg(gl->isSurfaceAnimating()).arg(m_mw->m_btnStart->text()));
 }
 
 bool ScenarioTest::recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during)

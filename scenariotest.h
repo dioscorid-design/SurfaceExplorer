@@ -268,6 +268,8 @@ private:
     void recordingDockChecks();   // i dock durante il REC (lockDocksForRecording)
     void recordingControlsChecks();   // i tasti della barra, il master e la Library durante il REC
     bool recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during);
+    void recordingGeoFlowCheck();       // il flusso geodetico animato e il master durante un REC vero
+    void recordingGeometryClockCheck(); // l'orologio della geometria a fine REC dopo uno STOP
     void recordingRealCheck();   // un REC vero: il master e i tasti durante
     // Lo scatto di un'immagine a risoluzione libera (ImageCapture): dimensioni dal
     // rapporto, riquadro guida, e che il riquadro dica la verita'. Da sola:

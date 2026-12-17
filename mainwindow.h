@@ -641,6 +641,15 @@ private:
     bool m_transparencyGuardActive = false;
     QHash<QLineEdit*, float> m_lastValidConst;
     QTimer* m_geoAnimTimer = nullptr;   // timer del flusso geodetico (creato al primo updateGeodesicMesh)
+    // IL FLUSSO E' IN MOTO? Uno stato solo, letto e scritto da tutti con queste
+    // due: fuori dal REC e' m_geoAnimTimer acceso; durante il REC il timer resta
+    // spento (il tempo lo detta il loop del recorder) e lo stato e'
+    // m_recGeoFlowRunning, che master, Stop del dock ed errori cambiano come
+    // cambierebbero il timer. Prima il recorder ne teneva una copia fatta
+    // all'avvio: lo STOP del master non fermava il flusso nel video.
+    bool selectedGeoFlowRunning() const;
+    void setSelectedGeoFlowRunning(bool on);
+    bool m_recGeoFlowRunning = false;
     bool m_geodesicErrorPending = false;
     bool m_inGeoAnimTick = false;
     // Esito dell'ultimo calcolo del flusso geodetico e popup gia' mostrato per
