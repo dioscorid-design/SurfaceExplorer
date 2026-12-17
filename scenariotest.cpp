@@ -16386,9 +16386,17 @@ void ScenarioTest::runSceneH3Scenarios()
         gl->setObjectPosition(QVector3D());
         gl->setObjectScale(1.0f);
         const QImage rmPerspImg = grab(1), rmOutsideImg = grab(0);
+        // La stessa in Phong, per il confronto con la parametrica (piu' sotto);
+        // poi di nuovo in Basic, come la apre il suo preset.
+        const bool rmSpecular = rmObj.isSpecularEnabled;
+        gl->setSpecularEnabled(true);
+        const QImage rmPhongPerspImg = grab(1), rmPhongOutsideImg = grab(0);
+        gl->setSpecularEnabled(rmSpecular);
         gl->setProjectionMode(1);
         rmPerspImg.save(m_outDir + QStringLiteral("/scene-h3-rm-sphere.png"));
         rmOutsideImg.save(m_outDir + QStringLiteral("/scene-h3-rm-sphere-outside.png"));
+        rmPhongPerspImg.save(m_outDir + QStringLiteral("/scene-h3-rm-sphere-phong.png"));
+        rmPhongOutsideImg.save(m_outDir + QStringLiteral("/scene-h3-rm-sphere-phong-outside.png"));
         const std::vector<bool> rmPersp = changed(rmPerspImg, emptyPersp);
         const std::vector<bool> rmOutside = changed(rmOutsideImg, emptyOutside);
         {
@@ -16459,17 +16467,22 @@ void ScenarioTest::runSceneH3Scenarios()
                                  "(sovrapposizione %1 in prospettiva, %2 nella vista da fuori; scene-h3-mesh-sphere*.png)")
                       .arg(persp, 0, 'f', 3).arg(outside, 0, 'f', 3));
             // LA STESSA LUCE: in H3 il ray marching illumina come le mesh (luce
-            // lungo il raggio, shadeSurface). La parametrica in Basic (il Phong
-            // del suo preset aggiunge il riflesso, che il ray marching non ha:
-            // niente radio Phong), stesso colore dei due preset: dentro il 90%
+            // lungo il raggio, shadeSurface), in Basic e in Phong (il riflesso
+            // lungo lo stesso raggio). Stesso colore dei due preset; la
+            // parametrica si apre in Phong, la sfera in ray marching in Basic:
+            // si confrontano le due in Basic e le due in Phong. Dentro il 90%
             // del raggio del disco i colori quasi uguali. Nell'anello esterno la
             // luce cambia in fretta e la mesh si scosta di qualche unita' (la
             // tassellazione vicino alla sagoma); li' il ray marching e' quello
             // esatto (coseno dalla legge dei seni di H3, controllato a mano il
             // 2026-12-17).
+            gl->setSpecularEnabled(true);
+            const QImage phongPerspImg = grab(1), phongOutsideImg = grab(0);
             gl->setSpecularEnabled(false);
             const QImage basicPerspImg = grab(1), basicOutsideImg = grab(0);
             gl->setProjectionMode(1);
+            phongPerspImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-phong.png"));
+            phongOutsideImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-phong-outside.png"));
             basicPerspImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-basic.png"));
             basicOutsideImg.save(m_outDir + QStringLiteral("/scene-h3-mesh-sphere-basic-outside.png"));
             const auto sameColour = [](const QImage &a, const QImage &b, const std::vector<bool> &ma,
@@ -16502,10 +16515,24 @@ void ScenarioTest::runSceneH3Scenarios()
             const double lightOutside = sameColour(rmOutsideImg, basicOutsideImg, rmOutside,
                                                    changed(basicOutsideImg, emptyOutside));
             check(lightPersp > 0.99 && lightOutside > 0.99,
-                  QStringLiteral("sfera in ray marching e sfera parametrica (Basic) in H3: la stessa luce (colori entro "
+                  QStringLiteral("sfera in ray marching e sfera parametrica in Basic in H3: la stessa luce (colori entro "
                                  "4/255 sul %1% dei pixel dentro il 90% del raggio in prospettiva, %2% nella vista da "
                                  "fuori; scene-h3-mesh-sphere-basic*.png)")
                       .arg(100.0 * lightPersp, 0, 'f', 2).arg(100.0 * lightOutside, 0, 'f', 2));
+            const double phongPersp = sameColour(rmPhongPerspImg, phongPerspImg, changed(rmPhongPerspImg, emptyPersp),
+                                                 changed(phongPerspImg, emptyPersp));
+            const double phongOutside = sameColour(rmPhongOutsideImg, phongOutsideImg,
+                                                   changed(rmPhongOutsideImg, emptyOutside),
+                                                   changed(phongOutsideImg, emptyOutside));
+            // Il riflesso c'e' davvero: in Phong il centro del disco e' piu'
+            // chiaro che in Basic (sulla sfera in ray marching).
+            const QPoint mid(rmPerspImg.width() / 2, rmPerspImg.height() / 2);
+            const int glintRm = qRed(rmPhongPerspImg.pixel(mid)) - qRed(rmPerspImg.pixel(mid));
+            check(phongPersp > 0.99 && phongOutside > 0.99 && glintRm > 20,
+                  QStringLiteral("sfera in ray marching e sfera parametrica in Phong in H3: lo stesso riflesso (colori "
+                                 "entro 4/255 sul %1% dei pixel dentro il 90% del raggio in prospettiva, %2% nella vista "
+                                 "da fuori; il riflesso alza il rosso del centro di %3; scene-h3-*-sphere-phong*.png)")
+                      .arg(100.0 * phongPersp, 0, 'f', 2).arg(100.0 * phongOutside, 0, 'f', 2).arg(glintRm));
         } else {
             check(false, QStringLiteral("sfera parametrica R3/Sphere nella libreria"));
         }
