@@ -2227,5 +2227,14 @@ void MainWindow::showEvent(QShowEvent* event)
 
 MainWindow::~MainWindow()
 {
+    // I widget del form muoiono DOPO (~QWidget, coi figli), e distruggendosi
+    // emettono ancora: un campo dei limiti che perde il fuoco manda
+    // editingFinished e il suo gestore (commitLimitFieldOnEnter) legge ui, gia'
+    // cancellato qui sotto: crash all'uscita (sezione animated-load, 2026-12-17;
+    // come la 2.0 dal 2026-11-25). Nessun segnale dei figli arriva piu' a questa
+    // finestra.
+    m_uiReady = false;
+    for (QObject *child : findChildren<QObject *>()) child->disconnect(this);
     delete ui;
+    ui = nullptr;
 }
