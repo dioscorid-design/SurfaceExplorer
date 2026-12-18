@@ -15740,6 +15740,59 @@ void ScenarioTest::runSceneS3Scenarios()
               QStringLiteral("scena S3: Clifford's Torus (Equations/S3) e' rifiutato (oggetti %1, popup: %2)")
                   .arg(gl->objectCount()).arg(m_lastPopup.simplified()));
     }
+    // LA PROFONDITA' DELL'ALTRA IMMAGINE (scena dell'utente, 2026-12-18: un
+    // Hurricane in scala 0.01 accanto alla camera, visto dopo il giro, a
+    // chiazze). Due sfere minuscole concentriche accanto alla camera: dentro
+    // rossa, fuori verde, il raggio piu' grande dell'1% (2.5e-5 raggi di
+    // curvatura). Guardando verso di loro e dall'altra parte (la loro immagine
+    // a quasi 2 pi) si vede solo la verde: con la profondita' della prospettiva
+    // le due differivano di 2e-9, sotto il passo del depth buffer, e la rossa
+    // passava a macchie. Anche con la rossa in ray marching.
+    {
+        const QString meshSphere = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json"));
+        for (int rmInner = 0; rmInner < 2; ++rmInner) {
+            newScene();
+            m_mw->startScene(Space::SpaceS3);
+            wait(300);
+            gl->setSphericalFogDensity(0.0);
+            const QImage empty = gl->grabFramebuffer();
+            m_mw->addShapeToScene(rmInner ? rmPath : meshSphere);
+            wait(800);
+            m_mw->addShapeToScene(meshSphere);
+            wait(800);
+            for (int k = 1; k <= 2; ++k) {
+                m_mw->selectSceneObject(k);
+                gl->setObjectPosition(QVector3D());
+                gl->setObjectScale(k == 1 ? 0.01f : 0.0101f);
+                if (k == 1) gl->setColor(1.0f, 0.0f, 0.0f); else gl->setColor(0.0f, 1.0f, 0.0f);
+            }
+            m_mw->selectSceneObject(0);
+            qint64 red[2] = { 0, 0 }, green[2] = { 0, 0 };
+            for (int side = 0; side < 2; ++side) {
+                gl->m_s3Camera = S3::translation({0.0, 0.0, 0.01}) * S3::rotation({0.0, 1.0, 0.0}, side ? M_PI : 0.0);
+                gl->update();
+                wait(400);
+                const QImage img = gl->grabFramebuffer();
+                img.save(m_outDir + QStringLiteral("/scene-s3-depth-%1-%2.png")
+                                        .arg(rmInner ? QStringLiteral("rm") : QStringLiteral("mesh"), QString::number(side)));
+                for (int y = 0; y < img.height(); ++y)
+                    for (int x = 0; x < img.width(); ++x) {
+                        const QRgb p = img.pixel(x, y);
+                        if (p == empty.pixel(x, y)) continue;
+                        if (qRed(p) > qGreen(p) + 20) ++red[side];
+                        else if (qGreen(p) > qRed(p) + 20) ++green[side];
+                    }
+            }
+            // Sull'orlo le sfaccettature delle due sfere si sfiorano: qualche pixel.
+            check(red[0] * 10000 <= green[0] && red[1] * 10000 <= green[1] && green[0] > 1000 && green[1] > 1000,
+                  QStringLiteral("scena S3, due sfere minuscole concentriche accanto alla camera (dentro rossa%1, fuori "
+                                 "verde): si vede solo la verde, davanti e nell'altra immagine dopo il giro (rossi al piu' 1 su 10000; "
+                                 "pixel rossi "
+                                 "%2 e %3, verdi %4 e %5; scene-s3-depth-*.png)")
+                      .arg(rmInner ? QStringLiteral(" in ray marching") : QString())
+                      .arg(red[0]).arg(red[1]).arg(green[0]).arg(green[1]));
+        }
+    }
     newScene();
 }
 

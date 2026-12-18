@@ -2234,7 +2234,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             case CurvedView::None:
             case CurvedView::Inside:
                 m_projection.perspective(effectiveCameraFov(), aspect, float(std::min(0.0025 * d, 0.01)),
-                                         m_spherical ? float(2.0 * M_PI * 1.001) : 1.001f);
+                                         m_spherical ? float(kS3DepthFar) : 1.001f);
                 break;
             case CurvedView::OutsideBall:
                 outside(curvedOrthoHalfHeight(), curvedOutsideOffset(), m_spherical ? 50.0f : 1.001f);
@@ -7148,6 +7148,7 @@ bool GLWidget::createLatticePipeline()
         "    return (g_image > 0.5) ? vec3(CHART_CENTRE - x.x, x.yz) : vec3(x.x - CHART_CENTRE, x.yz);\n"
         "}\n"
         "vec3 chartVector(vec3 v) { return (g_image > 0.5) ? vec3(-v.x, v.yz) : v; }\n"
+        ) + sphericalDepthShaderCode() + QStringLiteral(
         // In R3 (euclid.x) i punti hanno w = 1 e la proiezione e' quella di
         // sempre, anche ortogonale: niente palla di Poincare'. La vista da
         // fuori di H3 e di S3 (params.w) e' la stessa formula, x / (1 + w):
@@ -7166,8 +7167,7 @@ bool GLWidget::createLatticePipeline()
         "    if (ub.sphere.x < 0.5) return hyperbolicPerspectiveClip(ub.proj, h);\n"
         "    vec4 clip = ub.proj * vec4(h.xyz, 1.0);\n"
         "    float along = atan(length(h.xyz), h.w) + 3.14159265 * g_image;\n"
-        "    vec4 f = ub.proj * vec4(0.0, 0.0, -max(along, 1.0e-6), 1.0);\n"
-        "    clip.z = f.z / f.w * clip.w;\n"
+        "    clip.z = sphericalClipZ(along, clip.w);\n"
         "    return clip;\n"
         "}\n"
         // Il punto a distanza r dall'asse lungo dir: in H3 sull'iperboloide,
@@ -9895,6 +9895,28 @@ const QString &GLWidget::panoramaShaderCode()
     return code;
 }
 
+// LA PROFONDITA' DI S3 DA DENTRO. Era quella della prospettiva per un punto a
+// quella distanza davanti alla camera (1 - near / distanza): dopo pi greco tutto
+// finiva schiacciato contro 1. L'altra immagine di un oggetto vicino alla
+// camera sta a quasi 2 pi, e due facce a 1e-4 raggi l'una dall'altra vi
+// differivano di 6e-9, sotto il passo del depth buffer a 24 bit (6e-8): si
+// contendevano i pixel a chiazze (scena dell'utente, Hurricane in scala 0.01
+// accanto alla camera, 2026-12-18). Lineare nella distanza il passo e' 4e-7
+// raggi su tutto il giro. Lo spareggio con l'interpolazione e' lo stesso di
+// prima: la distanza lungo il raggio non e' affine sullo schermo ne' com'era ne'
+// cosi'. Senza near: davanti alla camera taglia solo w = 0.
+QString GLWidget::sphericalDepthShaderCode() const
+{
+    const bool zeroToOne = !rhi() || rhi()->isClipDepthZeroToOne();
+    return QStringLiteral(
+        "float sphericalWindowDepth(float along) { return clamp(along / %1, 0.0, 1.0); }\n"
+        "float sphericalClipZ(float along, float w) {\n"
+        "    float d = sphericalWindowDepth(along);\n"
+        "    return (%2 ? d : 2.0 * d - 1.0) * w;\n"
+        "}\n")
+        .arg(QString::number(kS3DepthFar, 'f', 9), zeroToOne ? QStringLiteral("true") : QStringLiteral("false"));
+}
+
 const QString &GLWidget::halfSpaceShaderCode()
 {
     // Il semispazio superiore di Poincare' (CurvedView::HalfSpace, vedi
@@ -10573,6 +10595,7 @@ QString GLWidget::createImplicitFragmentShader(SurfaceObject &o, int splitPass)
     // Il centro delle due palle della carta ortogonale di S3 (ramo SPHERICAL),
     // lo stesso valore di surface.vert e del reticolo.
     templateSource.replace(QStringLiteral("%S3_CHART_BALL_CENTRE%"), QString::number(kS3ChartBallCentre, 'f', 6));
+    templateSource.replace(QStringLiteral("%S3_DEPTH_CODE%"), sphericalDepthShaderCode());
 
     // safePow (pow sicura per basi negative) vive in common.glsl, iniettato qui sotto.
     QString commonCode = loadShaderSource(":/shaders/common.glsl");
@@ -11342,6 +11365,8 @@ QString GLWidget::createVertexShaderSource(SurfaceObject &o, const QString &xEq,
     // Il centro delle palle della carta ortogonale di S3 (sphericalChartPoint):
     // dal codice, un valore solo con lo shader del reticolo e il clic.
     source.replace(QStringLiteral("%S3_CHART_BALL_CENTRE%"), QString::number(kS3ChartBallCentre, 'f', 6));
+    // La profondita' di S3 da dentro (sphericalClip).
+    source.replace(QStringLiteral("%S3_DEPTH_CODE%"), sphericalDepthShaderCode());
 
     return source;
 }

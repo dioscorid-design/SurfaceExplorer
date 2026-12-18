@@ -1484,6 +1484,8 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner) {
 // solo il test passa sempre (lo sfondo non scrive profondita'): l'immagine e'
 // quella di prima. Chi non scarta il frammento DEVE passare di qui: una
 // gl_FragDepth scritta solo in qualche ramo e' indefinita negli altri.
+// La profondita' di S3 da dentro (GLWidget::sphericalDepthShaderCode).
+%S3_DEPTH_CODE%
 float hitDepth(vec3 pModel) {
 #ifdef HYPERBOLIC
     // In H3 il punto passa dalla stessa carta delle mesh (surface.vert,
@@ -1497,12 +1499,12 @@ float hitDepth(vec3 pModel) {
                                        : hyperbolicPerspectiveClip(ubuf.u_mvpMatrix, P);
 #elif defined(SPHERICAL)
     // In S3 come le mesh (surface.vert, sphericalClip): da dentro la
-    // profondita' e' la distanza lungo il raggio, data alla proiezione come un
-    // punto a quella distanza davanti alla camera; da fuori la carta, la
-    // stereografica (la divisione la fa w) o la palla della carta ortogonale.
+    // profondita' e' la distanza lungo il raggio, lineare nella finestra
+    // (sphericalWindowDepth); da fuori la carta, la stereografica (la
+    // divisione la fa w) o la palla della carta ortogonale.
     vec4 clip;
     if (g_s3Inside) {
-        clip = ubuf.u_mvpMatrix * vec4(0.0, 0.0, -max(s3RayDistance(pModel), 1.0e-6), 1.0);
+        return sphericalWindowDepth(s3RayDistance(pModel));
     } else {
         vec4 P = s3Point(pModel);
         clip = (g_s3View == 2) ? ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w)

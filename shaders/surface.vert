@@ -470,6 +470,9 @@ vec4 sceneViewNormal(vec3 p, vec3 n) {
 // Da fuori la camera euclidea ortogonale guarda il modello: la stereografica
 // (la divisione la fa la proiezione ortogonale, che lascia w com'e'), o la
 // palla della carta ortogonale di questa istanza, col lato per il fragment.
+// La profondita' da dentro, lineare nella distanza lungo il raggio
+// (GLWidget::sphericalDepthShaderCode: sphericalWindowDepth, sphericalClipZ).
+%S3_DEPTH_CODE%
 vec4 sphericalClip(vec4 P) {
 #ifdef VOLUME_MAP
     // LA MAPPA DELL'INTERNO (glwidget_volume.cpp, kMeshMap): non la vista, il punto
@@ -491,8 +494,7 @@ vec4 sphericalClip(vec4 P) {
     vec4 clip = ubuf.u_mvpMatrix * vec4(P.xyz, 1.0);
     float along = atan(length(P.xyz), P.w) + 3.14159265 * sphericalImage();
     g_spherical.x = along;
-    vec4 f = ubuf.u_mvpMatrix * vec4(0.0, 0.0, -max(along, 1.0e-6), 1.0);
-    clip.z = f.z / f.w * clip.w;
+    clip.z = sphericalClipZ(along, clip.w);
     return clip;
 }
 vec4 sceneClip(vec3 p) { return sphericalClip(sphericalPoint(p)); }

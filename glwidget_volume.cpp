@@ -252,17 +252,18 @@ const char *kCurvedFunc =
     "    return smoothstep(0.5 * VOL_PI - VOL_BAND, 0.5 * VOL_PI + VOL_BAND, vol_radius(X));\n"
     "}\n"
     // LA DISTANZA DELL'OPACO lungo il raggio (unita' della scena) dalla
-    // profondita' d del pixel; il fondo (d = 1) e' infinito. La profondita' e'
-    // quella di un punto sul raggio: in H3 a d / (1 + d) (raggi), in S3 alla
-    // profondita' d stessa.
+    // profondita' d del pixel; il fondo (d = 1) e' infinito. In H3 la
+    // profondita' e' quella di un punto sul raggio a d / (1 + d) (raggi); in S3
+    // e' lineare nella distanza, fino a VOL_S3_DEPTH_FAR raggi
+    // (GLWidget::sphericalDepthShaderCode).
     "float vol_opaqueDistance(vec2 uv, float d) {\n"
     "    if (d >= 1.0) return 1e30;\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    return d * VOL_S3_DEPTH_FAR * vu.curved.z;\n"
+    "#else\n"
     "    vec2 ndc = vec2(uv.x * 2.0 - 1.0, vu.grid.w * (uv.y * 2.0 - 1.0));\n"
     "    vec4 e = vu.invProj * vec4(ndc, 2.0 * d - 1.0, 1.0);\n"
     "    vec3 q = e.xyz / e.w;\n"
-    "#ifdef VOL_SPHERICAL\n"
-    "    return -q.z * vu.curved.z;\n"
-    "#else\n"
     "    float m = min(length(q), 0.999999);\n"
     "    return m / (1.0 - m) * vu.curved.z;\n"
     "#endif\n"
@@ -2755,7 +2756,11 @@ QString GLWidget::volumeSpaceDefines() const
     const bool outside = curvedOutsideView();
     QString src;
     if (curvedSpace()) src += QStringLiteral("#define VOL_CURVED 1\n");
-    if (m_spherical) src += QStringLiteral("#define VOL_SPHERICAL 1\n");
+    if (m_spherical) {
+        src += QStringLiteral("#define VOL_SPHERICAL 1\n");
+        // Il fondo della profondita' di S3 da dentro (sphericalDepthShaderCode).
+        src += QStringLiteral("#define VOL_S3_DEPTH_FAR %1\n").arg(kS3DepthFar, 0, 'f', 9);
+    }
     if (outside) src += QStringLiteral("#define VOL_OUTSIDE 1\n");
     if (outside && sphericalChartView()) src += QStringLiteral("#define VOL_TWO_BALLS 1\n");
     if (outside && hyperbolicHalfSpaceView()) src += QStringLiteral("#define VOL_HALFSPACE 1\n");
