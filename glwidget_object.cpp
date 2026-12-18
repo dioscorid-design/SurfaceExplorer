@@ -165,10 +165,10 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     m_uboData.lightingMode = (is4DActive(o) && !hyperbolicObject(o) && !sphericalObject(o)) ? m_lightingMode4D : 0;
     m_uboData.useSpecular = o.isSpecularEnabled ? 1 : 0;
     // La luce e' UNA per la scena, quella dell'ambiente (il primo oggetto; con
-    // una superficie sola e' lei): scelta dell'utente, 2026-12-18. In H3 e in S3
-    // solo Front (la luce lungo il raggio: le luci laterali non hanno direzioni
-    // parallele da cui arrivare).
-    m_uboData.u_lightStyle = (hyperbolicObject(o) || sphericalObject(o)) ? 0.0f : float(sceneLightStyle());
+    // una superficie sola e' lei): scelta dell'utente, 2026-12-18. Anche in H3
+    // e in S3, dove le luci Side, fisse nella camera, arrivano nel punto
+    // trasportate lungo il raggio (surface.frag, raymarch_template.txt).
+    m_uboData.u_lightStyle = float(sceneLightStyle());
 
     m_uboData.isFlat = m_isFlatView ? 1 : 0;
     // TRASFORMAZIONE 2D GLOBALE (non il buffer di lavoro della vista 2D): e' la

@@ -402,6 +402,11 @@ void main() {
     vec3 H = normalize(L + V);      // Vettore mediano
     float nDotL = dot(N, L);
     float nDotH = dot(N, H);
+    // Normale e vista per le luci Side, nel riferimento della camera dove le
+    // luci sono fisse. In R3 sono N e V; in H3 e in S3 la normale riportata
+    // alla camera lungo il raggio (sotto).
+    vec3 sideN = N;
+    vec3 sideV = V;
 #ifdef HYPERBOLIC
     // In H3 non ci sono direzioni parallele. La luce arriva lungo il
     // raggio che forma l'immagine, come la vista, quindi luce e vista sono la
@@ -421,14 +426,35 @@ void main() {
     // (hyperbolic-test).
     // Il semispazio (u_projMode 2): lo stesso, con la carta (x, 1, z) / (w - y)
     // e l'asse di vista della camera inclinata (GLWidget::halfSpaceShaderCode).
+    // LE LUCI SIDE (u_lightStyle 1) sono fisse nel riferimento della camera,
+    // come in R3, e arrivano nel punto trasportate lungo il raggio. Il
+    // trasporto e' un'isometria: invece delle luci si riporta alla camera la
+    // normale. Lungo una geodetica la componente sulla tangente resta sulla
+    // tangente e il resto non cambia: nel punto P la tangente del raggio,
+    // lontano dalla camera, e' T = (P.w d, |P.xyz|), e N = a T + N_perp con
+    // a = <N, T> (Minkowski); alla camera a d + N_perp. Nelle viste da fuori
+    // la normale del modello nel riferimento di quella camera.
     if (ubuf.u_projMode == 2) {
         nDotL = halfSpaceViewCosine(ubuf.u_mvpMatrix, v_pos, v_normal);
+        vec3 nh = halfSpaceVector(vec4(v_pos, sqrt(1.0 + dot(v_pos, v_pos))), v_normal);
+        sideN = vec3(dot(nh, halfSpaceRight(ubuf.u_mvpMatrix)), dot(nh, halfSpaceUp(ubuf.u_mvpMatrix)),
+                     dot(nh, halfSpaceBack(ubuf.u_mvpMatrix)));
+        sideV = vec3(0.0, 0.0, 1.0);
     } else if (ubuf.u_projMode == 0) {
         vec3 nm = v_normal.xyz - v_pos * (v_normal.w / (1.0 + sqrt(1.0 + dot(v_pos, v_pos))));
         nDotL = nm.z / max(length(nm), 1.0e-12);
+        sideN = nm;
+        sideV = vec3(0.0, 0.0, 1.0);
     } else {
-        nDotL = -v_normal.w / max(length(v_pos), 1.0e-6);
+        float lp = max(length(v_pos), 1.0e-6);
+        nDotL = -v_normal.w / lp;
+        vec3 d = v_pos / lp;
+        float nd = dot(v_normal.xyz, d);
+        float a = sqrt(1.0 + dot(v_pos, v_pos)) * nd - v_normal.w * lp;
+        sideN = v_normal.xyz + (a - nd) * d;
+        sideV = -d;
     }
+    sideN /= max(length(sideN), 1.0e-12);
     nDotH = nDotL;
 #elif defined(SPHERICAL)
     // In S3 come in H3: la luce arriva lungo il raggio che forma l'immagine,
@@ -440,11 +466,26 @@ void main() {
     // Viste da fuori (Stereographic e Orthogonal): v_pos e v_normal sono gia'
     // il modello nella carta (surface.vert, sphericalViewNormalOf), luce
     // frontale.
+    // Le luci Side come in H3: la normale riportata alla camera lungo il
+    // raggio. Nel punto a distanza s la tangente del raggio e'
+    // T = (cos s d, -sin s), con s quella vera (v_spherical.x, oltre pi
+    // nell'immagine 1, dove P e N arrivano cambiati di segno: il trasporto
+    // resta lo stesso, e la normale si gira tutta, cosa che a due facce non
+    // conta).
     if (ubuf.u_projMode != 1) {
         nDotL = v_normal.z / max(length(v_normal.xyz), 1.0e-12);
+        sideN = v_normal.xyz;
+        sideV = vec3(0.0, 0.0, 1.0);
     } else {
-        nDotL = v_normal.w / max(length(v_pos), 1.0e-6);
+        float lp = max(length(v_pos), 1.0e-6);
+        nDotL = v_normal.w / lp;
+        vec3 d = v_pos / lp;
+        float nd = dot(v_normal.xyz, d);
+        float a = nd * cos(v_spherical.x) - v_normal.w * sin(v_spherical.x);
+        sideN = v_normal.xyz + (a - nd) * d;
+        sideV = -d;
     }
+    sideN /= max(length(sideN), 1.0e-12);
     nDotH = nDotL;
 #endif
 
@@ -472,23 +513,22 @@ void main() {
 #endif
     float diffFill = (0.65 * (cosFill * 0.5 + 0.5) + 0.35) * ubuf.u_fillLight;
 
-#if !defined(HYPERBOLIC) && !defined(SPHERICAL)
     // Side (u_lightStyle 1): le due luci laterali del ray marching, fisse nel
     // riferimento della camera (raymarch_template.txt, shadeSurface), con lo
     // stesso ambiente 0.15 ma senza occlusione (una mesh non la calcola). A due
     // facce come la Front: la normale si gira verso chi guarda. Il riflesso del
-    // Phong e' quello della luce principale.
+    // Phong e' quello della luce principale. In H3 e in S3 sideN e sideV sono
+    // normale e vista riportate alla camera (sopra).
     if (ubuf.u_lightStyle > 0.5) {
-        vec3 Nf = dot(N, V) < 0.0 ? -N : N;
+        vec3 Nf = dot(sideN, sideV) < 0.0 ? -sideN : sideN;
         vec3 mainL = normalize(vec3(1.0, 1.5, 1.0));
         vec3 backL = normalize(vec3(-1.0, -0.5, -2.0));
         float diffMain = max(dot(Nf, mainL), 0.0);
         diff = diffMain + max(dot(Nf, backL), 0.0) * 0.4 + 0.15;
         spec = 0.0;
         if (ubuf.useSpecular != 0 && diffMain > 0.0)
-            spec = pow(max(dot(V, reflect(-mainL, Nf)), 0.0), 64.0) * 0.4;
+            spec = pow(max(dot(sideV, reflect(-mainL, Nf)), 0.0), 64.0) * 0.4;
     }
-#endif
     diff += diffFill;
 
     // --- 4. MIX ILLUMINAZIONE 4D E SPECULARE ----

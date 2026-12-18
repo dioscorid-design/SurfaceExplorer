@@ -564,9 +564,10 @@ F3 rmRayOutside(const RmPose &pose, float bx, float by, float a)
     return fapply(pose.Minv, fmul(dir, rho));
 }
 
-// h3ViewDirection: la vista (che in H3 e' anche la luce) negli assi del modello,
-// nel punto p di normale n.
-F3 rmViewDirection(const RmPose &pose, bool outside, F3 p, F3 n)
+// h3CameraToModel: una direzione della camera (camDir; senza, la vista, che in
+// H3 e' anche la luce Front) portata nel punto p di normale n, negli assi del
+// modello. Le luci Side sono direzioni della camera.
+F3 rmViewDirection(const RmPose &pose, bool outside, F3 p, F3 n, const F3 *camDir = nullptr)
 {
     const F33 &M = pose.M, &K = pose.K;
     const float R = pose.R, chR = std::cosh(R), shR = std::sinh(R);
@@ -603,7 +604,7 @@ F3 rmViewDirection(const RmPose &pose, bool outside, F3 p, F3 n)
     };
     const auto toModel = [&](F3 x) { return F3{fdot(cols[0], x), fdot(cols[1], x), fdot(cols[2], x)}; };
     const F3 viewV = outside ? F3{0.0f, 0.0f, 1.0f} : fmul(dHat, -1.0f);
-    return rotateTo(toModel(viewV));
+    return rotateTo(toModel(camDir ? *camDir : viewV));
 }
 
 // Una posa a caso: camera entro 4 raggi dal centro della scena, oggetto entro 2,
@@ -740,12 +741,16 @@ void testRayMarching()
                  perspBound, perspHits, outsideBound, outsideHits));
 
     // 5. LA LUCE: il prodotto con n_model (il gradiente nel modello) del vettore
-    // di h3ViewDirection e' il coseno vero di H3 fra la normale della superficie
+    // di h3CameraToModel e' il coseno vero di H3 fra la normale della superficie
     // e il raggio verso la camera (in prospettiva), o l'asse di vista euclideo
     // della palla (vista da fuori): il coseno con cui surface.frag illumina le
-    // mesh. La normale vera: perpendicolare alle immagini delle tangenti, con le
-    // differenze finite.
+    // mesh. E per la luce Side principale, fissa nella camera: in prospettiva
+    // trasportata lungo il raggio (la componente lungo d va sulla tangente, il
+    // resto resta), da fuori euclidea sulla palla. La normale vera:
+    // perpendicolare alle immagini delle tangenti, con le differenze finite.
     double perspLight = 0.0, outsideLight = 0.0;
+    const Vec3 lightCam = normalized({1.0, 1.5, 1.0});
+    const F3 lightCamF = f3(lightCam);
     for (int i = 0; i < 300; ++i) {
         const RmScene sc = randomRmScene();
         const Vec3 p = randomVec(2.0);
@@ -770,24 +775,30 @@ void testRayMarching()
             N = add4(N, scale4(b1, -dot(N, b1)));
             N = add4(N, scale4(b2, -dot(N, b2)));
             N = scale4(N, 1.0 / std::sqrt(dot(N, N)));
-            double cosView;
+            double cosView, cosLight;
             const Vec3 qx = {Q.x, Q.y, Q.z};
             if (view == 0) {
                 const double sh = len3(qx), ch = Q.w;
                 const Vec3 d = mul(qx, 1.0 / sh);
-                cosView = -dot(N, {ch * d.x, ch * d.y, ch * d.z, sh});
+                const Vec4 T = {ch * d.x, ch * d.y, ch * d.z, sh};
+                cosView = -dot(N, T);
+                const double ld = dot3(lightCam, d);
+                const Vec3 lperp = sub(lightCam, mul(d, ld));
+                cosLight = dot(N, add4(scale4(T, ld), {lperp.x, lperp.y, lperp.z, 0.0}));
             } else {
                 const Vec3 nm = normalized(sub({N.x, N.y, N.z}, mul(qx, N.w / (1.0 + Q.w))));
                 cosView = nm.z;
+                cosLight = dot3(nm, lightCam);
             }
             const F3 viewM = rmViewDirection(pose, view == 1, f3(p), f3(n));
-            const double err = std::abs(fdot(f3(n), viewM) - cosView);
+            const F3 lightM = rmViewDirection(pose, view == 1, f3(p), f3(n), &lightCamF);
+            const double err = std::max(std::abs(fdot(f3(n), viewM) - cosView), std::abs(fdot(f3(n), lightM) - cosLight));
             (view == 0 ? perspLight : outsideLight) = std::max(view == 0 ? perspLight : outsideLight, err);
         }
     }
     check(perspLight < 1e-3 && outsideLight < 1e-3,
-          format("luce del ray marching in H3: i coseni con n_model sono quelli veri (prospettiva %.1e, "
-                 "vista da fuori %.1e)", perspLight, outsideLight));
+          format("luce del ray marching in H3: i coseni con n_model, della vista e della luce Side trasportata, "
+                 "sono quelli veri (prospettiva %.1e, vista da fuori %.1e)", perspLight, outsideLight));
 }
 
 void testHoneycomb()

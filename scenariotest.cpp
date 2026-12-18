@@ -1180,13 +1180,12 @@ QStringList ScenarioTest::surfaceControlsProblems()
                                                                 : wire) },
         // Headlight segue Light, per tutti e due i tipi (2026-12-17). La luce
         // con una superficie sola segue Light; in una scena e' una sola e si
-        // sceglie sull'ambiente (2026-12-18); mai in H3/S3.
+        // sceglie sull'ambiente, anche in H3/S3 (2026-12-18).
         { "Headlight",          ui->fillLightSlider, !onBg && !(m_mw->editingBorder()
                                                                 ? (!rm && m_mw->m_scene.renderMode == 2)
                                                                 : wire) },
-        { "Lighting",           ui->comboLightStyle, !gl->curvedSpace()
-                                                     && (m_mw->sceneStarted() ? sceneEnvironment
-                                                         : !onBg && !(m_mw->editingBorder() ? (!rm && m_mw->m_scene.renderMode == 2) : wire)) },
+        { "Lighting",           ui->comboLightStyle, m_mw->sceneStarted() ? sceneEnvironment
+                                                     : !onBg && !(m_mw->editingBorder() ? (!rm && m_mw->m_scene.renderMode == 2) : wire) },
         { "FOV",                ui->fovSliderMain,   !onBg },
         // Gli slider RGB no: in Background seguono la texture dello sfondo
         // (spenti se e' un'immagine, che non usa colori) -- onColorTargetChanged.
@@ -15753,8 +15752,8 @@ void ScenarioTest::runSceneS3Scenarios()
 // stessa posa hanno la stessa luce in Front e in Side, in Basic e in Phong (sulla
 // sfera l'occlusione del ray marching non toglie niente). In una scena la luce
 // e' UNA, quella dell'ambiente (2026-12-18): il selettore si accende solo con
-// l'ambiente selezionato, e sugli oggetti mostra la sua. In H3 e in S3 il
-// selettore e' spento: solo Front. Da guardare: lighting-*.png.
+// l'ambiente selezionato, e sugli oggetti mostra la sua. Anche in H3 e in S3,
+// con le luci Side trasportate lungo il raggio. Da guardare: lighting-*.png.
 void ScenarioTest::runLightingScenarios()
 {
     GLWidget *gl = m_mw->ui->glWidget;
@@ -15929,21 +15928,87 @@ void ScenarioTest::runLightingScenarios()
                              "mostrano (%3, %4)").arg(envReloaded).arg(gl->sceneLightStyle()).arg(combos[1]).arg(combos[2]));
     }
 
-    // 4. IN H3 il selettore e' spento e mostra Front.
-    {
+    // 4. IN H3 E IN S3 la stessa scelta (2026-12-18): le luci Side sono fisse
+    // nella camera e arrivano nel punto trasportate lungo il raggio. La sfera in
+    // ray marching e quella parametrica nella stessa posa hanno la stessa luce,
+    // Front e Side, in ogni vista: da dentro, da fuori (la palla, il semispazio;
+    // in S3 la stereografica, la carta ortogonale e l'altra immagine). In Basic.
+    // Da guardare: lighting-h3-*.png, lighting-s3-*.png.
+    for (const Space space : { Space::SpaceH3, Space::SpaceS3 }) {
+        const bool s3 = space == Space::SpaceS3;
+        const QString tag = s3 ? QStringLiteral("s3") : QStringLiteral("h3");
+        struct View { QString name; int mode; bool otherImage; };
+        QList<View> views = { { QStringLiteral("inside"), GLWidget::Perspective4D, false },
+                              { s3 ? QStringLiteral("stereographic") : QStringLiteral("half-space"), GLWidget::PerspectiveWide4D, false },
+                              { s3 ? QStringLiteral("chart") : QStringLiteral("ball"), GLWidget::Ortho4D, false } };
+        if (s3) views.append({ QStringLiteral("other-image"), GLWidget::Perspective4D, true });
         pressNew();
-        m_mw->startScene(Space::SpaceH3);
-        m_mw->addShapeToScene(shapePath(kRm));
-        wait(800);
-        m_mw->selectSceneObject(0);
-        wait(200);
+        m_mw->startScene(space);
+        wait(400);
+        if (s3) gl->setSphericalFogDensity(0.0);
+        const auto startCamera = gl->curvedCamera();
+        const auto setView = [&](const View &v) {
+            gl->setProjectionMode(v.mode);
+            if (s3) gl->m_s3Camera = v.otherImage ? startCamera * S3::rotation({0.0, 1.0, 0.0}, M_PI) : startCamera;
+            wait(400);
+        };
+        QList<QImage> emptyShots;
+        for (const View &v : views) { setView(v); emptyShots.append(gl->grabFramebuffer()); }
         const bool envOn = combo->isEnabled();
-        m_mw->selectSceneObject(1);
-        wait(200);
-        check(!envOn && !combo->isEnabled() && combo->currentIndex() == 0 && gl->lightStyle() == 1,
-              QStringLiteral("scena H3: il selettore della luce e' spento anche sull'ambiente (%1) e mostra Front (abilitato "
-                             "%2, voce %3), la sfera in ray marching tiene la sua Side nel suo record (%4)")
-                  .arg(envOn).arg(combo->isEnabled()).arg(combo->currentIndex()).arg(gl->lightStyle()));
+        // [tipo][stile][vista]
+        QList<QImage> curvedShots[2][2];
+        for (int kind = 0; kind < 2; ++kind) {
+            while (gl->objectCount() > 1) m_mw->removeSceneObject(gl->objectCount() - 1);
+            m_mw->addShapeToScene(shapePath(kind == 0 ? kMesh : kRm));
+            wait(800);
+            m_mw->selectSceneObject(1);
+            gl->setObjectPosition(QVector3D());
+            gl->setObjectScale(1.0f);
+            gl->setSpecularEnabled(false);
+            m_mw->selectSceneObject(0);
+            if (s3) gl->setSphericalFogDensity(0.0);
+            for (int style = 0; style < 2; ++style) {
+                combo->setCurrentIndex(style);
+                for (const View &v : views) {
+                    setView(v);
+                    const QImage img = gl->grabFramebuffer();
+                    img.save(m_outDir + QStringLiteral("/lighting-%1-%2-%3-%4.png")
+                                            .arg(tag, QLatin1String(names[kind]),
+                                                 style ? QStringLiteral("side") : QStringLiteral("front"), v.name));
+                    curvedShots[kind][style].append(img);
+                }
+            }
+        }
+        setView(views.first());
+        for (int style = 0; style < 2; ++style) {
+            QStringList parts;
+            bool ok = true;
+            for (int k = 0; k < views.size(); ++k) {
+                const QImage &rmImg = curvedShots[1][style][k], &meshImg = curvedShots[0][style][k];
+                const double same = sameColourInDisc(rmImg, meshImg, changed(rmImg, emptyShots[k]), changed(meshImg, emptyShots[k]));
+                ok = ok && same > 0.99;
+                parts << QStringLiteral("%1 %2%").arg(views[k].name).arg(100.0 * same, 0, 'f', 2);
+            }
+            check(ok, QStringLiteral("scena %1, luce %2: la sfera in ray marching e quella parametrica nella stessa posa "
+                                     "hanno la stessa luce in ogni vista (colori entro 4/255 dentro il 90% del raggio: %3; "
+                                     "lighting-%4-*-%5-*.png)")
+                          .arg(s3 ? QStringLiteral("S3") : QStringLiteral("H3"),
+                               style ? QStringLiteral("Side") : QStringLiteral("Front"), parts.join(QStringLiteral(", ")),
+                               tag, style ? QStringLiteral("side") : QStringLiteral("front")));
+        }
+        QStringList changes;
+        bool allChange = true;
+        for (int k = 0; k < views.size(); ++k) {
+            const double rmChange = differing(curvedShots[1][0][k], curvedShots[1][1][k]);
+            const double meshChange = differing(curvedShots[0][0][k], curvedShots[0][1][k]);
+            allChange = allChange && rmChange > 0.01 && meshChange > 0.01;
+            changes << QStringLiteral("%1 %2% / %3%").arg(views[k].name).arg(100.0 * rmChange, 0, 'f', 2)
+                                                      .arg(100.0 * meshChange, 0, 'f', 2);
+        }
+        check(envOn && allChange,
+              QStringLiteral("scena %1: il selettore della luce e' acceso sull'ambiente (%2), e Front e Side danno luci "
+                             "diverse in ogni vista (pixel cambiati, ray marching / parametrica: %3)")
+                  .arg(s3 ? QStringLiteral("S3") : QStringLiteral("H3")).arg(envOn).arg(changes.join(QStringLiteral(", "))));
         pressNew();
     }
 }
