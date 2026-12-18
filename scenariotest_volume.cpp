@@ -1624,6 +1624,13 @@ void ScenarioTest::runObjectVolumePairScenarios()
     if (!buildScene(false, { sphere, sphere })) return;
     const bool rotating = gl->isObjectRotating(1) || gl->isObjectRotating(2);
     if (rotating) m_mw->onStopClicked();
+    // La luce della scena Side, quella con cui le sfere in ray marching erano
+    // sempre illuminate: la superficie (alpha 0.01) aggiunge un filo di luce, e
+    // la misura e' quella del gas (con la Front, piu' chiara al centro, il
+    // conto usciva di qualche decimo dalla tolleranza). Prima delle selezioni:
+    // la posizione, piu' sotto, va alla sfera 2 selezionata.
+    m_mw->selectSceneObject(0);
+    m_mw->ui->comboLightStyle->setCurrentIndex(1);
     for (int k = 1; k <= 2; ++k) {
         m_mw->selectSceneObject(k);
         gl->setObjectScale(k == 1 ? 1.0f : 0.5f);
