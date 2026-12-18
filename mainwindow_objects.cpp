@@ -9,6 +9,7 @@
 #include "scenehintoverlay.h"
 
 #include <QComboBox>
+#include "uistylemanager.h"
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -1771,6 +1772,7 @@ void MainWindow::setupObjectsDock()
     };
     m_pathFrameCombo->setToolTip(pathFrameToolTip());
     m_pathFrameCombo->installEventFilter(new TipOnShow(m_pathFrameCombo, [this] { return pathFrameToolTip(); }));
+    UiStyleManager::fitComboPopupForMobile(m_pathFrameCombo);   // solo mobile
     frameRow->addWidget(m_pathFrameCombo, 1);
     lay->addLayout(frameRow);
     connect(m_pathFrameCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int row) {
@@ -1784,6 +1786,7 @@ void MainWindow::setupObjectsDock()
     objFrameRow->addWidget(rowLabel(QStringLiteral("Placed around")));
     m_objectFrameCombo = new QComboBox(w);
     m_objectFrameCombo->setToolTip(placedAroundTip());
+    UiStyleManager::fitComboPopupForMobile(m_objectFrameCombo);   // solo mobile
     objFrameRow->addWidget(m_objectFrameCombo, 1);
     lay->addLayout(objFrameRow);
     connect(m_objectFrameCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int row) {
@@ -1879,6 +1882,7 @@ void MainWindow::setupObjectsDock()
         m_latticeCells->addItem(QStringLiteral("24 octahedra {3,4,3}"), 24);
         m_latticeCells->addItem(QStringLiteral("120 dodecahedra {5,3,3}"), 120);
         m_latticeCells->addItem(QStringLiteral("600 tetrahedra {3,3,5}"), 600);
+        UiStyleManager::fitComboPopupForMobile(m_latticeCells);   // solo mobile
         cellsLay->addWidget(m_latticeCells, 1);
         m_latticeCellsRow->setToolTip(QStringLiteral(
             "The regular tilings of spherical space, from the coarsest to the finest: the hypercube (8 cubes, three "

@@ -20,6 +20,7 @@ class QSpinBox;
 class QAbstractSpinBox;
 class QMessageBox;
 class QTabWidget;
+class QComboBox;
 
 class UiStyleManager
 {
@@ -36,6 +37,12 @@ public:
     static void applyPlatformStyle(QMainWindow* window);
     static void setupDockScroll(QDockWidget* dock, bool isExamplesDock = false);
     static void compactForMobile(const QList<QWidget*>& containers);
+    // SOLO MOBILE (no-op sul desktop): la tendina di un selettore a elenco
+    // (non a popup sopra il selettore, che su iPad metteva una barra di
+    // scorrimento sopra l'ultima voce), a righe compatte, alta quanto le sue
+    // voci. compactForMobile la fa sulle combo dei dock; il dock Objects,
+    // creato dopo, la chiama sulle sue.
+    static void fitComboPopupForMobile(QComboBox* combo);
     static void setupRaymarchTabMobile(QWidget* equationsContainer);
     // Altezza minima degli slider dei dock: il pallino e' piu' alto della guida
     // e, lasciata a quella della guida, ne usciva tagliato sopra e sotto.
