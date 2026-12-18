@@ -664,61 +664,13 @@ void UiStyleManager::compactForMobile(const QList<QWidget*>& containers) {
         }
 
         // LE COMBO come i tasti: alte 38 e larghe quanto la riga, da toccare
-        // senza fatica. L'elenco aperto invece ha righe compatte (28) ed e'
-        // alto quanto le sue voci: il selettore Lighting del Renderer, con
-        // due voci, si apriva su una tendina che scorreva (richiesta
-        // dell'utente, 2026-12-18: tutte e due le voci senza scorrere).
-        // Due cose: un delegato che fissa l'altezza delle righe, e la tendina
-        // portata, quando compare, all'altezza delle sue righe (al massimo
-        // maxVisibleItems), dentro lo schermo.
-        class CompactRowDelegate : public QStyledItemDelegate {
-        public:
-            using QStyledItemDelegate::QStyledItemDelegate;
-            QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &i) const override {
-                QSize s = QStyledItemDelegate::sizeHint(o, i);
-                s.setHeight(28);
-                return s;
-            }
-        };
-        class FitPopupToRows : public QObject {
-        public:
-            explicit FitPopupToRows(QComboBox *combo) : QObject(combo), m_combo(combo) {}
-            bool eventFilter(QObject *o, QEvent *e) override {
-                if (e->type() != QEvent::Show) return false;
-                auto *box = static_cast<QWidget*>(o);
-                QAbstractItemView *v = m_combo->view();
-                int h = 2 * v->frameWidth();
-                const int rows = std::min(m_combo->count(), m_combo->maxVisibleItems());
-                for (int r = 0; r < rows; ++r) h += v->sizeHintForRow(r);
-                const QMargins m = box->contentsMargins();
-                h += m.top() + m.bottom();
-                if (box->layout()) {
-                    const QMargins lm = box->layout()->contentsMargins();
-                    h += lm.top() + lm.bottom();
-                }
-                if (box->height() >= h) return false;
-                QRect g = box->geometry();
-                g.setHeight(h);
-                if (box->screen()) {
-                    const QRect avail = box->screen()->availableGeometry();
-                    if (g.bottom() > avail.bottom()) g.moveBottom(avail.bottom());
-                    if (g.top() < avail.top()) g.moveTop(avail.top());
-                }
-                box->setGeometry(g);
-                return false;
-            }
-        private:
-            QComboBox *m_combo;
-        };
+        // senza fatica; la tendina, a elenco e a righe compatte, la sistema
+        // fitComboPopupForMobile.
         for (QComboBox* combo : w->findChildren<QComboBox*>()) {
             combo->setFixedHeight(38);
             combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             QFont f = combo->font(); f.setPointSize(10); combo->setFont(f);
-            combo->setItemDelegate(new CompactRowDelegate(combo));
-            // La tendina (il contenitore della vista, che QComboBox crea con
-            // la vista) si misura quando compare.
-            if (QWidget *box = combo->view()->parentWidget())
-                box->installEventFilter(new FitPopupToRows(combo));
+            fitComboPopupForMobile(combo);
         }
 
         QList<QPlainTextEdit*> textEdits = w->findChildren<QPlainTextEdit*>();
@@ -731,6 +683,72 @@ void UiStyleManager::compactForMobile(const QList<QWidget*>& containers) {
             edit->setMinimumHeight(70);
         }
     }
+#endif
+}
+
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+namespace {
+// Righe dell'elenco aperto di altezza fissa, compatte.
+class CompactRowDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &i) const override {
+        QSize s = QStyledItemDelegate::sizeHint(o, i);
+        s.setHeight(24);
+        return s;
+    }
+};
+// La tendina, quando compare, alta quanto le sue righe (al massimo
+// maxVisibleItems), dentro lo schermo: una rete se Qt la misura corta.
+class FitPopupToRows : public QObject {
+public:
+    explicit FitPopupToRows(QComboBox *combo) : QObject(combo), m_combo(combo) {}
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() != QEvent::Show) return false;
+        auto *box = static_cast<QWidget*>(o);
+        QAbstractItemView *v = m_combo->view();
+        int h = 2 * v->frameWidth();
+        const int rows = std::min(m_combo->count(), m_combo->maxVisibleItems());
+        for (int r = 0; r < rows; ++r) h += v->sizeHintForRow(r);
+        const QMargins m = box->contentsMargins();
+        h += m.top() + m.bottom();
+        if (box->layout()) {
+            const QMargins lm = box->layout()->contentsMargins();
+            h += lm.top() + lm.bottom();
+        }
+        if (box->height() >= h) return false;
+        QRect g = box->geometry();
+        g.setHeight(h);
+        if (box->screen()) {
+            const QRect avail = box->screen()->availableGeometry();
+            if (g.bottom() > avail.bottom()) g.moveBottom(avail.bottom());
+            if (g.top() < avail.top()) g.moveTop(avail.top());
+        }
+        box->setGeometry(g);
+        return false;
+    }
+private:
+    QComboBox *m_combo;
+};
+}
+#endif
+
+// La tendina dei selettori su mobile (richiesta dell'utente, 2026-12-18:
+// tutte le voci visibili all'apertura, senza scorrere). Su iPad Qt la apriva a
+// popup, sopra il selettore, con una barra di scorrimento in fondo che copriva
+// meta' dell'ultima voce anche quando c'era posto: combobox-popup: 0 la apre a
+// elenco, sotto il selettore e alta quanto le voci. Righe compatte (24) e la
+// misura alla comparsa come rete. Sul desktop niente: va bene com'e'.
+void UiStyleManager::fitComboPopupForMobile(QComboBox* combo) {
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    if (!combo) return;
+    combo->setStyleSheet(QStringLiteral("QComboBox { combobox-popup: 0; }"));
+    combo->setItemDelegate(new CompactRowDelegate(combo));
+    // Il contenitore della vista, che QComboBox crea con la vista.
+    if (QWidget *box = combo->view()->parentWidget())
+        box->installEventFilter(new FitPopupToRows(combo));
+#else
+    Q_UNUSED(combo);
 #endif
 }
 

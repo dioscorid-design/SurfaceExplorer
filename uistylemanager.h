@@ -8,6 +8,7 @@ class QMainWindow;
 class QDockWidget;
 class QSlider;
 class QWidget;
+class QComboBox;
 class QPlainTextEdit;
 class QDialog;
 class QVBoxLayout;
@@ -34,6 +35,11 @@ public:
     static void applyPlatformStyle(QMainWindow* window);
     static void setupDockScroll(QDockWidget* dock, bool isExamplesDock = false);
     static void compactForMobile(const QList<QWidget*>& containers);
+    // SOLO MOBILE (no-op sul desktop): la tendina di un selettore a elenco
+    // (non a popup sopra il selettore, che su iPad metteva una barra di
+    // scorrimento sopra l'ultima voce), a righe compatte, alta quanto le sue
+    // voci. compactForMobile la fa sulle combo dei dock.
+    static void fitComboPopupForMobile(QComboBox* combo);
     static void setupRaymarchTabMobile(QWidget* equationsContainer);
     static void setupBigSliders(QSlider* r, QSlider* g, QSlider* b, QSlider* alpha, QSlider* light = nullptr, QSlider* speed3D = nullptr, QSlider* speed4D = nullptr, QSlider* fov = nullptr, QSlider* fov4D = nullptr);
     // Stile degli slider di VALORE (non colore) del dock Renderer: evidenziato
