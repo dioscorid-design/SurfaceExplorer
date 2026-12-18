@@ -8,6 +8,9 @@
 #include <QLabel>
 #include <QLayout>
 #include <QGroupBox>
+#include <QComboBox>
+#include <QStyledItemDelegate>
+#include <algorithm>
 #include <QSlider>
 #include <QDockWidget>
 #include <QMainWindow>
@@ -702,6 +705,27 @@ void UiStyleManager::compactForMobile(const QList<QWidget*>& containers) {
         for (QPushButton* btn : btns) {
             btn->setFixedHeight(38);
             QFont f = btn->font(); f.setPointSize(10); btn->setFont(f);
+        }
+
+        // LE COMBO come i tasti: alte 38 e larghe quanto la riga, e cosi' le
+        // righe dell'elenco aperto. Col solo sizeHint (font da 13px) il
+        // selettore Lighting del Renderer era basso, difficile da toccare, e
+        // l'elenco aperto scorreva invece di mostrare le sue due voci: la
+        // tendina si misura sulle altezze del delegato (QComboBox::showPopup).
+        class TallRowDelegate : public QStyledItemDelegate {
+        public:
+            using QStyledItemDelegate::QStyledItemDelegate;
+            QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &i) const override {
+                QSize s = QStyledItemDelegate::sizeHint(o, i);
+                s.setHeight(std::max(s.height(), 38));
+                return s;
+            }
+        };
+        for (QComboBox* combo : w->findChildren<QComboBox*>()) {
+            combo->setFixedHeight(38);
+            combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            QFont f = combo->font(); f.setPointSize(10); combo->setFont(f);
+            combo->setItemDelegate(new TallRowDelegate(combo));
         }
 
         QList<QPlainTextEdit*> textEdits = w->findChildren<QPlainTextEdit*>();
