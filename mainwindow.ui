@@ -640,7 +640,7 @@ QFrame#panelBackgroundTarget QRadioButton { background: transparent; }</string>
            <item>
             <widget class="QComboBox" name="comboLightStyle">
              <property name="toolTip">
-              <string>Front light: from the viewer, like the parametric surfaces. Side lights: two lights from the side, like the ray marching surfaces. For the selected object, both kinds of surface.</string>
+              <string>Front light: from the viewer, like the parametric surfaces. Side lights: two lights from the side, like the ray marching surfaces.</string>
              </property>
              <item>
               <property name="text">

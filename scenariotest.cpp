@@ -1178,13 +1178,15 @@ QStringList ScenarioTest::surfaceControlsProblems()
         { "Light",              ui->lightSlider,     !onBg && !(m_mw->editingBorder()
                                                                 ? (!rm && m_mw->m_scene.renderMode == 2)
                                                                 : wire) },
-        // Headlight e la luce dell'oggetto seguono Light, per tutti e due i tipi
-        // (2026-12-17; il selettore e' spento anche in H3/S3).
+        // Headlight segue Light, per tutti e due i tipi (2026-12-17). La luce
+        // con una superficie sola segue Light; in una scena e' una sola e si
+        // sceglie sull'ambiente (2026-12-18); mai in H3/S3.
         { "Headlight",          ui->fillLightSlider, !onBg && !(m_mw->editingBorder()
                                                                 ? (!rm && m_mw->m_scene.renderMode == 2)
                                                                 : wire) },
-        { "Lighting",           ui->comboLightStyle, !onBg && !gl->curvedSpace()
-                                                     && !(m_mw->editingBorder() ? (!rm && m_mw->m_scene.renderMode == 2) : wire) },
+        { "Lighting",           ui->comboLightStyle, !gl->curvedSpace()
+                                                     && (m_mw->sceneStarted() ? sceneEnvironment
+                                                         : !onBg && !(m_mw->editingBorder() ? (!rm && m_mw->m_scene.renderMode == 2) : wire)) },
         { "FOV",                ui->fovSliderMain,   !onBg },
         // Gli slider RGB no: in Background seguono la texture dello sfondo
         // (spenti se e' un'immagine, che non usa colori) -- onColorTargetChanged.
@@ -15749,7 +15751,9 @@ void ScenarioTest::runSceneS3Scenarios()
 // (Front le parametriche, Side il ray marching), e Save la scrive solo se
 // diversa. In una scena R3 la sfera in ray marching e quella parametrica nella
 // stessa posa hanno la stessa luce in Front e in Side, in Basic e in Phong (sulla
-// sfera l'occlusione del ray marching non toglie niente). In H3 e in S3 il
+// sfera l'occlusione del ray marching non toglie niente). In una scena la luce
+// e' UNA, quella dell'ambiente (2026-12-18): il selettore si accende solo con
+// l'ambiente selezionato, e sugli oggetti mostra la sua. In H3 e in S3 il
 // selettore e' spento: solo Front. Da guardare: lighting-*.png.
 void ScenarioTest::runLightingScenarios()
 {
@@ -15810,7 +15814,10 @@ void ScenarioTest::runLightingScenarios()
         gl->setObjectPosition(QVector3D());
         gl->setObjectScale(1.0f);
         for (int style = 0; style < 2; ++style) {
+            // La luce della scena si sceglie sull'ambiente; il Phong e' della sfera.
+            m_mw->selectSceneObject(0);
             combo->setCurrentIndex(style);
+            m_mw->selectSceneObject(1);
             for (int phong = 0; phong < 2; ++phong) {
                 gl->setSpecularEnabled(phong == 1);
                 wait(400);
@@ -15842,8 +15849,10 @@ void ScenarioTest::runLightingScenarios()
                              "su quella parametrica").arg(100.0 * rmChange, 0, 'f', 2).arg(100.0 * meshChange, 0, 'f', 2));
     }
 
-    // 3. NEL FILE, NEL LAVORO NON SALVATO, NELLA SCENA SALVATA E RIAPERTA. Le due
-    // sfere affiancate: la parametrica (1) e quella in ray marching (2).
+    // 3. LA LUCE DELLA SCENA: una sola, dell'ambiente. Nel file, nel lavoro non
+    // salvato, nella scena salvata e riaperta. Le due sfere affiancate: la
+    // parametrica (1) e quella in ray marching (2), che da sola si aprirebbe in
+    // Side.
     {
         while (gl->objectCount() > 1) m_mw->removeSceneObject(gl->objectCount() - 1);
         m_mw->addShapeToScene(shapePath(kMesh));
@@ -15859,28 +15868,42 @@ void ScenarioTest::runLightingScenarios()
             return m_mw->m_presetSerializer->buildMotionJson(QString(), run, false).value(QLatin1String("lighting")).toString();
         };
         const auto unsaved = [&]() { return m_mw->objectUnsavedKeys().contains(QStringLiteral("scena:lighting")); };
-        m_mw->selectSceneObject(1);
+        // Sugli oggetti il selettore e' spento e mostra la luce della scena.
+        m_mw->selectSceneObject(0);
+        combo->setCurrentIndex(0);
         m_mw->markSceneClean();
-        const QString meshDefault = lightingKey();
+        int objCombo[3] = { -1, -1, -1 };
+        bool objOn[3] = { true, true, true };
+        for (int k = 1; k <= 2; ++k) {
+            m_mw->selectSceneObject(k);
+            wait(100);
+            objCombo[k] = combo->currentIndex();
+            objOn[k] = combo->isEnabled();
+        }
+        m_mw->selectSceneObject(0);
+        wait(100);
+        const bool envOn = combo->isEnabled();
+        check(envOn && !objOn[1] && !objOn[2] && objCombo[1] == 0 && objCombo[2] == 0 && gl->sceneLightStyle() == 0,
+              QStringLiteral("scena: il selettore della luce e' acceso sull'ambiente (%1), spento sugli oggetti (%2, %3) "
+                             "e mostra la luce della scena, Front anche sulla sfera in ray marching (%4, %5; scena %6)")
+                  .arg(envOn).arg(objOn[1]).arg(objOn[2]).arg(objCombo[1]).arg(objCombo[2]).arg(gl->sceneLightStyle()));
+        const QString envDefault = lightingKey();
         combo->setCurrentIndex(1);
-        const QString meshSide = lightingKey();
+        const QString envSide = lightingKey();
         const bool dirtySide = unsaved();
+        m_mw->selectSceneObject(2);
+        wait(100);
+        const int rmShown = combo->currentIndex();
+        m_mw->selectSceneObject(0);
         combo->setCurrentIndex(0);
         const bool cleanBack = !unsaved();
-        m_mw->selectSceneObject(2);
-        const QString rmDefault = lightingKey();
-        combo->setCurrentIndex(0);
-        const QString rmFront = lightingKey();
-        check(meshDefault.isEmpty() && meshSide == QLatin1String("side") && rmDefault.isEmpty()
-                  && rmFront == QLatin1String("front") && dirtySide && cleanBack,
-              QStringLiteral("la chiave \"lighting\" solo se la luce non e' quella del tipo (parametrica: '%1', in Side '%2'; "
-                             "ray marching: '%3', in Front '%4'); cambiarla e' lavoro non salvato (%5), tornare indietro "
-                             "no (%6)")
-                  .arg(meshDefault, meshSide, rmDefault, rmFront).arg(dirtySide).arg(cleanBack));
-        // La parametrica in Side, quella in ray marching in Front: salvata e riaperta.
-        m_mw->selectSceneObject(1);
+        check(envDefault.isEmpty() && envSide == QLatin1String("side") && dirtySide && cleanBack && rmShown == 1,
+              QStringLiteral("la luce della scena nel record dell'ambiente, solo se non e' Front ('%1', in Side '%2'); la "
+                             "sfera in ray marching la mostra (%3); cambiarla e' lavoro non salvato (%4), tornare indietro "
+                             "no (%5)")
+                  .arg(envDefault, envSide).arg(rmShown).arg(dirtySide).arg(cleanBack));
+        // La scena in Side: salvata e riaperta.
         combo->setCurrentIndex(1);
-        m_mw->selectSceneObject(0);
         PresetSerializer::MotionRunState run;
         const QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Lighting Scene"), run, false);
         const QString path = m_outDir + QStringLiteral("/lighting-scene.json");
@@ -15890,17 +15913,20 @@ void ScenarioTest::runLightingScenarios()
         pressNew();
         const bool loaded = written && m_mw->loadSceneFile(path);
         wait(800);
-        int styles[3] = { -1, -1, -1 }, combos[3] = { -1, -1, -1 };
+        m_mw->selectSceneObject(0);
+        wait(100);
+        const int envReloaded = combo->currentIndex();
+        int combos[3] = { -1, -1, -1 };
         for (int k = 1; k <= 2 && k < gl->objectCount(); ++k) {
             m_mw->selectSceneObject(k);
             wait(100);
-            styles[k] = gl->lightStyle();
             combos[k] = combo->currentIndex();
         }
         gl->grabFramebuffer().save(m_outDir + QStringLiteral("/lighting-scene-reloaded.png"));
-        check(loaded && gl->objectCount() == 3 && styles[1] == 1 && combos[1] == 1 && styles[2] == 0 && combos[2] == 0,
-              QStringLiteral("scena salvata e riaperta: la parametrica in Side (%1, selettore %2), quella in ray marching "
-                             "in Front (%3, selettore %4)").arg(styles[1]).arg(combos[1]).arg(styles[2]).arg(combos[2]));
+        check(loaded && gl->objectCount() == 3 && envReloaded == 1 && gl->sceneLightStyle() == 1 && combos[1] == 1
+                  && combos[2] == 1,
+              QStringLiteral("scena salvata in Side e riaperta: l'ambiente in Side (%1, scena %2), le due sfere la "
+                             "mostrano (%3, %4)").arg(envReloaded).arg(gl->sceneLightStyle()).arg(combos[1]).arg(combos[2]));
     }
 
     // 4. IN H3 il selettore e' spento e mostra Front.
@@ -15909,12 +15935,15 @@ void ScenarioTest::runLightingScenarios()
         m_mw->startScene(Space::SpaceH3);
         m_mw->addShapeToScene(shapePath(kRm));
         wait(800);
+        m_mw->selectSceneObject(0);
+        wait(200);
+        const bool envOn = combo->isEnabled();
         m_mw->selectSceneObject(1);
         wait(200);
-        check(!combo->isEnabled() && combo->currentIndex() == 0 && gl->lightStyle() == 1,
-              QStringLiteral("scena H3: il selettore della luce e' spento e mostra Front (abilitato %1, voce %2), la sfera "
-                             "in ray marching tiene la sua Side per quando torna in R3 (%3)")
-                  .arg(combo->isEnabled()).arg(combo->currentIndex()).arg(gl->lightStyle()));
+        check(!envOn && !combo->isEnabled() && combo->currentIndex() == 0 && gl->lightStyle() == 1,
+              QStringLiteral("scena H3: il selettore della luce e' spento anche sull'ambiente (%1) e mostra Front (abilitato "
+                             "%2, voce %3), la sfera in ray marching tiene la sua Side nel suo record (%4)")
+                  .arg(envOn).arg(combo->isEnabled()).arg(combo->currentIndex()).arg(gl->lightStyle()));
         pressNew();
     }
 }

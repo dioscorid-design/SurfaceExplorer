@@ -3666,21 +3666,33 @@ void MainWindow::updateMeshCountControls()
     pushMeshCountSlider();
 }
 
-// Il selettore della luce mostra quella dell'oggetto selezionato. In H3 e in S3
-// e' spento: li' la luce arriva lungo il raggio che forma l'immagine (non ci
-// sono direzioni parallele da cui far arrivare le luci laterali), e lo shader
-// usa sempre la Front (GLWidget, u_lightStyle).
+// Il selettore della luce mostra quella con cui si disegna. In una scena la
+// luce e' UNA, quella dell'ambiente (scelta dell'utente, 2026-12-18:
+// GLWidget::sceneLightStyle): si sceglie con l'ambiente selezionato, e su un
+// altro oggetto il selettore e' spento e la mostra. In H3 e in S3 e' spento:
+// li' la luce arriva lungo il raggio che forma l'immagine (non ci sono
+// direzioni parallele da cui far arrivare le luci laterali), e lo shader usa
+// sempre la Front (GLWidget, u_lightStyle).
 void MainWindow::refreshLightStyleUi()
 {
     if (!ui->comboLightStyle || !ui->glWidget) return;
     const QSignalBlocker blocker(ui->comboLightStyle);
     const bool curved = ui->glWidget->curvedSpace();
-    ui->comboLightStyle->setCurrentIndex(curved ? 0 : m_scene.lightStyle);
-    // Acceso come lo slider Light (spento in wireframe, sullo sfondo, a scena
-    // vuota e sugli oggetti fissi), e mai in H3/S3.
-    ui->comboLightStyle->setEnabled(!curved && (!ui->widget_2 || ui->widget_2->isEnabled()));
-    ui->comboLightStyle->setToolTip(curved
-        ? tr("In H3 and S3 the light comes along the ray that makes the image: front light only.")
-        : tr("Front light: from the viewer, like the parametric surfaces. Side lights: two lights from the side, "
-             "like the ray marching surfaces. For the selected object, both kinds of surface."));
+    const bool scene = sceneStarted();
+    const bool environment = ui->glWidget->selectedObject() == 0;
+    ui->comboLightStyle->setCurrentIndex(curved ? 0 : environment ? m_scene.lightStyle : ui->glWidget->sceneLightStyle());
+    // Con una superficie sola acceso come lo slider Light (spento in wireframe,
+    // sullo sfondo e a scena vuota). In una scena solo sull'ambiente, anche
+    // vuoto o in wireframe: la luce e' degli altri oggetti. Mai in H3/S3.
+    const bool on = curved ? false
+                  : scene  ? environment
+                           : (!ui->widget_2 || ui->widget_2->isEnabled());
+    ui->comboLightStyle->setEnabled(on);
+    ui->comboLightStyle->setToolTip(
+        curved ? tr("In H3 and S3 the light comes along the ray that makes the image: front light only.")
+        : scene && !environment
+               ? tr("The scene has one light, chosen with the Environment selected.")
+               : tr("Front light: from the viewer, like the parametric surfaces. Side lights: two lights from the side, "
+                    "like the ray marching surfaces.%1")
+                     .arg(scene ? tr(" One light for the whole scene.") : QString()));
 }

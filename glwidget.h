@@ -885,8 +885,11 @@ public:
     void setAlpha(float a);
     void setSpecularEnabled(bool enabled);
     // La luce dell'oggetto selezionato: 0 = Front, 1 = Side (ObjectState::lightStyle).
+    // Si disegna con quella dell'ambiente (sceneLightStyle): in una scena la
+    // luce e' una sola, e quella degli altri oggetti resta nei loro record.
     void setLightStyle(int style) { m_obj->lightStyle = style; update(); }
     int lightStyle() const { return m_obj->lightStyle; }
+    int sceneLightStyle() const { return m_objects.front()->lightStyle; }
     void setLightIntensity(float intensity);
     // Luce di riempimento dall'osservatore (0 = spenta, default). Vedi
     // u_fillLight in UboData per il perche'. GLOBALE, non per-mesh: e' una
