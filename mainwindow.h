@@ -2110,6 +2110,9 @@ private:
         // solo da un file di scena, che non passa da Add to Scene. Lui la
         // tiene; agli altri un Run non la da' (refuseSceneObjectP).
         bool enteredWithP = false;
+        // Una Cross Section scritta per il taglio della sfera (itemIsSphericalSection):
+        // non segue la scena in R3 (switchSceneSpace).
+        bool sphericalSection = false;
         // La voce della Library (percorso) da evidenziare quando l'oggetto e'
         // selezionato: la scena dell'ambiente, la Shape/il record dell'oggetto.
         QString libraryPath;
@@ -2242,6 +2245,13 @@ private:
     static QString librarySourceToPath(const QString &key);
     // Add to Scene (menu delle Shapes): la Shape come oggetto, nell'origine.
     void addShapeToScene(const QString &shapePath);
+    // La Cross Section di una scena S3 del ramo Scenes che non ha altri oggetti
+    // (scenes/S3/Cross Sections): Add to Scene la prende da li'. Senza nome = il
+    // file non e' una scena cosi'. scale: la sua nel file.
+    static LibraryItem sphericalSectionOfScene(const QString &scenePath, float *scale = nullptr);
+    // Una Shape scritta per il taglio della sfera non si apre da sola: scena S3
+    // nuova, con lei dentro.
+    void openInSphericalScene(const QString &shapePath);
     // La scala a cui la Shape, dalla camera della scena, si vede grande come
     // nel suo preset. 1 con la camera su un path.
     float sceneFitScale(const LibraryItem &shape) const;

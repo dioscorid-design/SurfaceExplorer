@@ -643,7 +643,8 @@ void MainWindow::onExampleItemClicked(QTreeWidgetItem *item, int column)
             // funzione, prima di toccare qualunque stato.
             lastSurfacePath = data.filePath;
             // A scena avviata non si arriva qui (refuseLoadInScene).
-            applySurfaceExample(data);
+            if (itemIsSphericalSection(data, data.filePath)) openInSphericalScene(lastSurfacePath);
+            else applySurfaceExample(data);
         }
         return;
     }

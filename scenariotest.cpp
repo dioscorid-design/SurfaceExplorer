@@ -17723,7 +17723,7 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
                   QStringLiteral("p = %1 piena di gas: la stessa immagine della sfera unitaria in ray marching (%2 punti, col gas "
                                  "%3, diversi %4)").arg(c, 0, 'f', 4).arg(inside).arg(gas).arg(wrong));
             m_mw->removeSceneObject(1);
-            m_mw->addShapeToScene(shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/S3/Small Sphere.json")));
+            m_mw->addShapeToScene((m_root + QStringLiteral("/scenes/S3/Cross Sections/Small Sphere.json")));
             wait(700);
         }
         // 2. IL DOCK 4D: la quota si', il resto no.
@@ -17762,6 +17762,10 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
         QStringList paths;
         for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces)
             if (it.isImplicitMode && it.usesCrossSection) paths << it.filePath;
+        // E le scene S3 di una sola Cross Section: entrano con Add to Scene come una Shape.
+        const QDir sections(m_root + QStringLiteral("/scenes/S3/Cross Sections"));
+        for (const QString &file : sections.entryList({ QStringLiteral("*.json") }, QDir::Files))
+            paths << sections.filePath(file);
         paths.sort();
         check(paths.size() >= 15, QStringLiteral("%1 Cross Section nella libreria").arg(paths.size()));
         if (!nameFilter.isEmpty())
@@ -17769,7 +17773,7 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
         double worst = 0.0;
         for (const QString &path : std::as_const(paths)) {
             const QString name = QFileInfo(path).completeBaseName();
-            const bool ofS3 = path.contains(QLatin1String("/Cross Sections/S3/"));
+            const bool ofS3 = path.contains(QLatin1String("/scenes/S3/"));
             const QString tag = QString(name).replace(QLatin1Char(' '), QLatin1Char('-')).replace(QLatin1Char('/'), QLatin1Char('-'));
             double msR3 = 0.0;
             if (!ofS3) {
@@ -17929,8 +17933,8 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
     }
     // LA LEMNISCATA IN S3: la sfera taglia T3 a un'altra altezza. I due tori si
     // toccano alla quota -0.581 (A 0.9, B 0.35, C 0.2; minimo di (|A - r| - B)^2 +
-    // (p - q)^2 = C^2 sul piano dell'anello, r = sqrt(1 - p^2)). In Cross
-    // Sections/S3 c'e' Spherical Lemniscate, coi due anelli concentrici.
+    // (p - q)^2 = C^2 sul piano dell'anello, r = sqrt(1 - p^2)). In
+    // scenes/S3/Cross Sections c'e' Spherical Lemniscate, coi due anelli concentrici.
     // Uniti: il punto di contatto, sul piano dell'anello, e' dentro il solido.
     if (runs("quota")) {
         newScene(Space::SpaceS3);
@@ -17954,8 +17958,8 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
     // 4. SAVE E LOAD, e i rifiuti che restano.
     if (runs("files")) {
         const QString t3 = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/T3.json"));
-        const QString small = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/S3/Small Sphere.json"));
-        check(!t3.isEmpty() && !small.isEmpty(), QStringLiteral("T3 e Small Sphere nella libreria"));
+        const QString small = (m_root + QStringLiteral("/scenes/S3/Cross Sections/Small Sphere.json"));
+        check(!t3.isEmpty() && QFileInfo::exists(small), QStringLiteral("T3 e Small Sphere nella libreria"));
         newScene(Space::SpaceS3);
         m_mw->addShapeToScene(small);
         wait(500);
@@ -17968,8 +17972,56 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
         m_mw->addShapeToScene(small);
         wait(300);
         check(stays && gl->objectCount() == 1 && m_lastPopup.contains(QLatin1String("written for spherical space")),
-              QStringLiteral("Small Sphere (cartella S3): S3 -> R3 con lei dentro rifiutato %1, in R3 non entra (popup: %2)")
+              QStringLiteral("Small Sphere (scenes/S3/Cross Sections): S3 -> R3 con lei dentro rifiutato %1, in R3 non entra (popup: %2)")
                   .arg(onOff(stays), m_lastPopup.simplified()));
+        // NEL RAMO SCENES (scelta dell'utente, 2026-12-19): col clic la scena si
+        // apre, S3 con la sola Cross Section, e anche riaperta cosi' non segue la
+        // scena in R3; Add to Scene non prende le altre scene.
+        {
+            m_discardOnPrompt = true;
+            m_mw->onNewSceneClicked();
+            wait(300);
+            QTreeWidgetItem *entry = LibraryTreeFocus::itemAt(ui->treeScenes, small);
+            if (entry) {
+                ui->treeScenes->setCurrentItem(entry);   // il clic carica solo la voce selezionata
+                emit ui->treeScenes->itemClicked(entry, 0);
+            }
+            wait(1200);
+            m_discardOnPrompt = false;
+            const bool opened = entry && gl->sphericalSpace() && gl->objectCount() == 2
+                                && gl->sphericalSection(*gl->m_objects[1]) && gl->shownLightStyle() == 1;
+            const int seen = count(changed(grab(QStringLiteral("s3-section-opened.png")), empty));
+            popups = m_popupsClosed;
+            m_mw->switchSceneSpace(Space::Space3D);
+            wait(300);
+            const bool refused = gl->sphericalSpace() && m_popupsClosed == popups + 1;
+            m_mw->addShapeToScene(small);
+            wait(500);
+            const bool twice = gl->objectCount() == 3;
+            m_mw->addShapeToScene(m_root + QStringLiteral("/scenes/S3/3.json"));
+            wait(200);
+            check(opened && seen > 1000 && refused && twice && gl->objectCount() == 3,
+                  QStringLiteral("Small Sphere dal ramo Scenes: il clic apre una scena S3 con lei (%1, %2 punti), verso R3 "
+                                 "rifiutata (%3), Add to Scene la aggiunge (%4) e non prende un'altra scena (oggetti %5)")
+                      .arg(onOff(opened)).arg(seen).arg(onOff(refused), onOff(twice)).arg(gl->objectCount()));
+            // UNA SHAPE scritta per la sfera (Save Shape di una di queste, con la
+            // chiave "space"): il clic non la apre da sola ma in una scena S3.
+            m_mw->selectSceneObject(2);
+            LibraryManager lm;
+            const QJsonObject shape = m_mw->m_presetSerializer->buildSurfaceJson(QStringLiteral("Small Sphere"));
+            check(MainWindow::itemIsSphericalSection(lm.parseJsonObject(shape, LibraryType::Surface, QString()), QString()),
+                  QStringLiteral("Save Shape di una di loro: resta scritta per S3 (space '%1')")
+                      .arg(shape.value(QStringLiteral("space")).toString()));
+            m_discardOnPrompt = true;
+            const bool alone = loadSurface(QStringLiteral("surfaces/Implicit/3D/Sphere.json"));
+            m_mw->openInSphericalScene(small);
+            wait(800);
+            m_discardOnPrompt = false;
+            check(alone && gl->sphericalSpace() && gl->objectCount() == 2 && gl->sphericalSection(*gl->m_objects[1]),
+                  QStringLiteral("dopo una superficie sola, una Shape scritta per S3 si apre in una scena S3 nuova (oggetti %1)")
+                      .arg(gl->objectCount()));
+            newScene(Space::Space3D);
+        }
         // T3: R3 -> S3 passa, alla stessa scala; S3 -> H3 no.
         m_mw->addShapeToScene(t3);
         wait(700);

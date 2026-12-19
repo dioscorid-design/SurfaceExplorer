@@ -1654,13 +1654,13 @@ void ScenarioTest::runDriveCollisionScenarios()
     // Infine una Cross Section tagliata dalla sfera (Small Sphere, p = 0.5): la
     // sua sfera sta a 2 atan(sigma / 2 tan(acos(0.5) / 2)) dal centro (kCrossSectionS3).
     for (const QString &rel : { kSphere, QStringLiteral("surfaces/Implicit/3D/Sphere.json"),
-                                QStringLiteral("surfaces/Implicit/Cross Sections/S3/Small Sphere.json") }) {
+                                QStringLiteral("scenes/S3/Cross Sections/Small Sphere.json") }) {
         pressNew();
         m_discardOnPrompt = true;
         m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
         wait(300);
         m_discardOnPrompt = false;
-        m_mw->addShapeToScene(shapePath(rel));
+        m_mw->addShapeToScene(rel.startsWith(QLatin1String("scenes/")) ? m_root + QLatin1Char('/') + rel : shapePath(rel));
         wait(800);
         if (!gl->sphericalSpace() || gl->objectCount() != 2) {
             check(false, QStringLiteral("S3: la scena con %1 non parte").arg(rel));
