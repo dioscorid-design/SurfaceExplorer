@@ -17795,10 +17795,18 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
             wait(1200);
             gl->stopAllTimers();
             const QImage after = grab(QStringLiteral("s3-section-reopened.png"));
-            const int different = count(changed(before, after));
+            // Oltre 2 livelli: su Linux la posa riletta dal file arrotonda di un
+            // livello un punto su cento del T3 trasparente.
+            int different = before.size() == after.size() ? 0 : before.width() * before.height();
+            for (int y = 0; y < before.height() && different < before.width() * before.height(); ++y)
+                for (int x = 0; x < before.width(); ++x) {
+                    const QRgb a = before.pixel(x, y), b = after.pixel(x, y);
+                    different += std::max({ std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                            std::abs(qBlue(a) - qBlue(b)) }) > 2 ? 1 : 0;
+                }
             check(loaded && gl->sphericalSpace() && gl->objectCount() == 2 && std::abs(gl->crossSectionP() - 0.1f) < 1e-6f
                       && different < before.width() * before.height() / 1000,
-                  QStringLiteral("salvata e riaperta: S3, con la quota %1, la stessa immagine (%2 punti diversi)")
+                  QStringLiteral("salvata e riaperta: S3, con la quota %1, la stessa immagine (%2 punti diversi di piu' di 2 livelli)")
                       .arg(double(gl->crossSectionP())).arg(different));
         }
         popups = m_popupsClosed;
