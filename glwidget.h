@@ -1975,6 +1975,25 @@ public:
     bool sphericalObject(const SurfaceObject &o) const {
         return m_spherical && (o.engineMode == ModeParametric || o.engineMode == ModeImplicit);
     }
+    // Una Cross Section in una scena S3: la taglia la sfera (kCrossSectionS3).
+    bool sphericalSection(const SurfaceObject &o) const {
+        return sphericalObject(o) && o.engineMode == ModeImplicit && o.implicitUsesCrossSection;
+    }
+    // IL TAGLIO ATTORNO ALL'ANTIPODO di una sezione della sfera, mezzo lato del
+    // cubo dei limiti in unita' del modello, oltre al quale quelli dell'utente
+    // (di default +/-1000) non vanno. Senza, il raggio di ogni pixel marciava per
+    // tutto il giro dello spazio, coi passi che si annullano vicino all'antipodo
+    // del centro: era il carico sulla GPU del prototipo. Col cubo chiuso in una
+    // palla s3SetupRay salta i pixel che non la incontrano. Per una sezione
+    // piccola il cubo arriva a kS3SectionReach nella stereografica (148 gradi dal
+    // polo lungo gli assi: ci sta ogni forma della libreria, e chi passa per
+    // l'antipodo, come una sfera massima per il centro, finisce li'); cresce con
+    // la scala, e alla grandezza vera (lambda = 1) e' tutta la sfera.
+    static constexpr float kS3SectionReach = 3.5f;
+    static float sphericalSectionLimit(float sigma) {
+        const float lambda = std::min(0.5f * sigma, 1.0f);
+        return 2.0f / std::max(sigma, 1.0e-6f) * std::atan2(lambda * kS3SectionReach, 1.0f - lambda);
+    }
     // LA DOPPIA IMMAGINE DI S3: quante istanze ha ogni draw di una mesh, 2 in
     // prospettiva (l'istanza 1 e' la luce che fa l'altro arco del cerchio
     // massimo, surface.vert, sphericalImage) e nella carta ortogonale (le due

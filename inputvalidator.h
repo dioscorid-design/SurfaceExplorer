@@ -26,7 +26,10 @@ public:
     // Controlli per la modalità Ray Marching (Implicita)
     // allowP: sotto-tab Cross Section (equazione a 4 variabili x,y,z,p).
     // Default false: il tab 3D continua a vietare 'p' come sempre.
-    static bool validateImplicitEquation(QWidget* parent, const QString& rawEq, bool allowP = false);
+    // sphereCut: una Cross Section di una scena S3, tagliata dalla sfera
+    // (kCrossSectionS3): basta una variabile, p compresa (p = c e' una sfera).
+    static bool validateImplicitEquation(QWidget* parent, const QString& rawEq, bool allowP = false,
+                                         bool sphereCut = false);
     // Campo equazione vuoto al Run/Invio: avvisa invece di uscire in silenzio
     // lasciando a schermo la superficie precedente. Per svuotare c'e' NEW.
     // sceneEmpty: la scena e' gia' vuota (dopo NEW), non c'e' nessuna

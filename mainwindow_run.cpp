@@ -768,7 +768,9 @@ void MainWindow::runSceneImplicit(RunOrigin origin, bool runDockOnly)
     }
 
     const QString eqFieldLabel = crossSectionActive ? "Cross Section Equation" : "Implicit Equation";
-    if (!InputValidator::validateImplicitEquation(this, rawEq, /*allowP=*/crossSectionActive)) return;
+    // In S3 la Cross Section la taglia la sfera (kCrossSectionS3): p = c e' una sfera.
+    if (!InputValidator::validateImplicitEquation(this, rawEq, /*allowP=*/crossSectionActive,
+                                                  crossSectionActive && m_sceneSpace == SceneSpace::SpaceS3)) return;
     if (!InputValidator::validateExpressionSyntax(this, rawEq, eqFieldLabel)) return;
     if (!InputValidator::validateIdentifiers(this, rawEq, eqFieldLabel)) return;
 

@@ -2317,6 +2317,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("s3-section") || m_only.startsWith(QLatin1String("s3-section:"))) {
+        runS3SectionScenarios(m_only.section(QLatin1Char(':'), 1));
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("scene-h3-depth")) {
         runSceneH3DepthScenario();
         finish();
@@ -6694,12 +6699,12 @@ void ScenarioTest::runSceneObjectScenarios()
         using Kind = MainWindow::EmptyObjectKind;
         using Space = MainWindow::SceneSpace;
         const auto usable = [this](Kind k) { return m_mw->emptyObjectRefusal(k).isEmpty(); };
-        // In S3 il ray marching dal 2026-12-03.
+        // In S3 il ray marching dal 2026-12-03, le Cross Section dal 2026-12-19.
         for (const Space space : { Space::Space3D, Space::Space4D, Space::SpaceH3, Space::SpaceS3 }) {
             pressNew();
             m_mw->startScene(space);
             wait(300);
-            const bool rm = space != Space::Space4D, cs = space == Space::Space3D;
+            const bool rm = space != Space::Space4D, cs = space == Space::Space3D || space == Space::SpaceS3;
             check(m_mw->m_btnObjectAdd->isEnabled() && usable(Kind::Surface) && usable(Kind::Tube)
                       && usable(Kind::RayMarching) == rm && usable(Kind::CrossSection) == cs,
                   QStringLiteral("scena %1: Add acceso; Surface e Tube si', Ray Marching %2, Cross Section %3")
@@ -15794,6 +15799,7 @@ void ScenarioTest::runSceneS3Scenarios()
         }
     }
     newScene();
+    runS3SectionScenarios();
 }
 
 // LA LUCE DELL'OGGETTO (selettore Lighting del Renderer, ObjectState::lightStyle,
@@ -17472,6 +17478,338 @@ void ScenarioTest::runSceneH3Scenarios()
 // camera dentro due sfere concentriche: la rossa a 8 raggi davanti, la blu a
 // 8.5 dietro, disegnata dopo (il test e' LessOrEqual: a profondita' uguale
 // vince lei). Deve vedersi solo il rosso.
+void ScenarioTest::runS3SectionScenarios(const QString &part)
+{
+    const auto runs = [&part](const char *name) { return part.isEmpty() || part.section(QLatin1Char(':'), 0, 0) == QLatin1String(name); };
+    const QString nameFilter = part.section(QLatin1Char(':'), 1);   // library:<nome>: una sola Shape
+    GLWidget *gl = m_mw->ui->glWidget;
+    Ui::MainWindow *ui = m_mw->ui;
+    using Space = MainWindow::SceneSpace;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Cross Section in S3: le taglia la sfera, la Scale le ridimensiona =="));
+    const auto newScene = [this](Space space) {
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+        m_mw->startScene(space);
+        wait(300);
+    };
+    const auto grab = [&](const QString &file) {
+        wait(200);
+        const QImage img = gl->grabFramebuffer();
+        if (!file.isEmpty()) img.save(m_outDir + QLatin1Char('/') + file);
+        return img;
+    };
+    const auto changed = [](const QImage &img, const QImage &empty) {
+        std::vector<bool> m(size_t(img.width()) * size_t(img.height()), false);
+        if (img.size() != empty.size()) return m;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                m[size_t(y) * size_t(img.width()) + size_t(x)] = img.pixel(x, y) != empty.pixel(x, y);
+        return m;
+    };
+    const auto count = [](const std::vector<bool> &m) { return int(std::count(m.begin(), m.end(), true)); };
+    const auto overlap = [](const std::vector<bool> &a, const std::vector<bool> &b) {
+        int both = 0, either = 0;
+        for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+            both += (a[i] && b[i]) ? 1 : 0;
+            either += (a[i] || b[i]) ? 1 : 0;
+        }
+        return either > 0 ? double(both) / double(either) : 0.0;
+    };
+    const auto rowWidth = [](const std::vector<bool> &m, const QImage &img) {
+        const size_t w = size_t(img.width()), row = size_t(img.height() / 2);
+        int left = -1, right = -1;
+        for (size_t x = 0; x < w; ++x)
+            if (m[row * w + x]) { if (left < 0) left = int(x); right = int(x); }
+        return left < 0 ? 0 : right - left + 1;
+    };
+    // Il tempo di un fotogramma, la mediana di nove.
+    const auto frameMs = [&]() {
+        std::vector<double> t;
+        for (int i = 0; i < 9; ++i) {
+            QElapsedTimer clock;
+            clock.start();
+            gl->grabFramebuffer();
+            t.push_back(double(clock.nsecsElapsed()) * 1e-6);
+        }
+        std::sort(t.begin(), t.end());
+        return t[t.size() / 2];
+    };
+
+    // 1. LA SFERA p = c: in S3 e' la sfera attorno al centro dell'oggetto, ad
+    // angolo acos c sulla sezione; la trasformazione conforme la porta alla
+    // distanza r = 2 atan(lambda tan(acos(c) / 2)), lambda = min(sigma / 2, 1).
+    newScene(Space::SpaceS3);
+    gl->setSphericalFogDensity(0.0);
+    const double R = gl->curvatureRadius();
+    const double D = S3::distance(S3::origin(), gl->curvedCamera() * S3::origin());
+    const double tanHalfFov = std::tan(0.5 * qDegreesToRadians(double(gl->cameraFov())));
+    const QImage empty = grab(QStringLiteral("s3-section-empty.png"));
+    gl->setProjectionMode(GLWidget::Ortho4D);
+    const QImage emptyChart = grab(QString());
+    gl->setProjectionMode(GLWidget::Perspective4D);
+    const auto radiusOf = [&](double cosine, double scale) {
+        return 2.0 * std::atan(std::min(0.5 * scale / R, 1.0) * std::tan(0.5 * std::acos(cosine)));
+    };
+    const auto widthOf = [&](double r) {
+        return double(empty.height()) * std::tan(std::asin(std::sin(r) / std::sin(D))) / tanHalfFov;
+    };
+    if (runs("shape")) {
+        const int k = m_mw->addEmptyObject(MainWindow::EmptyObjectKind::CrossSection);
+        wait(500);
+        ui->lineEquationCrossSection->setPlainText(QStringLiteral("p = 0.5"));
+        wait(50);
+        m_lastPopup.clear();
+        ui->btnImplicit->click();
+        wait(1000);
+        check(k == 1 && gl->objectCount() == 2 && m_lastPopup.isEmpty() && gl->sphericalSection(*gl->m_obj)
+                  && gl->createImplicitFragmentShader(*gl->m_obj).contains(QLatin1String("float s3k")),
+              QStringLiteral("Cross Section vuota in S3, scritta p = 0.5 e Run: entra, col taglio della sfera (popup: %1)")
+                  .arg(m_lastPopup.simplified()));
+        {
+            QStringList rows;
+            bool good = true;
+            for (const float scale : { 0.1f, 0.5f, 1.0f, 2.0f, 4.0f }) {
+                gl->setObjectScale(scale);
+                const QImage img = grab(QStringLiteral("s3-section-sphere-%1.png").arg(double(scale)));
+                const int w = rowWidth(changed(img, empty), img);
+                const double expect = widthOf(radiusOf(0.5, scale));
+                good = good && std::abs(w - expect) <= std::max(3.0, 0.02 * expect);
+                rows << QStringLiteral("scala %1: %2 px (attesi %3)").arg(double(scale)).arg(w).arg(expect, 0, 'f', 1);
+            }
+            check(good, QStringLiteral("la Scale ridimensiona la sezione: ") + rows.join(QStringLiteral(", ")));
+            gl->setObjectScale(1.0f);
+            gl->setCrossSectionP(0.4f);
+            const QImage img = grab(QStringLiteral("s3-section-sphere-quota.png"));
+            gl->setCrossSectionP(0.0f);
+            const int w = rowWidth(changed(img, empty), img);
+            const double expect = widthOf(radiusOf(0.1, 1.0));
+            check(std::abs(w - expect) <= std::max(3.0, 0.02 * expect),
+                  QStringLiteral("quota p0 = 0.4: la sfera p = 0.1, larga %1 px (attesi %2)").arg(w).arg(expect, 0, 'f', 1));
+        }
+        // LA GRANDEZZA VERA, alla scala di due raggi: la sfera sta ad acos 0.5 = 60
+        // gradi e la camera, a un raggio, e' dentro; nella carta ortogonale il disco
+        // di raggio sin 60. Oltre la sezione non cresce piu'.
+        {
+            gl->setProjectionMode(GLWidget::Ortho4D);
+            const double chartHalf = double(gl->sphericalChartHalfHeight(float(gl->width()) / float(gl->height())));
+            QList<int> widths;
+            for (const float scale : { float(2.0 * R), float(3.0 * R) }) {
+                gl->setObjectScale(scale);
+                const QImage img = grab(QStringLiteral("s3-section-natural-%1.png").arg(double(scale)));
+                widths << rowWidth(changed(img, emptyChart), img);
+            }
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            gl->setObjectScale(1.0f);
+            const double expect = double(empty.height()) * std::sin(std::acos(0.5)) / chartHalf;
+            check(std::abs(widths[0] - expect) <= std::max(3.0, 0.02 * expect) && std::abs(widths[1] - widths[0]) <= 0.01 * expect,
+                  QStringLiteral("alla scala %1 (due raggi) la sezione vera, il disco di raggio sin 60 gradi: %2 px (attesi %3); "
+                                 "alla scala %4 non cresce (%5 px)")
+                      .arg(2.0 * R).arg(widths[0]).arg(expect, 0, 'f', 1).arg(3.0 * R).arg(widths[1]));
+        }
+        // IL VOLUME DENTRO: la sfera p = c che cade sulla sfera unitaria, piena di
+        // gas uniforme, da' la stessa immagine della sfera unitaria di R3.
+        {
+            const double lambda = 0.5 / R;
+            const double c = std::cos(2.0 * std::atan(std::tan(0.5 / R) / lambda));
+            const auto filled = [&](const QString &file) {
+                gl->setObjectPosition(QVector3D());
+                gl->setObjectScale(1.0f);
+                gl->setColor(0.2f, 0.8f, 0.2f);
+                gl->setAlpha(0.3f);
+                using Inside = SurfaceObject::VolumeInside;
+                for (int i = 0; i < 40 && gl->volumeInsideState(*gl->m_objects[1]) == Inside::Unknown; ++i) wait(100);
+                gl->setObjectVolumeEnabled(1, true);
+                gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.0, 0.04, 0.0); }\n"));
+                wait(600);
+                return grab(file);
+            };
+            ui->lineEquationCrossSection->setPlainText(QStringLiteral("p = %1").arg(c, 0, 'f', 7));
+            wait(50);
+            ui->btnImplicit->click();
+            wait(800);
+            const QImage section = filled(QStringLiteral("s3-section-volume.png"));
+            const bool shown = gl->objectVolumeShown(1) && gl->objectVolumeError(1).isEmpty();
+            gl->setObjectVolumeEnabled(1, false);
+            const QImage without = grab(QStringLiteral("s3-section-volume-off.png"));
+            newScene(Space::SpaceS3);
+            gl->setSphericalFogDensity(0.0);
+            m_mw->addEmptyObject(MainWindow::EmptyObjectKind::RayMarching);
+            wait(500);
+            ui->lineEquation->setPlainText(QStringLiteral("x*x + y*y + z*z = 1"));
+            wait(50);
+            ui->btnImplicit->click();
+            wait(800);
+            const QImage sphere = filled(QStringLiteral("s3-section-volume-sphere.png"));
+            int inside = 0, gas = 0, wrong = 0;
+            for (int y = 0; y < section.height() && sphere.size() == section.size(); ++y)
+                for (int x = 0; x < section.width(); ++x) {
+                    const QRgb a = section.pixel(x, y), b = sphere.pixel(x, y);
+                    if (a == empty.pixel(x, y) && b == empty.pixel(x, y)) continue;
+                    ++inside;
+                    gas += qBlue(a) > qBlue(without.pixel(x, y)) + 5 ? 1 : 0;
+                    wrong += std::max({ std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                        std::abs(qBlue(a) - qBlue(b)) }) > 6 ? 1 : 0;
+                }
+            check(shown && inside > 1000 && gas > inside / 2 && wrong < inside / 50,
+                  QStringLiteral("p = %1 piena di gas: la stessa immagine della sfera unitaria in ray marching (%2 punti, col gas "
+                                 "%3, diversi %4)").arg(c, 0, 'f', 4).arg(inside).arg(gas).arg(wrong));
+            m_mw->removeSceneObject(1);
+            m_mw->addShapeToScene(shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/S3/Small Sphere.json")));
+            wait(700);
+        }
+        // 2. IL DOCK 4D: la quota si', il resto no.
+        {
+            const auto onlyQuota = [&]() {
+                return m_mw->dockContent(ui->dock4D)->isEnabled() && ui->btnPPlus->isEnabled() && ui->btnPMinus->isEnabled()
+                       && !ui->btnOmegaPlus->isEnabled() && !ui->btnOmegaAhead->isEnabled() && !ui->btnXPlus->isEnabled()
+                       && !ui->lineX_P->isEnabled() && !ui->btnDeparture->isEnabled() && !ui->btnLightMode->isEnabled();
+            };
+            const auto off = [&]() { return !m_mw->dockContent(ui->dock4D)->isEnabled() && !ui->btnPPlus->isEnabled(); };
+            const bool onSection = onlyQuota();
+            const float before = gl->crossSectionP();
+            ui->btnPPlus->click();
+            wait(100);
+            const bool moves = gl->crossSectionP() > before;
+            gl->setCrossSectionP(0.0f);
+            m_mw->selectSceneObject(0);
+            const bool onEnvironment = onlyQuota();
+            m_mw->addShapeToScene(shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json")));
+            wait(800);
+            const bool offOnMesh = off();
+            m_mw->removeSceneObject(2);
+            m_mw->removeSceneObject(1);
+            wait(300);
+            m_mw->selectSceneObject(0);
+            check(onSection && moves && onEnvironment && offOnMesh && off(),
+                  QStringLiteral("dock 4D in S3: con una Cross Section, o l'ambiente che ne ha una, solo P+/P- (%1, la quota si "
+                                 "muove %2, %3); spento su un altro oggetto (%4) e senza Cross Section (%5)")
+                      .arg(onOff(onSection), onOff(moves), onOff(onEnvironment), onOff(offOnMesh), onOff(off())));
+        }
+    }
+    // 3. LA LIBRERIA: ogni Cross Section entra, si vede, la Scale la dimezza, e
+    // costa quanto in una scena R3 alla stessa grandezza (il prototipo faceva
+    // marciare ogni pixel per tutto il giro di S3).
+    if (runs("library")) {
+        QStringList paths;
+        for (const LibraryItem &it : m_mw->m_libraryManager.m_surfaces)
+            if (it.isImplicitMode && it.usesCrossSection) paths << it.filePath;
+        paths.sort();
+        check(paths.size() >= 15, QStringLiteral("%1 Cross Section nella libreria").arg(paths.size()));
+        if (!nameFilter.isEmpty())
+            paths.removeIf([&](const QString &p) { return QFileInfo(p).completeBaseName() != nameFilter; });
+        double worst = 0.0;
+        for (const QString &path : std::as_const(paths)) {
+            const QString name = QFileInfo(path).completeBaseName();
+            const bool ofS3 = path.contains(QLatin1String("/Cross Sections/S3/"));
+            const QString tag = QString(name).replace(QLatin1Char(' '), QLatin1Char('-')).replace(QLatin1Char('/'), QLatin1Char('-'));
+            double msR3 = 0.0;
+            if (!ofS3) {
+                newScene(Space::Space3D);
+                m_mw->addShapeToScene(path);
+                wait(700);
+                gl->stopAllTimers();
+                grab(QStringLiteral("s3-section-lib-%1-R3.png").arg(tag));
+                msR3 = frameMs();
+            }
+            newScene(Space::SpaceS3);
+            gl->setSphericalFogDensity(0.0);
+            m_lastPopup.clear();
+            m_mw->addShapeToScene(path);
+            wait(700);
+            gl->stopAllTimers();
+            const bool in = gl->objectCount() == 2 && m_lastPopup.isEmpty();
+            const float scale = gl->objectScale();
+            const int seen = count(changed(grab(QStringLiteral("s3-section-lib-%1.png").arg(tag)), empty));
+            const double ms = frameMs();
+            gl->setObjectScale(0.5f * scale);
+            const int half = count(changed(grab(QStringLiteral("s3-section-lib-%1-half.png").arg(tag)), empty));
+            gl->setObjectScale(0.25f * scale);
+            const int quarter = count(changed(grab(QString()), empty));
+            // Alla grandezza vera, quanto lo spazio: il caso peggiore.
+            gl->setObjectScale(float(2.0 * R));
+            grab(QStringLiteral("s3-section-lib-%1-natural.png").arg(tag));
+            const double msNatural = frameMs();
+            gl->setObjectScale(scale);
+            gl->setProjectionMode(GLWidget::PerspectiveWide4D);
+            grab(QStringLiteral("s3-section-lib-%1-stereographic.png").arg(tag));
+            gl->setProjectionMode(GLWidget::Ortho4D);
+            grab(QStringLiteral("s3-section-lib-%1-chart.png").arg(tag));
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            if (!ofS3) worst = std::max(worst, ms / std::max(msR3, 1.0));
+            // (Fra meta' e un quarto: alla scala d'ingresso Sol Sphere, che arriva al
+            // taglio attorno all'antipodo, riempie gia' la finestra.)
+            check(in && quarter > 100 && seen > half && half > 2 * quarter,
+                  QStringLiteral("%1: entra alla scala %2, %3 punti, a meta' scala %4, a un quarto %5; %6 ms per fotogramma%7, alla grandezza vera %8 (popup: %9)")
+                      .arg(name).arg(double(scale), 0, 'f', 3).arg(seen).arg(half).arg(quarter).arg(ms, 0, 'f', 1)
+                      .arg(ofS3 ? QString() : QStringLiteral(" (in R3 %1)").arg(msR3, 0, 'f', 1))
+                      .arg(msNatural, 0, 'f', 1).arg(m_lastPopup.simplified()));
+        }
+        m_lines.append(QStringLiteral("  costo peggiore rispetto a R3: %1 volte").arg(worst, 0, 'f', 2));
+    }
+    // 4. SAVE E LOAD, e i rifiuti che restano.
+    if (runs("files")) {
+        const QString t3 = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/T3.json"));
+        const QString small = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/S3/Small Sphere.json"));
+        check(!t3.isEmpty() && !small.isEmpty(), QStringLiteral("T3 e Small Sphere nella libreria"));
+        newScene(Space::SpaceS3);
+        m_mw->addShapeToScene(small);
+        wait(500);
+        int popups = m_popupsClosed;
+        m_mw->switchSceneSpace(Space::Space3D);
+        wait(300);
+        const bool stays = gl->sphericalSpace() && gl->objectCount() == 2 && m_popupsClosed == popups + 1;
+        newScene(Space::Space3D);
+        m_lastPopup.clear();
+        m_mw->addShapeToScene(small);
+        wait(300);
+        check(stays && gl->objectCount() == 1 && m_lastPopup.contains(QLatin1String("written for spherical space")),
+              QStringLiteral("Small Sphere (cartella S3): S3 -> R3 con lei dentro rifiutato %1, in R3 non entra (popup: %2)")
+                  .arg(onOff(stays), m_lastPopup.simplified()));
+        // T3: R3 -> S3 passa, alla stessa scala; S3 -> H3 no.
+        m_mw->addShapeToScene(t3);
+        wait(700);
+        const float scale = gl->objectScale();
+        popups = m_popupsClosed;
+        m_mw->switchSceneSpace(Space::SpaceS3);
+        wait(500);
+        m_mw->selectSceneObject(1);
+        const bool cut = gl->sphericalSpace() && gl->objectCount() == 2 && m_popupsClosed == popups
+                         && gl->sphericalSection(*gl->m_obj) && gl->objectScale() == scale;
+        // Salvata e riaperta: la stessa immagine.
+        gl->setCrossSectionP(0.1f);
+        m_mw->selectSceneObject(0);
+        gl->stopAllTimers();
+        const QImage before = grab(QStringLiteral("s3-section-saved.png"));
+        {
+            PresetSerializer::MotionRunState run;
+            const QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("S3 Section"), run, false);
+            const QString path = m_outDir + QStringLiteral("/s3-section.json");
+            QFile f(path);
+            const bool written = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(json).toJson()) > 0;
+            f.close();
+            newScene(Space::Space3D);
+            const bool loaded = written && m_mw->loadSceneFile(path);
+            wait(1200);
+            gl->stopAllTimers();
+            const QImage after = grab(QStringLiteral("s3-section-reopened.png"));
+            const int different = count(changed(before, after));
+            check(loaded && gl->sphericalSpace() && gl->objectCount() == 2 && std::abs(gl->crossSectionP() - 0.1f) < 1e-6f
+                      && different < before.width() * before.height() / 1000,
+                  QStringLiteral("salvata e riaperta: S3, con la quota %1, la stessa immagine (%2 punti diversi)")
+                      .arg(double(gl->crossSectionP())).arg(different));
+        }
+        popups = m_popupsClosed;
+        m_mw->switchSceneSpace(Space::SpaceH3);
+        wait(300);
+        check(cut && gl->sphericalSpace() && m_popupsClosed == popups + 1,
+              QStringLiteral("T3: R3 -> S3 passa, tagliato dalla sfera alla stessa scala (%1); S3 -> H3 rifiutato")
+                  .arg(onOff(cut)));
+    }
+}
+
 void ScenarioTest::runSceneH3DepthScenario()
 {
     GLWidget *gl = m_mw->ui->glWidget;

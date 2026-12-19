@@ -10756,8 +10756,42 @@ QString GLWidget::createImplicitFragmentShader(SurfaceObject &o, int splitPass)
         "    }\n"
         "    x = q4.x; y = q4.y; z = q4.z;\n"
         "    float p = q4.w;\n");
+    // IN UNA SCENA S3 TAGLIA LA SFERA: S3 sta in R4, e la sezione e'
+    // l'ipersuperficie F = 0 intersecata con la sfera UNITARIA, non con
+    // l'iperpiano p = p0. Il centro dell'oggetto e' il polo (0, 0, 0, 1). La
+    // quota p0 (P+/P-) sposta la forma lungo p, come in R3; le rotazioni 4D sono
+    // spente (selectedRotates4D).
+    // LA GRANDEZZA (2026-12-19). In S3 non ci sono similitudini: la sezione, cosi'
+    // com'e', e' grande come lo spazio (il toro di Clifford sta fra pi/4 e 3 pi/4
+    // dal centro). Il prototipo del 15 dicembre scalava la forma 4D contro la
+    // sfera: cambiava la sezione, non la grandezza, e fu tolto. Qui la Scale e' la
+    // trasformazione CONFORME di S3 che tiene fermi il polo e il suo antipodo:
+    //   tan(angolo sulla sezione / 2) = tan(distanza dal centro / 2) / lambda,
+    // cioe' un'omotetia della proiezione stereografica dall'antipodo. Gli angoli
+    // restano, le sfere restano sfere, e la sezione si fa piccola quanto si vuole.
+    // lambda = sigma / 2 (sigma = raggi per unita' del modello, in u_dummyZero.w):
+    // per un oggetto piccolo il punto del modello E' la stereografica del punto
+    // della sezione, con l'equatore (p = 0) a distanza 1 dal centro, dove una
+    // unita' dell'equazione vale una del modello. A lambda = 1 (scala = due raggi
+    // di curvatura) e' la sezione vera, ed e' la piu' grande: oltre non cresce.
+    // Il taglio attorno all'antipodo lo fanno i limiti (sphericalSectionLimit).
+    // Il campo resta una funzione di pos (il logaritmo nel centro dell'oggetto,
+    // s3RayAt): marcia, normali, guscio, volume e sonda degli urti non cambiano.
+    static const QString kCrossSectionS3 = QStringLiteral(
+        "    float s3k = ubuf.u_dummyZero.w;\n"
+        "    float s3len = length(pos);\n"
+        "    float s3a = sin(0.5 * s3k * s3len);\n"
+        "    float s3b = min(0.5 * s3k, 1.0) * cos(0.5 * s3k * s3len);\n"
+        "    float s3n = s3a * s3a + s3b * s3b;\n"
+        "    vec4 q4 = vec4(pos * ((s3len > 1.0e-6) ? 2.0 * s3a * s3b / (s3n * s3len) : s3k / min(0.5 * s3k, 1.0)),\n"
+        "                   (s3b * s3b - s3a * s3a) / s3n);\n"
+        "    q4.w += ubuf.u_dummyZero.z;\n"
+        "    x = q4.x; y = q4.y; z = q4.z;\n"
+        "    float p = q4.w;\n");
     finalSource.replace("%CROSS_SECTION_P%",
-                        o.implicitUsesCrossSection ? kCrossSectionRot : QString());
+                        !o.implicitUsesCrossSection ? QString()
+                        : sphericalObject(o)        ? kCrossSectionS3
+                                                    : kCrossSectionRot);
 
     if (o.textureEnabled) {
         QString texCodeRemapped = o.textureCode;

@@ -1651,7 +1651,10 @@ void ScenarioTest::runDriveCollisionScenarios()
     // modello della sfera si chiude: si prendono tutti i suoi triangoli) e
     // arriva alla sfera dall'altra parte del cerchio massimo, fermandosi alla
     // stessa distanza. La sonda gira anche coi due disegni a istanze di S3.
-    for (const QString &rel : { kSphere, QStringLiteral("surfaces/Implicit/3D/Sphere.json") }) {
+    // Infine una Cross Section tagliata dalla sfera (Small Sphere, p = 0.5): la
+    // sua sfera sta a 2 atan(sigma / 2 tan(acos(0.5) / 2)) dal centro (kCrossSectionS3).
+    for (const QString &rel : { kSphere, QStringLiteral("surfaces/Implicit/3D/Sphere.json"),
+                                QStringLiteral("surfaces/Implicit/Cross Sections/S3/Small Sphere.json") }) {
         pressNew();
         m_discardOnPrompt = true;
         m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
@@ -1672,7 +1675,9 @@ void ScenarioTest::runDriveCollisionScenarios()
         const bool implicit = ball.engineMode == SurfaceObject::ModeImplicit;
         const double sigma = double(ball.scale) / gl->curvatureRadius();
         const double rho = gl->driveCurvedRadius();
-        const double expected = sigma + rho + (implicit ? CameraDrive::kMarcherNear * sigma : 0.0);
+        const bool section = gl->sphericalSection(ball);
+        const double ballR = section ? 2.0 * std::atan(0.5 * sigma * std::tan(0.5 * std::acos(0.5))) : sigma;
+        const double expected = ballR + rho + (implicit ? CameraDrive::kMarcherNear * sigma : 0.0);
         for (int approach = 0; approach < 2; ++approach) {
             const bool behind = approach == 1;
             // Ogni volta da fermi: la crociera resta lasciato il comando, e
@@ -1704,7 +1709,7 @@ void ScenarioTest::runDriveCollisionScenarios()
             wait(100);
             const QImage frame = gl->grabFramebuffer();
             frame.save(m_outDir + QStringLiteral("/drive_s3_wall_%1_%2.png")
-                                      .arg(implicit ? QStringLiteral("implicit") : QStringLiteral("mesh"))
+                                      .arg(section ? QStringLiteral("section") : implicit ? QStringLiteral("implicit") : QStringLiteral("mesh"))
                                       .arg(behind ? QStringLiteral("behind") : QStringLiteral("front")));
             const QColor centre = frame.pixelColor(frame.width() / 2, frame.height() / 2);
             const QColor bg = QColor::fromRgbF(gl->m_bgColor.x(), gl->m_bgColor.y(), gl->m_bgColor.z());
@@ -1715,9 +1720,9 @@ void ScenarioTest::runDriveCollisionScenarios()
                                  "(attesi %5: sfera %6 + camera %7%8; minimo %9, massimo %10), a contatto (%11); "
                                  "distanza dalla superficie %12 unita'; al centro della vista la parete (scarto dallo "
                                  "sfondo %13)")
-                      .arg(implicit ? QStringLiteral("sfera implicita") : QStringLiteral("sfera"))
+                      .arg(section ? QStringLiteral("Cross Section") : implicit ? QStringLiteral("sfera implicita") : QStringLiteral("sfera"))
                       .arg(behind ? QStringLiteral("da dietro, passando per l'antipodo") : QStringLiteral("di fronte"))
-                      .arg(start).arg(endD).arg(expected).arg(sigma).arg(rho)
+                      .arg(start).arg(endD).arg(expected).arg(ballR).arg(rho)
                       .arg(implicit ? QStringLiteral(" + marcher %1").arg(CameraDrive::kMarcherNear * sigma) : QString())
                       .arg(minD).arg(maxD).arg(touching ? 1 : 0).arg(double(surfaceDist)).arg(seen));
             m_mw->stopDrive();

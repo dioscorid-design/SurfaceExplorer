@@ -157,6 +157,17 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // punti ruotati, prima della proiezione (rotate4D). Ultima componente
     // libera di dummyZero, stessa ragione della .z: nessun campo nuovo.
     m_uboData.dummyZero.setW(rigid ? 0.0f : pathOffset(o).w());
+    // Nelle Cross Section di una scena S3 la .w porta sigma, i raggi di curvatura
+    // per unita' del modello (kCrossSectionS3), che le sonde del campo tengono
+    // cosi' nella loro chiave; e i limiti si stringono (sphericalSectionLimit).
+    if (sphericalSection(o)) {
+        const float sigma = float(double(o.scale) * m_s3RadiiPerSceneUnit);
+        const float limit = sphericalSectionLimit(sigma);
+        m_uboData.dummyZero.setW(sigma);
+        m_uboData.x_min = std::max(o.xMin, -limit); m_uboData.x_max = std::min(o.xMax, limit);
+        m_uboData.y_min = std::max(o.yMin, -limit); m_uboData.y_max = std::min(o.yMax, limit);
+        m_uboData.z_min = std::max(o.zMin, -limit); m_uboData.z_max = std::min(o.zMax, limit);
+    }
     // Il terzo posto di Projection e' il Panorama sulle implicite (panoramaView):
     // gli shader ricevono il suo valore, che non e' una proiezione salvata.
     m_uboData.projMode = panoramaView() ? PanoramaShaderMode : projectionMode;

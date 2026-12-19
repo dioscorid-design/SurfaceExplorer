@@ -354,6 +354,11 @@ private:
     // La scena in S3 (avvio, camera, doppia immagine, antipodo, vista da
     // fuori, rifiuti, Save). Da sola: --scenario-only scene-s3.
     void runSceneS3Scenarios();
+    // Le Cross Section tagliate dalla sfera (kCrossSectionS3): grandezza, Scale,
+    // quota, dock 4D, rifiuti, Save, costo. In coda a scene-s3; da sola:
+    // --scenario-only s3-section, o una parte: s3-section:shape, :files,
+    // :library (anche una Shape sola, :library:T3).
+    void runS3SectionScenarios(const QString &part = QString());
     // 2.0: il cambio di spazio di una scena avviata, 3D <-> H3 (oggetti,
     // shader, camera, stato di H3, rifiuti, path, Save). Da sola:
     // --scenario-only scene-switch.

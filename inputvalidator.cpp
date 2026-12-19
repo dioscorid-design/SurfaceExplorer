@@ -47,7 +47,7 @@ void InputValidator::showSceneObjectPError(QWidget* parent, const QString &scene
            + "\n\nObjects with a P coordinate belong to 4D scenes.");
 }
 
-bool InputValidator::validateImplicitEquation(QWidget* parent, const QString& rawEq, bool allowP)
+bool InputValidator::validateImplicitEquation(QWidget* parent, const QString& rawEq, bool allowP, bool sphereCut)
 {
     if (rawEq.count("=") > 1) {
         notify (parent, QMessageBox::Warning, "Syntax Error", "Use only one '=' sign (e.g., x^2 + y^2 = 1)");
@@ -88,6 +88,17 @@ bool InputValidator::validateImplicitEquation(QWidget* parent, const QString& ra
     for (const char *v : { "x", "y", "z" }) {
         if (mathOnly.contains(QRegularExpression(QString("\\b%1\\b").arg(v))))
             ++spatialVars;
+    }
+    // IN UNA SCENA S3 la sezione la fa la sfera, non l'iperpiano p = p0: un
+    // iperpiano qualunque, p = c o x = c, la taglia in una sfera di S3. Basta
+    // una variabile, p compresa; una costante resta vuota.
+    if (sphereCut) {
+        const bool usesP = mathOnly.contains(QRegularExpression(QStringLiteral("\\bp\\b")));
+        if (spatialVars + (usesP ? 1 : 0) >= 1) return true;
+        notify(parent, QMessageBox::Critical, "Not a Surface",
+               "The equation must use at least one of x, y, z and p.\n\n"
+               "A constant does not define a surface for the sphere to cut.");
+        return false;
     }
     if (spatialVars < 2) {
         notify(parent, QMessageBox::Critical, "Not a Surface",
