@@ -3670,18 +3670,23 @@ void MainWindow::updateMeshCountControls()
 }
 
 // Il selettore della luce mostra quella con cui si disegna. In una scena la
-// luce e' UNA, quella dell'ambiente (scelta dell'utente, 2026-12-18:
-// GLWidget::sceneLightStyle): si sceglie con l'ambiente selezionato, e su un
-// altro oggetto il selettore e' spento e la mostra. Vale anche in H3 e in S3:
-// le luci Side, fisse nella camera, arrivano nel punto trasportate lungo il
-// raggio (surface.frag, raymarch_template.txt).
+// luce e' UNA e si sceglie con l'ambiente selezionato (scelta dell'utente,
+// 2026-12-18): su un altro oggetto il selettore e' spento e la mostra. In una
+// scena ancora vuota non e' decisa (la decide la prima superficie,
+// addShapeObject) e il selettore non ha una voce scelta: cosi' si puo' scegliere
+// anche Front. Vale anche in H3 e in S3: le luci Side, fisse nella camera,
+// arrivano nel punto trasportate lungo il raggio (surface.frag,
+// raymarch_template.txt).
 void MainWindow::refreshLightStyleUi()
 {
     if (!ui->comboLightStyle || !ui->glWidget) return;
     const QSignalBlocker blocker(ui->comboLightStyle);
     const bool scene = sceneStarted();
     const bool environment = ui->glWidget->selectedObject() == 0;
-    ui->comboLightStyle->setCurrentIndex(environment ? m_scene.lightStyle : ui->glWidget->sceneLightStyle());
+    const bool undecided = scene && ui->glWidget->objectCount() == 1
+                           && ui->glWidget->sceneLightStyle() == SurfaceObject::kLightUnset;
+    ui->comboLightStyle->setPlaceholderText(tr("From the first surface"));
+    ui->comboLightStyle->setCurrentIndex(undecided ? -1 : scene ? ui->glWidget->shownLightStyle() : std::min(m_scene.lightStyle, 1));
     // Con una superficie sola acceso come lo slider Light (spento in wireframe,
     // sullo sfondo e a scena vuota). In una scena solo sull'ambiente, anche
     // vuoto o in wireframe: la luce e' degli altri oggetti.

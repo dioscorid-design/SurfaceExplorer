@@ -15955,8 +15955,8 @@ void ScenarioTest::runLightingScenarios()
         m_mw->selectSceneObject(0);
         combo->setCurrentIndex(0);
         const bool cleanBack = !unsaved();
-        check(envDefault.isEmpty() && envSide == QLatin1String("side") && dirtySide && cleanBack && rmShown == 1,
-              QStringLiteral("la luce della scena nel record dell'ambiente, solo se non e' Front ('%1', in Side '%2'); la "
+        check(envDefault == QLatin1String("front") && envSide == QLatin1String("side") && dirtySide && cleanBack && rmShown == 1,
+              QStringLiteral("la luce scelta per la scena nel record dell'ambiente ('%1', in Side '%2'); la "
                              "sfera in ray marching la mostra (%3); cambiarla e' lavoro non salvato (%4), tornare indietro "
                              "no (%5)")
                   .arg(envDefault, envSide).arg(rmShown).arg(dirtySide).arg(cleanBack));
@@ -15985,6 +15985,70 @@ void ScenarioTest::runLightingScenarios()
                   && combos[2] == 1,
               QStringLiteral("scena salvata in Side e riaperta: l'ambiente in Side (%1, scena %2), le due sfere la "
                              "mostrano (%3, %4)").arg(envReloaded).arg(gl->sceneLightStyle()).arg(combos[1]).arg(combos[2]));
+    }
+
+    // 3b. LA LUCE DI PARTENZA (2026-12-19): la porta la prima superficie, Side il
+    // ray marching e Front le parametriche, e chi entra dopo prende quella della
+    // scena. Scelta prima, sulla scena vuota, resta quella. Riaperta da un file
+    // senza la chiave decide la prima superficie; dopo RESET non cambia.
+    {
+        struct Case { const char *name; int chosen; QStringList shapes; int want; };
+        const QList<Case> cases = {
+            { "ray marching, poi parametrica", -1, { kRm, kMesh }, 1 },
+            { "parametrica, poi ray marching", -1, { kMesh, kRm }, 0 },
+            { "Front scelta sulla scena vuota, poi ray marching", 0, { kRm }, 0 },
+            { "Side scelta sulla scena vuota, poi parametrica", 1, { kMesh }, 1 },
+        };
+        for (const Case &c : cases) {
+            pressNew();
+            m_mw->startScene(Space::Space3D);
+            wait(200);
+            const bool undecided = combo->currentIndex() == -1 && combo->isEnabled();
+            if (c.chosen >= 0) combo->setCurrentIndex(c.chosen);
+            for (const QString &rel : c.shapes) { m_mw->addShapeToScene(shapePath(rel)); wait(500); }
+            const auto all = [&](QString *text) {
+                bool good = gl->objectCount() == c.shapes.size() + 1 && gl->shownLightStyle() == c.want;
+                for (int k = 0; k < gl->objectCount(); ++k) {
+                    m_mw->selectSceneObject(k);
+                    wait(50);
+                    good = good && combo->currentIndex() == c.want;
+                    *text += QString::number(combo->currentIndex());
+                }
+                *text += QLatin1Char(' ');
+                return good;
+            };
+            QString text;
+            bool good = all(&text);
+            m_mw->selectSceneObject(0);
+            PresetSerializer::MotionRunState run;
+            QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Lighting Start"), run, false);
+            QJsonObject env = json.value(QStringLiteral("environment")).toObject();
+            const QString key = env.value(QStringLiteral("lighting")).toString();
+            good = good && key == (c.want ? QLatin1String("side") : QLatin1String("front"));
+            // Scelta: col file com'e'; di partenza: con un file di prima, senza la chiave.
+            if (c.chosen < 0) env.remove(QStringLiteral("lighting"));
+            json[QStringLiteral("environment")] = env;
+            const QString path = m_outDir + QStringLiteral("/lighting-start.json");
+            QFile f(path);
+            good = f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(QJsonDocument(json).toJson()) > 0 && good;
+            f.close();
+            pressNew();
+            const bool backToType = combo->currentIndex() == 0;
+            good = m_mw->loadSceneFile(path) && good;
+            wait(700);
+            good = all(&text) && good;
+            m_mw->selectSceneObject(0);
+            m_discardOnPrompt = true;
+            m_mw->onResetClicked();
+            wait(300);
+            m_discardOnPrompt = false;
+            good = all(&text) && good;
+            check(good && undecided && backToType,
+                  QStringLiteral("luce di partenza della scena, %1: %2 per tutti, anche riaperta e dopo RESET (selettori %3; "
+                                 "chiave '%4'; sulla scena vuota da decidere %5)")
+                      .arg(QString::fromLatin1(c.name), c.want ? QStringLiteral("Side") : QStringLiteral("Front"),
+                           text.trimmed(), key, onOff(undecided)));
+        }
     }
 
     // 4. IN H3 E IN S3 la stessa scelta (2026-12-18): le luci Side sono fisse
@@ -16994,6 +17058,8 @@ void ScenarioTest::runSceneH3Scenarios()
             return left < 0 ? 0 : right - left + 1;
         };
         const QImage emptyPersp = grab(1), emptyOutside = grab(0);
+        // In Front, col riflesso al centro: da sola la sfera in ray marching porterebbe Side.
+        m_mw->ui->comboLightStyle->setCurrentIndex(0);
         gl->setProjectionMode(1);
 
         const int popupsBefore = m_popupsClosed;
@@ -17762,6 +17828,7 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
             m_mw->selectSceneObjectFromUi(0);
             wait(200);
             const bool onEnvironment = usable();
+            ui->comboLightStyle->setCurrentIndex(0);   // di partenza e' Side, quella del ray marching
             const QImage front = grab(QString());
             ui->comboLightStyle->setCurrentIndex(1);
             wait(200);

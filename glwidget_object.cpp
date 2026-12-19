@@ -180,7 +180,7 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // una superficie sola e' lei): scelta dell'utente, 2026-12-18. Anche in H3
     // e in S3, dove le luci Side, fisse nella camera, arrivano nel punto
     // trasportate lungo il raggio (surface.frag, raymarch_template.txt).
-    m_uboData.u_lightStyle = float(sceneLightStyle());
+    m_uboData.u_lightStyle = float(shownLightStyle());
 
     m_uboData.isFlat = m_isFlatView ? 1 : 0;
     // TRASFORMAZIONE 2D GLOBALE (non il buffer di lavoro della vista 2D): e' la

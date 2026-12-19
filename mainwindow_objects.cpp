@@ -756,6 +756,11 @@ void MainWindow::startScene(SceneSpace space)
     // prima di Scene.
     if (space == SceneSpace::SpaceH3 || space == SceneSpace::SpaceS3) stopEnvironment4DMotions();
     setSceneSpace(space);
+    // La luce della scena la decide la prima superficie (addShapeObject), se non
+    // la si sceglie prima.
+    m_scene.lightStyle = SurfaceObject::kLightUnset;
+    ui->glWidget->setLightStyle(m_scene.lightStyle);
+    refreshLightStyleUi();
     // Il selettore ora si vede anche con il solo ambiente, e al primo avvio
     // nessun load ha ancora scritto il suo testo e l'elenco che apre il suo menu.
     refreshObjectsUi();
@@ -1225,6 +1230,14 @@ void MainWindow::addShapeToScene(const QString &shapePath)
 
 int MainWindow::addShapeObject(const LibraryItem &shape, const QString &name, float scale)
 {
+    // LA LUCE DELLA SCENA e' una sola: la prima superficie porta quella del suo
+    // tipo, Side il ray marching e Front le parametriche, e chi entra dopo prende
+    // quella che trova (scelta dell'utente, 2026-12-19). Ancora da decidere vuol
+    // dire nessun oggetto: il selezionato e' l'ambiente.
+    if (ui->glWidget->sceneLightStyle() == SurfaceObject::kLightUnset && ui->glWidget->selectedObject() == 0) {
+        m_scene.lightStyle = defaultLightStyle(shape.isImplicitMode);
+        ui->glWidget->setLightStyle(m_scene.lightStyle);
+    }
     const int index = addPresetAsObject(shape, name);
     m_objectSessions[index].openingScale = scale;
     // NELL'ORIGINE (decisione dell'utente, 2026-11-08): prima entrava accanto
@@ -1280,9 +1293,18 @@ bool MainWindow::loadSceneFile(const QString &path)
     if (root.value(QStringLiteral("type")).toString() != QLatin1String("scene")) return false;
 
     LibraryManager lm;
-    const LibraryItem env = lm.parseJsonObject(root.value(QStringLiteral("environment")).toObject(),
-                                               LibraryType::Motion, path);
+    LibraryItem env = lm.parseJsonObject(root.value(QStringLiteral("environment")).toObject(),
+                                         LibraryType::Motion, path);
     if (env.name.isEmpty()) return false;
+    // Un file senza la luce della scena: la decide la prima superficie, come
+    // costruendola (addShapeObject). Senza superfici resta da decidere.
+    if (env.lightStyle < 0) {
+        const QJsonObject first = root.value(QStringLiteral("objects")).toArray().at(0).toObject();
+        const QJsonObject surface = first.value(first.contains(QStringLiteral("record")) ? QStringLiteral("record")
+                                                                                         : QStringLiteral("shape")).toObject();
+        env.lightStyle = surface.isEmpty() ? SurfaceObject::kLightUnset
+                                           : defaultLightStyle(surface.value(QStringLiteral("isImplicitMode")).toBool());
+    }
     // Il record e' l'ambiente di una scena: se il cambio di modalita' resetta la
     // scena, l'item da tenere evidenziato e' la scena (m_modeSwitchSourceTree).
     // Cio' che era fermo al Save (stoppedModulesJson), dell'ambiente e di ogni oggetto.

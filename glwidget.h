@@ -893,6 +893,15 @@ public:
     void setLightStyle(int style) { m_obj->lightStyle = style; update(); }
     int lightStyle() const { return m_obj->lightStyle; }
     int sceneLightStyle() const { return m_objects.front()->lightStyle; }
+    // La luce con cui si disegna, una per la scena. Se l'ambiente non l'ha ancora
+    // decisa (kLightUnset) e' quella del tipo della prima superficie: Side il ray
+    // marching, Front le parametriche (scelta dell'utente, 2026-12-19).
+    int shownLightStyle() const {
+        const int scene = sceneLightStyle();
+        if (scene != SurfaceObject::kLightUnset) return scene;
+        const SurfaceObject &first = m_objects.size() > 1 ? *m_objects[1] : *m_objects.front();
+        return first.engineMode == SurfaceObject::ModeImplicit ? 1 : 0;
+    }
     void setLightIntensity(float intensity);
     // Luce di riempimento dall'osservatore (0 = spenta, default). Vedi
     // u_fillLight in UboData per il perche'. GLOBALE, non per-mesh: e' una

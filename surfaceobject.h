@@ -149,6 +149,7 @@ struct SurfaceObject
     bool textureEnabled = false;
     bool isSpecularEnabled = false;
     int lightStyle = 0;   // 0 = Front, 1 = Side (ObjectState::lightStyle)
+    static constexpr int kLightUnset = 2;   // sull'ambiente di una scena: la luce non e' ancora decisa
     float alpha = 0.5f;
     float red = 1, green = 1, blue = 1;
     float lightIntensity = 1.0f;

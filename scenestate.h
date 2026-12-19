@@ -100,8 +100,9 @@ struct ObjectState {
     int renderMode = 0;                 // Base / Phong / Wireframe dell'oggetto
     // La luce dell'oggetto (selettore Lighting del Renderer): 0 = Front, quella
     // delle parametriche (frontale, dall'osservatore); 1 = Side, quella del ray
-    // marching (due luci laterali, ambiente; in RM anche l'occlusione). In H3 e
-    // in S3 vale sempre Front (UboData::u_lightStyle).
+    // marching (due luci laterali, ambiente; in RM anche l'occlusione). Solo
+    // sull'ambiente di una scena appena avviata: 2 = la decide la prima
+    // superficie che entra (SurfaceObject::kLightUnset).
     int lightStyle = 0;
     bool meshScopeAll = true;           // ambito multi-mesh All / Mesh
     bool surfaceTextureState = false;   // texture di superficie accesa (intenzione)
