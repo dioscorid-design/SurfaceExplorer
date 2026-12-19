@@ -17749,6 +17749,86 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
         }
         m_lines.append(QStringLiteral("  costo peggiore rispetto a R3: %1 volte").arg(worst, 0, 'f', 2));
     }
+    // LA QUOTA PROPRIA (segnalata dall'utente, 2026-12-19): T3 Lemniscate e'
+    // salvata a P = 0.152, dove i due anelli si toccano; in una scena R3 la quota
+    // era quella della scena, 0, e si vedevano due tori separati. Da sola e nella
+    // scena, dalla stessa camera, la stessa immagine; cosi' riaperta e duplicata.
+    if (runs("quota")) {
+        const QString path = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/T3 Lemniscate.json"));
+        const auto look = [&](const QString &file) {
+            gl->stopAllTimers();
+            // La Shape ha un rollio e la Orthogonal, la scena no.
+            gl->setProjectionMode(GLWidget::Perspective4D);
+            gl->setCameraPosAndDirection3D(QVector3D(0.0f, -5.0f, 0.0f), QVector3D(), 0.0f);
+            return grab(file);
+        };
+        // I punti verdi-azzurri della superficie, contro il grigio dello sfondo.
+        const auto mask = [](const QImage &img) {
+            std::vector<bool> m(size_t(img.width()) * size_t(img.height()), false);
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x) {
+                    const QRgb p = img.pixel(x, y);
+                    m[size_t(y) * size_t(img.width()) + size_t(x)] = std::abs(qGreen(p) - qRed(p)) > 8;
+                }
+            return m;
+        };
+        m_discardOnPrompt = true;
+        const bool alone = loadSurface(QStringLiteral("surfaces/Implicit/Cross Sections/T3 Lemniscate.json"));
+        wait(800);
+        m_discardOnPrompt = false;
+        const float own = gl->crossSectionP();
+        const float fov = gl->cameraFov();
+        const std::vector<bool> single = mask(look(QStringLiteral("section-quota-alone.png")));
+        newScene(Space::Space3D);
+        gl->setCameraFov(fov);
+        m_mw->addShapeToScene(path);
+        wait(800);
+        gl->setObjectScale(1.0f);
+        const std::vector<bool> inScene = mask(look(QStringLiteral("section-quota-scene.png")));
+        const bool zero = gl->crossSectionP() == 0.0f && gl->objectSectionP() == own;
+        gl->setObjectSectionP(0.0f);
+        const std::vector<bool> before = mask(look(QStringLiteral("section-quota-zero.png")));
+        gl->setObjectSectionP(own);
+        const double same = overlap(single, inScene), old = overlap(single, before);
+        check(alone && own > 0.1f && zero && count(single) > 1000 && same > 0.98 && old < 0.95,
+              QStringLiteral("T3 Lemniscate (quota %1) in una scena R3: la stessa immagine che da sola (sovrapposizione %2; senza "
+                             "la sua quota %3), la quota della scena resta 0; section-quota-*.png")
+                  .arg(double(own)).arg(same, 0, 'f', 4).arg(old, 0, 'f', 4));
+        // P+ la sposta insieme alle altre; il duplicato e il file la tengono.
+        gl->setCrossSectionP(0.05f);
+        m_mw->duplicateSceneObject(1);
+        wait(800);
+        const bool copied = gl->objectCount() == 3 && std::abs(gl->objectSectionP() - own) < 1e-6f;
+        m_mw->selectSceneObject(0);
+        PresetSerializer::MotionRunState run;
+        QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Section Quota"), run, false);
+        const auto reopened = [&](const QString &name) {
+            const QString file = m_outDir + QLatin1Char('/') + name;
+            QFile f(file);
+            const bool written = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(json).toJson()) > 0;
+            f.close();
+            newScene(Space::Space3D);
+            const bool loaded = written && m_mw->loadSceneFile(file);
+            wait(1000);
+            m_mw->selectSceneObject(1);
+            return loaded ? gl->objectSectionP() : -1.0f;
+        };
+        const float again = reopened(QStringLiteral("section-quota.json"));
+        const bool quotaBack = std::abs(gl->crossSectionP() - 0.05f) < 1e-6f;
+        // Un file di prima, senza la chiave: com'era.
+        QJsonArray objects = json.value(QStringLiteral("objects")).toArray();
+        for (int i = 0; i < objects.size(); ++i) {
+            QJsonObject o = objects.at(i).toObject();
+            o.remove(QStringLiteral("sectionP"));
+            objects[i] = o;
+        }
+        json[QStringLiteral("objects")] = objects;
+        const float oldFile = reopened(QStringLiteral("section-quota-old.json"));
+        check(copied && std::abs(again - own) < 1e-6f && quotaBack && oldFile == 0.0f,
+              QStringLiteral("la quota propria resta nel duplicato (%1) e nella scena riaperta (%2, quella della scena %3); un "
+                             "file di prima resta com'era (%4)").arg(onOff(copied)).arg(double(again)).arg(onOff(quotaBack))
+                  .arg(double(oldFile)));
+    }
     // 4. SAVE E LOAD, e i rifiuti che restano.
     if (runs("files")) {
         const QString t3 = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/T3.json"));

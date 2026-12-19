@@ -697,7 +697,9 @@ void PresetSerializer::captureCommonState(LibraryItem &d)
     d.startPsi   = keep4D ? gl->getPsi()   : 0.0f;
     // Traslazione del piano di sezione lungo p: l'altra meta' dello stato 4D
     // del Cross Section (toJson la scrive solo li').
-    d.crossSectionP = gl->crossSectionP();
+    // Di un oggetto della scena, con la sua (SurfaceObject::sectionP): la Shape
+    // salvata da sola si riapre come la si vede.
+    d.crossSectionP = gl->crossSectionP() + gl->objectSectionP();
 
     // Telecamera 3D. Yaw/pitch EFFETTIVI, non i campi grezzi: in modalita' path
     // la vista passa da lookAt(pos, pathTarget) e i campi grezzi restano al
@@ -1031,6 +1033,10 @@ QJsonObject PresetSerializer::buildSceneJson(const QString &name, const MotionRu
         o["name"] = objectName;
         o["position"] = QJsonArray{ p.x(), p.y(), p.z() };
         o["scale"] = double(gl->objectScale());
+        // La quota propria di una Cross Section (SurfaceObject::sectionP), solo se
+        // c'e': il "crossSectionP" del record ha dentro anche quella della scena, e
+        // nelle scene di prima solo quella, quindi il load legge questa.
+        if (gl->objectSectionP() != 0.0f) o["sectionP"] = double(gl->objectSectionP());
         if (gl->objectFixed(k)) o["fixed"] = true;   // SurfaceObject::fixed, solo se lo e'
         // Il suo riferimento (SurfaceObject::frame), per nome, solo se c'e'.
         if (gl->objectFrame(k) > 0 && gl->objectFrame(k) < int(m_mainWindow->m_objectSessions.size()))

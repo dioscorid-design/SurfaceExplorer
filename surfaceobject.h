@@ -289,6 +289,13 @@ struct SurfaceObject
     // scala. 1 = come fino alla 1.4. La cambiano rotella, pinch, Back/Forward
     // con l'oggetto selezionato (GLWidget::zoomCamera) e il dock Objects.
     float scale = 1.0f;
+    // LA QUOTA PROPRIA di una Cross Section della scena: quella con cui la Shape
+    // e' salvata (T3 Lemniscate: 0.152, dove i due anelli si toccano; a 0 sono
+    // due tori separati). Si somma a quella della scena (P+/P-,
+    // GLWidget::m_crossSectionP), che parte da 0 e le muove tutte insieme. Non in
+    // S3: li' la quota sposta la forma sulla sfera, e quella della fetta piana
+    // non c'entra. 0 sulla superficie sola e sull'ambiente.
+    float sectionP = 0.0f;
     QQuaternion rotationQuat;
     // true se l'utente ha ruotato la superficie a mano (mouse/touch) dopo l'ultima
     // rotazione "di default" (setRotationQuat). Governa neutralizeDefaultRotationForPath.

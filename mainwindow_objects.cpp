@@ -1234,6 +1234,9 @@ int MainWindow::addShapeObject(const LibraryItem &shape, const QString &name, fl
     // col dock Objects.
     ui->glWidget->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
     ui->glWidget->setObjectScale(scale);
+    // La quota del taglio con cui la Shape e' salvata resta sua: quella della
+    // scena e' comune a tutte e parte da 0 (SurfaceObject::sectionP).
+    ui->glWidget->setObjectSectionP(shape.isImplicitMode && shape.usesCrossSection ? shape.crossSectionP : 0.0f);
     captureObjectStartPose();   // la posa a cui lo riporta il RESET
     m_sceneObjectsChanged = true;
     refreshObjectsUi();
@@ -1334,6 +1337,7 @@ bool MainWindow::loadSceneFile(const QString &path)
         gl->setObjectPosition(QVector3D(float(p.at(0).toDouble()), float(p.at(1).toDouble()),
                                         float(p.at(2).toDouble())));
         gl->setObjectScale(float(o.value(QStringLiteral("scale")).toDouble(1.0)));
+        gl->setObjectSectionP(float(o.value(QStringLiteral("sectionP")).toDouble(0.0)));
         {
             const QJsonObject window = o.value(QStringLiteral("timeline")).toObject();
             gl->setObjectWindow(gl->selectedObject(), float(window.value(QStringLiteral("in")).toDouble(0.0)),
@@ -3008,6 +3012,7 @@ void MainWindow::duplicateSceneObject(int index)
     if (index <= 0 || index >= gl->objectCount()) return;
     selectSceneObject(index);
     const ObjectSession source = m_objectSessions[index];
+    const float sectionP = gl->objectSectionP();
     // LA SUA SHAPE COM'E' ORA (lo stesso buildSurfaceJson del Save Shape: le
     // equazioni, le costanti e i colori modificati restano), aperta come dal
     // ramo Shapes: niente texture, moti, path, finestra e posizione della
@@ -3024,6 +3029,7 @@ void MainWindow::duplicateSceneObject(int index)
     QString stem = source.name;
     stem.remove(counter);
     const int added = addShapeObject(copy, uniqueObjectName(stem), source.openingScale);
+    gl->setObjectSectionP(sectionP);   // quella scritta nella Shape ha dentro anche la quota della scena
     // La copia viene dalla stessa voce della Library.
     m_objectSessions[added].libraryPath = source.libraryPath;
     focusLibraryPath(source.libraryPath);

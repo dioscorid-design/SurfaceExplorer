@@ -337,6 +337,9 @@ public:
     static constexpr float kObjectPositionLimit = 100.0f;
     void setObjectScale(float s);
     float objectScale() const { return m_obj->scale; }
+    // La quota propria della Cross Section selezionata (SurfaceObject::sectionP).
+    float objectSectionP() const { return m_obj->sectionP; }
+    void setObjectSectionP(float p) { m_obj->sectionP = p; update(); }
     // Di un oggetto qualunque, senza selezionarlo (il limite di zoom in H3).
     float objectScaleAt(int index) const { return m_objects[index]->scale; }
     void setObjectScaleAt(int index, float s) {

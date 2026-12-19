@@ -152,7 +152,8 @@ void GLWidget::prepareObjectUniforms(SurfaceObject &o, QRhiResourceUpdateBatch *
     // di aggiungere un campo all'UBO: un campo nuovo andrebbe dichiarato in
     // ENTRAMBI gli shader o Adreno rifiuta il link (vedi CLAUDE.md), e qui basta
     // una componente gia' presente e inutilizzata.
-    m_uboData.dummyZero.setZ(m_crossSectionP);
+    // Quella della scena piu' quella propria dell'oggetto (SurfaceObject::sectionP).
+    m_uboData.dummyZero.setZ(m_crossSectionP + (sphericalSection(o) ? 0.0f : o.sectionP));
     // .w = P(t) del path dell'oggetto (scene 4D): il vertex la somma alla w dei
     // punti ruotati, prima della proiezione (rotate4D). Ultima componente
     // libera di dummyZero, stessa ragione della .z: nessun campo nuovo.
