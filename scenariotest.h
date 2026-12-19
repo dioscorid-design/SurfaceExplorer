@@ -356,7 +356,7 @@ private:
     void runSceneS3Scenarios();
     // Le Cross Section tagliate dalla sfera (kCrossSectionS3): grandezza, Scale,
     // quota, dock 4D, rifiuti, Save, costo. In coda a scene-s3; da sola:
-    // --scenario-only s3-section, o una parte: s3-section:shape, :files, :quota (la quota propria
+    // --scenario-only s3-section, o una parte: s3-section:shape, :files, :light (il selettore della luce), :quota (la quota propria
     // delle Shape nelle scene R3),
     // :library (anche una Shape sola, :library:T3).
     void runS3SectionScenarios(const QString &part = QString());

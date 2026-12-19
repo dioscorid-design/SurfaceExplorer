@@ -17749,6 +17749,37 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
         }
         m_lines.append(QStringLiteral("  costo peggiore rispetto a R3: %1 volte").arg(worst, 0, 'f', 2));
     }
+    // IL SELETTORE DELLA LUCE con una Cross Section in scena: acceso
+    // sull'ambiente, spento sull'oggetto, in R3 e in S3, dall'entrata dell'oggetto
+    // al cambio di selezione (clic nell'elenco) e dopo averlo tolto.
+    if (runs("light")) {
+        for (const Space space : { Space::Space3D, Space::SpaceS3 }) {
+            newScene(space);
+            m_mw->addShapeToScene(shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/T3 Lemniscate.json")));
+            wait(800);
+            const auto usable = [&]() { return ui->comboLightStyle->isEnabled(); };
+            const bool onObject = usable();
+            m_mw->selectSceneObjectFromUi(0);
+            wait(200);
+            const bool onEnvironment = usable();
+            const QImage front = grab(QString());
+            ui->comboLightStyle->setCurrentIndex(1);
+            wait(200);
+            const int lit = count(changed(grab(QString()), front));
+            ui->comboLightStyle->setCurrentIndex(0);
+            m_mw->selectSceneObjectFromUi(1);
+            wait(200);
+            const bool again = usable();
+            m_mw->removeSceneObject(1);
+            wait(200);
+            const bool afterRemove = usable();
+            check(!onObject && onEnvironment && lit > 1000 && !again && afterRemove,
+                  QStringLiteral("scena %1 con una Cross Section: Lighting acceso sull'ambiente (%2, Side cambia %3 punti) e "
+                                 "dopo averla tolta (%4), spento sull'oggetto (%5, %6)")
+                      .arg(space == Space::SpaceS3 ? QStringLiteral("S3") : QStringLiteral("R3"), onOff(onEnvironment)).arg(lit)
+                      .arg(onOff(afterRemove), onOff(onObject), onOff(again)));
+        }
+    }
     // LA QUOTA PROPRIA (segnalata dall'utente, 2026-12-19): T3 Lemniscate e'
     // salvata a P = 0.152, dove i due anelli si toccano; in una scena R3 la quota
     // era quella della scena, 0, e si vedevano due tori separati. Da sola e nella
@@ -17828,6 +17859,30 @@ void ScenarioTest::runS3SectionScenarios(const QString &part)
               QStringLiteral("la quota propria resta nel duplicato (%1) e nella scena riaperta (%2, quella della scena %3); un "
                              "file di prima resta com'era (%4)").arg(onOff(copied)).arg(double(again)).arg(onOff(quotaBack))
                   .arg(double(oldFile)));
+    }
+    // LA LEMNISCATA IN S3: la sfera taglia T3 a un'altra altezza. I due tori si
+    // toccano alla quota -0.581 (A 0.9, B 0.35, C 0.2; minimo di (|A - r| - B)^2 +
+    // (p - q)^2 = C^2 sul piano dell'anello, r = sqrt(1 - p^2)). In Cross
+    // Sections/S3 c'e' Spherical Lemniscate, coi due anelli concentrici.
+    // Uniti: il punto di contatto, sul piano dell'anello, e' dentro il solido.
+    if (runs("quota")) {
+        newScene(Space::SpaceS3);
+        gl->setSphericalFogDensity(0.0);
+        m_mw->addShapeToScene(shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/T3 Lemniscate.json")));
+        wait(800);
+        gl->stopAllTimers();
+        gl->setRotationQuat(QQuaternion::fromAxisAndAngle(1.0f, 0.0f, 0.0f, 90.0f));   // l'asse in verticale
+        const auto middleRow = [&](float quota, const QString &file) {
+            gl->setCrossSectionP(quota);
+            const QImage img = grab(file);
+            return rowWidth(changed(img, empty), img);
+        };
+        const int apart = middleRow(-0.54f, QStringLiteral("section-quota-s3-apart.png"));
+        const int joined = middleRow(-0.62f, QStringLiteral("section-quota-s3-joined.png"));
+        gl->setCrossSectionP(0.0f);
+        check(apart == 0 && joined > 100,
+              QStringLiteral("T3 Lemniscate in S3: alla quota -0.54 due tori, niente fra loro (%1 px sul piano di mezzo), alla "
+                             "-0.62 uniti (%2 px); section-quota-s3-*.png").arg(apart).arg(joined));
     }
     // 4. SAVE E LOAD, e i rifiuti che restano.
     if (runs("files")) {
