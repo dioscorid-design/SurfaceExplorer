@@ -16134,6 +16134,58 @@ void ScenarioTest::runLightingScenarios()
                   .arg(s3 ? QStringLiteral("S3") : QStringLiteral("H3")).arg(envOn).arg(changes.join(QStringLiteral(", "))));
         pressNew();
     }
+
+    // 5. LE TEXTURE DEL RAY MARCHING compilano: il loro codice legge i nomi di
+    // shadeSurface (raymarch_template.txt), e mainLight_model, finita nel solo
+    // ramo Side, dava un errore in Cut Glass, Hammered Copper e Reptile Scales
+    // (2026-12-20). Tutte su una superficie sola; quelle che nominano la luce
+    // anche in H3 e in S3, dove la luce la calcola un altro ramo.
+    {
+        QStringList all, lit;
+        for (const LibraryItem &t : m_mw->m_libraryManager.m_textures) {
+            const QString path = QDir::fromNativeSeparators(t.filePath);
+            if (!path.contains(QLatin1String("/textures/Ray Marching/"))) continue;
+            all << path;
+            QFile f(path);
+            if (f.open(QIODevice::ReadOnly) && f.readAll().contains("mainLight_model")) lit << path;
+        }
+        const auto broken = [&](const QStringList &paths) {
+            QStringList bad;
+            for (const QString &path : paths) {
+                m_lastPopup.clear();
+                const bool chosen = selectTexture(path.mid(path.indexOf(QLatin1String("/textures/")) + 1));
+                wait(250);
+                if (!chosen || m_lastPopup.contains(QLatin1String("compilation error")))
+                    bad << QFileInfo(path).completeBaseName() + QStringLiteral(": ") + m_lastPopup.simplified();
+            }
+            return bad;
+        };
+        m_discardOnPrompt = true;
+        loadSurface(kRm);
+        wait(300);
+        QStringList bad = broken(all);
+        check(all.size() >= 30 && bad.isEmpty(),
+              QStringLiteral("le %1 texture del ray marching compilano%2").arg(all.size())
+                  .arg(bad.isEmpty() ? QString() : QStringLiteral(", tranne ") + bad.join(QStringLiteral("; "))));
+        for (const Space space : { Space::SpaceH3, Space::SpaceS3 }) {
+            pressNew();
+            m_mw->startScene(space);
+            wait(300);
+            m_mw->addShapeToScene(shapePath(kRm));
+            wait(500);
+            m_mw->selectSceneObject(1);
+            const QImage plain = gl->grabFramebuffer();
+            bad = broken(lit);
+            const double painted = differing(plain, gl->grabFramebuffer());
+            check(lit.size() >= 3 && bad.isEmpty() && painted > 0.01,
+                  QStringLiteral("scena %1: compilano le %2 che nominano la luce (pixel dipinti %3%)%4")
+                      .arg(space == Space::SpaceS3 ? QStringLiteral("S3") : QStringLiteral("H3")).arg(lit.size())
+                      .arg(100.0 * painted, 0, 'f', 1)
+                      .arg(bad.isEmpty() ? QString() : QStringLiteral(", tranne ") + bad.join(QStringLiteral("; "))));
+        }
+        pressNew();
+        m_discardOnPrompt = false;
+    }
 }
 
 void ScenarioTest::runSceneH3Scenarios()

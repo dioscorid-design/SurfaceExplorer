@@ -1434,16 +1434,25 @@ vec3 shadeSurface(vec3 pModel, vec3 rayDir, bool useInner, bool withAO) {
 #endif
     float totalLight = 0.3 + 0.7 * cosLight + diffFill;
     float spec = (ubuf.useSpecular != 0) ? pow(cosHalf, 64.0) * 0.3 * ubuf.u_lightIntensity : 0.0;
+    // LA DIREZIONE DELLA LUCE PRINCIPALE nel punto, negli assi del modello: la
+    // leggono anche le texture (i riflessi di Cut Glass, Hammered
+    // Copper, Reptile Scales), quindi sta qui fuori e vale per tutte e due le
+    // luci. Con la Front e' quella frontale, con la Side la principale.
+#if defined(HYPERBOLIC) || defined(SPHERICAL)
+    vec3 mainLight_model = viewDir_model / max(length(viewDir_model), 1.0e-12);
+#else
+    vec3 mainLight_model = g_frontLight_model;
+#endif
     // SIDE (u_lightStyle 1), la luce storica del ray marching: due luci
     // laterali fisse nella camera (setupLights; in H3 e in S3 trasportate lungo
     // il raggio fino al punto), l'ambiente 0.15 attenuato dall'occlusione
     // (calcAO), il riflesso della principale.
     if (ubuf.u_lightStyle > 0.5) {
 #if defined(HYPERBOLIC) || defined(SPHERICAL)
-        vec3 mainLight_model = lightToPoint * normalize(vec3(1.0, 1.5, 1.0));
+        mainLight_model = lightToPoint * normalize(vec3(1.0, 1.5, 1.0));
         vec3 backLight_model = lightToPoint * normalize(vec3(-1.0, -0.5, -2.0));
 #else
-        vec3 mainLight_model = g_mainLight_model;
+        mainLight_model = g_mainLight_model;
         vec3 backLight_model = g_backLight_model;
 #endif
         float ao = withAO ? calcAO(pModel, n_model) : 1.0;
