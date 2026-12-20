@@ -1730,6 +1730,93 @@ void ScenarioTest::runDriveCollisionScenarios()
         }
     }
 
+    // --- DENTRO UNA SUPERFICIE DI S3 (S3_NATIVE): la gabbia del 24-cell --------
+    // Sedici tubi di raggio A gradi attorno a cerchi massimi, aperti agli
+    // incroci dal taglio. La camera sull'asse di quello del piano ortogonale a
+    // (1,1,1) con w = 0, a meta' fra due nodi: tutta avanti fa il giro dello
+    // spazio e torna al punto di partenza senza uscire dall'asse e senza urti;
+    // di lato si ferma al raggio del tubo meno quello della camera.
+    {
+        const QString cage = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/S3/24-Cell Cage.json"));
+        pressNew();
+        m_discardOnPrompt = true;
+        m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
+        wait(300);
+        m_discardOnPrompt = false;
+        m_mw->addShapeToScene(cage);
+        wait(1500);
+        if (gl->objectCount() != 2 || !gl->objectSphericalNative(1)) {
+            check(false, QStringLiteral("S3: la gabbia del 24-cell non entra come superficie di S3 (popup: %1)").arg(m_lastPopup.simplified()));
+        } else {
+            m_mw->selectSceneObject(1);
+            GLWidget::Orientation identity;
+            identity.omega = identity.phi = identity.psi = 0.0f;
+            gl->resetOrientation(identity);
+            const SurfaceObject &tubes = *gl->m_objects[1];
+            const double radius = qDegreesToRadians(double(tubes.engine->getValA()));
+            const double s2 = std::sqrt(2.0), s3 = std::sqrt(3.0), s6 = std::sqrt(6.0);
+            const double e[4] = { 1 / s2, -1 / s2, 0, 0 }, f[4] = { 1 / s6, 1 / s6, -2 / s6, 0 };
+            const double normal[4] = { 1 / s3, 1 / s3, 1 / s3, 0 };
+            S3::Matrix on;   // colonne: destra, alto, dietro, posizione
+            const double cu = std::cos(M_PI / 6.0), su = std::sin(M_PI / 6.0);
+            for (int i = 0; i < 4; ++i) {
+                on.m[i][0] = normal[i];
+                on.m[i][1] = i == 3 ? 1.0 : 0.0;
+                on.m[i][2] = su * e[i] - cu * f[i];
+                on.m[i][3] = cu * e[i] + su * f[i];
+            }
+            const S3::Vec4 home = on * S3::origin();
+            m_mw->m_btnDrive->click();
+            const int before = tubes.driveProbe ? tubes.driveProbe->arrived : 0;
+            gl->setDriveCurvedCamera(on);
+            const bool arrived = waitProbe(tubes, before);
+            const auto offAxis = [&] {   // la distanza dall'asse del tubo
+                const S3::Vec4 q = gl->curvedCamera() * S3::origin();
+                const double h = (q.x + q.y + q.z) / s3;
+                return std::asin(std::min(std::hypot(h, q.w), 1.0));
+            };
+            double far = 0.0, worst = 0.0, back = M_PI, length = 0.0;
+            int contacts = 0, steps = 0;
+            qint64 busy = 0;
+            S3::Vec4 last = home;
+            c.throttleUp = c.boost = true;
+            while (length < 2.0 * M_PI + 0.05 && steps < 6000) {
+                QElapsedTimer clock;
+                clock.start();
+                drive->advance(dt, true);
+                busy += clock.nsecsElapsed();
+                ++steps;
+                const S3::Vec4 q = gl->curvedCamera() * S3::origin();
+                length += S3::distance(last, q);
+                last = q;
+                far = std::max(far, S3::distance(home, q));
+                if (length > M_PI) back = std::min(back, S3::distance(home, q));
+                worst = std::max(worst, offAxis());
+                if (drive->contact()) ++contacts;
+            }
+            c.throttleUp = c.boost = false;
+            const double ms = 1e-6 * double(busy) / std::max(steps, 1);
+            check(arrived && far > M_PI - 0.05 && back < 0.05 && worst < 0.01 && contacts == 0 && ms < 8.0,
+                  QStringLiteral("S3, dentro un tubo del 24-cell: sempre dritto, il giro dello spazio (lontano fino a %1 raggi, "
+                                 "tornato a %2) in %3 passi, sull'asse (scarto %4), %5 contatti; %6 ms per passo")
+                      .arg(far).arg(back).arg(steps).arg(worst).arg(contacts).arg(ms, 0, 'f', 2));
+            m_mw->stopDrive();
+            m_mw->m_btnDrive->click();
+            gl->setDriveCurvedCamera(on * S3::rotation({ 0.0, 1.0, 0.0 }, -M_PI / 2.0));   // verso la parete
+            wait(300);
+            c.throttleUp = true;
+            pressRendered(300, [] {});
+            c.throttleUp = false;
+            const double stop = offAxis(), expected = radius - double(gl->driveCurvedRadius());
+            const bool touching = drive->contact();
+            gl->grabFramebuffer().save(m_outDir + QStringLiteral("/drive_s3_cage_wall.png"));
+            check(touching && std::abs(stop - expected) < 0.006,
+                  QStringLiteral("S3, dentro un tubo del 24-cell, verso la parete: si ferma a %1 raggi dall'asse (attesi %2: tubo "
+                                 "%3 - camera)").arg(stop).arg(expected).arg(radius));
+            m_mw->stopDrive();
+        }
+    }
+
     // --- MOVING TORUS RIDE (scena H3, segnalata dall'utente il 2026-11-26) ----
     // Il toro si muove su un path; sfera, nodo e perlina hanno lui per
     // riferimento. Con DRIVE si entrava e usciva dal toro.

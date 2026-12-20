@@ -928,8 +928,11 @@ std::vector<DrivePlacedCollider> GLWidget::driveChartColliders(const Space4::Mat
             const QVector3D corner(std::max(std::abs(source.lo.x()), std::abs(source.hi.x())),
                                    std::max(std::abs(source.lo.y()), std::abs(source.hi.y())),
                                    std::max(std::abs(source.lo.z()), std::abs(source.hi.z())));
-            stretch = sigma * double(corner.length()) > M_PI ? std::numeric_limits<double>::infinity()
-                                                              : logStretch(rNear, rFar);
+            // Una superficie di S3 (S3_NATIVE) sta sempre nella palla di raggio pi
+            // della sua carta: e' grande quanto lo spazio ma non vi passa due volte,
+            // e basta la scatola attorno alla camera (tranne vicino all'antipodo).
+            const bool wraps = !sphericalNativeObject(o) && sigma * double(corner.length()) > M_PI;
+            stretch = wraps ? std::numeric_limits<double>::infinity() : logStretch(rNear, rFar);
         }
         if (std::isfinite(stretch)) {
             const float half = float(double(reachR) * stretch / sigma);

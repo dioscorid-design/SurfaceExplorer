@@ -29,7 +29,7 @@
                 <tr><td><strong>R&sup3;</strong></td><td>ordinary space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, Ray Marching Shapes, Cross Sections</td></tr>
                 <tr><td><strong>4D</strong></td><td>four-dimensional space</td><td>parametric Shapes of any geometry, with or without the P coordinate</td></tr>
                 <tr><td><strong>H&sup3;</strong></td><td>hyperbolic space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, 3D Ray Marching Shapes</td></tr>
-                <tr><td><strong>S&sup3;</strong></td><td>spherical space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, 3D Ray Marching Shapes; Cross Sections, cut by the sphere</td></tr>
+                <tr><td><strong>S&sup3;</strong></td><td>spherical space</td><td>surfaces of R&sup3;: parametric Shapes and geodesic flows without the P coordinate, 3D Ray Marching Shapes; Cross Sections, cut by the sphere; parametric Shapes of S&sup3;</td></tr>
             </table>
 
             <p style="font-size: 6px; margin: 0;">&nbsp;</p><table width="100%" cellpadding="6" cellspacing="0" bgcolor="#252526"><tr><td><p style="font-size: 19px; color: #4ec9b0; margin: 0;"><b>Starting a Scene</b></p></td></tr></table>
@@ -45,7 +45,7 @@
             <p>Once a scene has started, a plain click on a Shape or a record replaces nothing: a notice reminds you to use Add to Scene. Records are not added: you add their Shape, then give it textures, motions or sound from the Library and the docks.</p>
             <p>Not every Shape fits every space. When it does not, Add to Scene says why:</p>
             <ul>
-                <li><strong>R&sup3;</strong>, <strong>H&sup3;</strong> and <strong>S&sup3;</strong> scenes only accept surfaces of R&sup3;: not objects with the P coordinate, also when it comes from a script that returns a <code>vec4</code> with the P field empty, and not Shapes of another geometry (the Library folders named after a geometry other than R&sup3;: H&sup3;, Nil, Sol, S&sup3;, S&sup2;&times;R, H&sup2;&times;R, SL(2,R), S&sup2;&times;S&sup1; and the products of circles). Non-orientables, Multi Meshes, Tubes, Solid Curves and the black holes of the geodesic flows lie in R&sup3; and are accepted when they have no P coordinate. These objects need a 4D scene;</li>
+                <li><strong>R&sup3;</strong>, <strong>H&sup3;</strong> and <strong>S&sup3;</strong> scenes only accept surfaces of R&sup3;: not objects with the P coordinate, also when it comes from a script that returns a <code>vec4</code> with the P field empty, and not Shapes of another geometry (the Library folders named after a geometry other than R&sup3;: H&sup3;, Nil, Sol, S&sup3;, S&sup2;&times;R, H&sup2;&times;R, SL(2,R), S&sup2;&times;S&sup1; and the products of circles). Non-orientables, Multi Meshes, Tubes, Solid Curves and the black holes of the geodesic flows lie in R&sup3; and are accepted when they have no P coordinate. These objects need a 4D scene. One exception: an S&sup3; scene also takes the parametric Shapes of S&sup3;, which surround the camera at their true size (Scale does not change it);</li>
                 <li><strong>H&sup3;</strong> scenes do not accept Cross Sections either: a slice of a 4D shape has no meaning in hyperbolic space (in S&sup3; the sphere cuts them, see below);</li>
                 <li>a <strong>4D</strong> scene does not accept Ray Marching Shapes, Cross Sections included.</li>
             </ul>

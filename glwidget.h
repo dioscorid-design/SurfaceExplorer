@@ -550,7 +550,7 @@ public:
     // l'ambiente in ray marching); ora l'ambiente di una scena non ha
     // superficie e decide la scelta dello spazio (setScene3D).
     bool rigidObject(const SurfaceObject &o) const {
-        return !isEnvironment(o) && o.engineMode == ModeParametric && m_scene3D;
+        return !isEnvironment(o) && o.engineMode == ModeParametric && m_scene3D && !sphericalNativeObject(o);
     }
     bool selectedObjectRigid() const { return rigidObject(*m_obj); }
     // La scena e' 3D, H3 o S3 (MainWindow::setSceneSpace); false fuori dalle scene e nel 4D.
@@ -2005,6 +2005,17 @@ public:
     static float sphericalSectionLimit(float sigma) {
         const float lambda = std::min(0.5f * sigma, 1.0f);
         return 2.0f / std::max(sigma, 1.0e-6f) * std::atan2(lambda * kS3SectionReach, 1.0f - lambda);
+    }
+    // UNA SUPERFICIE DI S3 IN UNA SCENA S3 (SurfaceObject::sphericalNative): il
+    // vec4 normalizzato e' il punto di S3 nel riferimento dell'oggetto, senza la
+    // mappa esponenziale (surface.vert, S3_NATIVE). Gli angoli 4D sono
+    // isometrie di S3: l'oggetto non e' rigido (rigidObject).
+    bool sphericalNativeObject(const SurfaceObject &o) const {
+        return sphericalObject(o) && o.engineMode == ModeParametric && o.sphericalNative;
+    }
+    void setObjectSphericalNative(int index, bool on);
+    bool objectSphericalNative(int index) const {
+        return index >= 0 && index < int(m_objects.size()) && sphericalNativeObject(*m_objects[index]);
     }
     // LA DOPPIA IMMAGINE DI S3: quante istanze ha ogni draw di una mesh, 2 in
     // prospettiva (l'istanza 1 e' la luce che fa l'altro arco del cerchio

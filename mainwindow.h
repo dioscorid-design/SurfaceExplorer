@@ -2113,6 +2113,8 @@ private:
         // Una Cross Section scritta per il taglio della sfera (itemIsSphericalSection):
         // non segue la scena in R3 (switchSceneSpace).
         bool sphericalSection = false;
+        // Una superficie di S3 (itemIsSphericalNative): il suo punto e' gia' di S3.
+        bool sphericalNative = false;
         // La voce della Library (percorso) da evidenziare quando l'oggetto e'
         // selezionato: la scena dell'ambiente, la Shape/il record dell'oggetto.
         QString libraryPath;
@@ -2496,6 +2498,14 @@ private:
     // Una Cross Section scritta per il taglio della sfera di S3 (geometria S3):
     // entra solo nelle scene S3.
     static bool itemIsSphericalSection(const LibraryItem &d, const QString &path);
+    // UNA SUPERFICIE DI S3 (richiesta dell'utente, 2026-12-15; tolta il 16 e
+    // ripresa il 2026-12-20 per le gabbie di tubi, che si guardano da dentro): una
+    // parametrica della geometria S3 col vec4 sulla 3-sfera (la P), non un
+    // flusso geodetico. Nelle scene S3 il suo punto e' gia' di S3
+    // (GLWidget::sphericalNativeObject). Chi lo e' lo dice la sessione
+    // dell'oggetto, dalla chiave "space" che Add to Scene scrive nel suo record.
+    static bool itemIsSphericalNative(const LibraryItem &d, const QString &path);
+    void refreshSphericalNativeObjects();
     // UN RUN NON DA' LA P a un oggetto di una scena 3D o H3 (decisione
     // dell'utente, 2026-11-30): entrato senza (Add to Scene), il campo P o lo
     // script modificati non gliela danno dopo. givesP = lo scritto che il Run

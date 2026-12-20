@@ -9435,6 +9435,17 @@ bool GLWidget::hasTimeline() const
     return false;
 }
 
+void GLWidget::setObjectSphericalNative(int index, bool on)
+{
+    if (index <= 0 || index >= int(m_objects.size())) return;
+    SurfaceObject &o = *m_objects[index];
+    if (o.sphericalNative == on) return;
+    o.sphericalNative = on;
+    // Il punto entra in S3 in un altro modo (S3_NATIVE): si ricompila il suo shader.
+    rebuildShader(o);
+    update();
+}
+
 bool GLWidget::setObjectPath(int index, int kind, const QString &x, const QString &y, const QString &z,
                              const QString &p)
 {
@@ -11395,6 +11406,10 @@ QString GLWidget::createVertexShaderSource(SurfaceObject &o, const QString &xEq,
     // Scena in S3: la posa sferica e la doppia immagine.
     if (sphericalObject(o)) {
         source.replace("#version 450", "#version 450\n#define SPHERICAL\n");
+    }
+    // Una superficie di S3 nella scena S3: il suo punto e' gia' di S3 (S3_NATIVE).
+    if (sphericalNativeObject(o)) {
+        source.replace("#version 450", "#version 450\n#define S3_NATIVE\n");
     }
     // Il centro delle palle della carta ortogonale di S3 (sphericalChartPoint):
     // dal codice, un valore solo con lo shader del reticolo e il clic.

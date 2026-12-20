@@ -273,6 +273,7 @@ int MainWindow::addPresetAsObject(const LibraryItem &d, const QString &name)
     // Con la P solo in 4D o da un file di scena: la tiene (refuseSceneObjectP).
     m_objectSessions[index].enteredWithP = itemHasP(d);
     m_objectSessions[index].sphericalSection = itemIsSphericalSection(d, QString());   // la chiave "space" del record
+    m_objectSessions[index].sphericalNative = itemIsSphericalNative(d, QString());
     selectSceneObject(index);
     // Durante il load un reset annidato (cambio di linguetta) non deve tornare
     // al solo ambiente: toglierebbe l'oggetto che si sta riempiendo.
@@ -662,6 +663,7 @@ void MainWindow::setSceneSpace(SceneSpace space)
     // Scene 3D in poi spenti finche' non entra una Cross Section.
     updateRotation4DControls();
     refreshVolumeTargetAvailability();   // il Volume nelle scene R3, H3 e S3
+    refreshSphericalNativeObjects();     // le superfici di S3, solo nelle scene S3
 }
 
 // La P di una Shape o di un record: come environmentHasP, dal file. Prima si
@@ -693,6 +695,22 @@ QString MainWindow::itemGeometry(const LibraryItem &d, const QString &path)
         for (const QString &geometry : geometries)
             if (folder.compare(geometry, Qt::CaseInsensitive) == 0) return geometry;
     return QString();
+}
+
+bool MainWindow::itemIsSphericalNative(const LibraryItem &d, const QString &path)
+{
+    return !d.isImplicitMode && d.geoDU.trimmed().isEmpty() && d.geoDV.trimmed().isEmpty()
+           && itemGeometry(d, path) == QLatin1String("S3") && itemHasP(d);
+}
+
+void MainWindow::refreshSphericalNativeObjects()
+{
+    GLWidget *gl = ui->glWidget;
+    if (!gl) return;
+    const bool s3 = m_sceneSpace == SceneSpace::SpaceS3;
+    for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
+        gl->setObjectSphericalNative(k, s3 && m_objectSessions[k].sphericalNative);
+    }
 }
 
 bool MainWindow::refuseSceneObjectP(bool givesP, bool fromScript)
@@ -834,12 +852,17 @@ QString MainWindow::sceneRefusesCurved(SceneSpace space) const
         if (gl->objectUsesCrossSection(k) && !spherical)
             return QStringLiteral("%1 is a cross section: a slice of a 4D shape has no meaning in %2 "
                                   "space.").arg(name, spaceName);
+        // Una superficie di S3 in H3: anche senza la sua voce della Library.
+        if (m_objectSessions[k].sphericalNative && !spherical)
+            return QStringLiteral("%1 is a surface of spherical space: its points are already in S³, and a %2 scene "
+                                  "only takes surfaces of R³.").arg(name, spaceName);
         const QString path = m_objectSessions[k].libraryPath;
         const LibraryItem *item = m_libraryManager.getSurfaceByPath(path);
         if (!item) item = m_libraryManager.getMotionByPath(path);
         if (!item) continue;
         const QString geometry = itemGeometry(*item, path);
         if (spherical && itemIsSphericalSection(*item, path)) continue;   // scritta per S3
+        if (m_objectSessions[k].sphericalNative && spherical) continue;   // una superficie di S3
         if (geometry == QLatin1String("H3") && !spherical)
             return QStringLiteral("%1 is defined in hyperbolic space: its picture is already a Poincare ball, "
                                   "and in H³ it would be carried into hyperbolic space a second time.").arg(name);
@@ -904,15 +927,20 @@ void MainWindow::switchSceneSpace(SceneSpace space)
         }
         stopEnvironment4DMotions();
     }
-    // VERSO R3, le Cross Section di S3 (itemIsSphericalSection) restano fuori:
-    // tagliate dall'iperpiano non dicono nulla.
+    // VERSO R3 restano fuori le Cross Section di S3 (itemIsSphericalSection):
+    // tagliate dall'iperpiano non dicono nulla; e le superfici di S3
+    // (itemIsSphericalNative): il loro punto e' di S3. Verso H3 le ferma gia'
+    // sceneRefusesCurved.
     if (space == SceneSpace::Space3D) {
         for (int k = 1; k < gl->objectCount() && k < int(m_objectSessions.size()); ++k) {
-            if (!m_objectSessions[k].sphericalSection) continue;
+            const bool native = m_objectSessions[k].sphericalNative;
+            if (!m_objectSessions[k].sphericalSection && !native) continue;
             selectSceneObject(selected);
             InputValidator::showSceneNotice(this,
-                QStringLiteral("%1 is a cross section written for spherical space, where the sphere itself cuts "
-                               "the 4D shape: in R³ it would be cut flat.").arg(m_objectSessions[k].name),
+                (native ? QStringLiteral("%1 is a surface of spherical space: its points are already in S³, and R³ "
+                                         "only takes surfaces of R³.")
+                        : QStringLiteral("%1 is a cross section written for spherical space, where the sphere itself cuts "
+                                         "the 4D shape: in R³ it would be cut flat.")).arg(m_objectSessions[k].name),
                 QStringLiteral("Remove it from the scene, then choose R³ again."));
             return;
         }
@@ -1164,7 +1192,7 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     if (!shape || shape->name.isEmpty()) return;
     LibraryItem entering = *shape;
     // Scritta per S3: lo dice il suo record, dovunque venga poi salvato.
-    if (itemIsSphericalSection(entering, shapePath)) entering.space = QStringLiteral("S3");
+    if (itemIsSphericalSection(entering, shapePath) || itemIsSphericalNative(entering, shapePath)) entering.space = QStringLiteral("S3");
     const LibraryItem *d = &entering;
     // In H3 entrano mesh e ray marching (GLWidget::hyperbolicObject), ma non
     // le Cross Section (decisione dell'utente, 2026-11-13): la fetta di
@@ -1196,14 +1224,21 @@ void MainWindow::addShapeToScene(const QString &shapePath)
                            "the 4D shape: it can be added to an S³ scene."));
         return;
     }
-    if (!scene4D && !geometry.isEmpty() && !sphericalSection) {
+    // UNA SUPERFICIE DI S3 (itemIsSphericalNative) entra nelle scene S3: il suo
+    // punto e' gia' di S3, e la scena non lo porta dentro una seconda volta.
+    const bool sphericalNative = itemIsSphericalNative(*d, shapePath);
+    const bool nativeHere = sphericalNative && m_sceneSpace == SceneSpace::SpaceS3;
+    if (!scene4D && !geometry.isEmpty() && !sphericalSection && !nativeHere) {
         QMessageBox::information(this, QStringLiteral("Add to Scene"),
             (geometry == QLatin1String("H3")
                  ? QStringLiteral("This shape is defined in hyperbolic space: its picture is already a Poincare ball, "
                                   "not a surface of R³.")
                  : QStringLiteral("This shape is defined in %1 geometry, not in R³.").arg(geometry))
-                + QStringLiteral(" R³, hyperbolic and spherical scenes only take surfaces of R³: it can be added to a 4D "
-                                 "scene."));
+                + (sphericalNative
+                       ? QStringLiteral(" Its points are already in spherical space: it can be added to an S³ scene "
+                                        "or to a 4D scene.")
+                       : QStringLiteral(" R³, hyperbolic and spherical scenes only take surfaces of R³: it can be added "
+                                        "to a 4D scene.")));
         return;
     }
     // SCENA 3D O 4D (decisione dell'utente, 2026-11-08): in 3D oggetti 3D e
@@ -1218,7 +1253,7 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     }
     // La P anche di uno script col campo P vuoto (itemHasP): l'avviso lo dice,
     // perche' nei campi non si vede.
-    if (!scene4D && itemHasP(*d)) {
+    if (!scene4D && !nativeHere && itemHasP(*d)) {
         const QString fromScript = loadsFromScript(*d)
             ? QStringLiteral(" This shape's script gives one: the fourth component of its vec4.")
             : QString();
@@ -1232,6 +1267,7 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     }
     const int index = addShapeObject(*d, uniqueObjectName(d->name), sceneFitScale(*d));
     m_objectSessions[index].libraryPath = shapePath;
+    refreshSphericalNativeObjects();
     focusLibraryPath(m_objectSessions[index].libraryPath);
     // Il messaggio della Shape (quali slider usa), una volta, al suo ingresso:
     // e' il suo caricamento. Selezionarla dopo non lo ripete (selectSceneObjectFromUi),
@@ -3066,6 +3102,7 @@ void MainWindow::duplicateSceneObject(int index)
     gl->setObjectSectionP(sectionP);   // quella scritta nella Shape ha dentro anche la quota della scena
     // La copia viene dalla stessa voce della Library.
     m_objectSessions[added].libraryPath = source.libraryPath;
+    refreshSphericalNativeObjects();
     focusLibraryPath(source.libraryPath);
     // La Shape scrive l'orientamento di ADESSO, dove il GO ha portato la
     // sorgente: la copia parte da quello d'apertura (la posa del RESET).
