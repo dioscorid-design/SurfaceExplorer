@@ -1660,7 +1660,8 @@ void ScenarioTest::runDriveCollisionScenarios()
         m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
         wait(300);
         m_discardOnPrompt = false;
-        m_mw->addShapeToScene(rel.startsWith(QLatin1String("scenes/")) ? m_root + QLatin1Char('/') + rel : shapePath(rel));
+        if (rel.startsWith(QLatin1String("scenes/"))) addSphericalSection(m_root + QLatin1Char('/') + rel);
+        else                                          m_mw->addShapeToScene(shapePath(rel));
         wait(800);
         if (!gl->sphericalSpace() || gl->objectCount() != 2) {
             check(false, QStringLiteral("S3: la scena con %1 non parte").arg(rel));

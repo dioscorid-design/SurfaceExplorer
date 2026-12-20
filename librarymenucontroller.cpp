@@ -190,11 +190,10 @@ void LibraryMenuController::showMenu(QTreeWidget *senderTree, const QPoint &pos)
                 const QString path = m_mainWindow->m_libraryManager.itemFilePath(refItem);
 
                 // 2.0: la Shape come OGGETTO della scena a schermo, che resta.
-                // Solo a scena avviata: si comincia dal tasto Scene.
-                // Anche da una scena S3 fatta di una sola Cross Section.
-                if ((branch == LibraryFolders::Branch::Surfaces
-                     || (branch == LibraryFolders::Branch::Scenes
-                         && !MainWindow::sphericalSectionOfScene(path).name.isEmpty()))
+                // Solo a scena avviata: si comincia dal tasto Scene. Una scena non
+                // si aggiunge a un'altra (2026-12-20), nemmeno quella di una sola
+                // Cross Section.
+                if (branch == LibraryFolders::Branch::Surfaces
                     && m_mainWindow->sceneStarted() && !m_mainWindow->driveRunning()) {
                     contextMenu->addAction("Add to Scene", m_mainWindow, [this, path, executeAction](){
                         executeAction([this, path](){ m_mainWindow->addShapeToScene(path); });

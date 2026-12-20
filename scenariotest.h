@@ -164,6 +164,11 @@ private:
     // gli altri, con la grandezza d'ingresso misurata da quella camera.
     // Selezionato alla fine l'ultimo oggetto.
     bool buildSceneOn(bool scene4D, const QString &first, const QStringList &others = {});
+    // LA CROSS SECTION DI UNA SCENA S3 (scenes/S3/Cross Sections) come Shape: da
+    // una scena non si aggiunge niente, quindi il suo record entra nell'elenco
+    // delle Shape (in memoria, la libreria non cambia) e poi nella scena con Add
+    // to Scene, alla scala del file. False se il file non ha una Cross Section sola.
+    bool addSphericalSection(const QString &scenePath);
     // Il percorso nella Library della Shape `rel` (relativo alla radice dei preset).
     QString shapePath(const QString &rel) const;
     // IL MOTO DELLA CAMERA DEL RECORD `rel`, scritto a mano sull'ambiente di

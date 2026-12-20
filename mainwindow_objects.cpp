@@ -1136,24 +1136,6 @@ float MainWindow::sceneFitScale(const LibraryItem &shape) const
     return own > 1e-4f && scene > 1e-4f ? scene / own : 1.0f;
 }
 
-LibraryItem MainWindow::sphericalSectionOfScene(const QString &scenePath, float *scale)
-{
-    LibraryItem none;
-    QFile file(scenePath);
-    if (LibraryFolders::branchOf(scenePath) != LibraryFolders::Branch::Scenes || !file.open(QIODevice::ReadOnly)) return none;
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
-    const QJsonArray objects = root.value(QStringLiteral("objects")).toArray();
-    if (root.value(QStringLiteral("space")).toString() != QLatin1String("S3") || objects.size() != 1) return none;
-    const QJsonObject o = objects.at(0).toObject();
-    LibraryManager lm;
-    LibraryItem d = lm.parseJsonObject(o.value(QStringLiteral("record")).toObject(), LibraryType::Motion, scenePath);
-    if (d.name.isEmpty() || !d.isImplicitMode || !d.usesCrossSection) return none;
-    d.name = o.value(QStringLiteral("name")).toString(d.name);
-    d.space = QStringLiteral("S3");
-    if (scale) *scale = float(o.value(QStringLiteral("scale")).toDouble(1.0));
-    return d;
-}
-
 void MainWindow::openInSphericalScene(const QString &shapePath)
 {
     resetScene(0, /*loadDefaultSurface=*/false);
@@ -1179,12 +1161,11 @@ void MainWindow::addShapeToScene(const QString &shapePath)
     if (refusedWhileRecording()) return;   // durante il REC la scena non cambia
     if (driveRefusesSelection(-1)) return;   // l'oggetto nuovo sarebbe selezionato
     const LibraryItem *shape = m_libraryManager.getSurfaceByPath(shapePath);
-    float sceneScale = 0.0f;   // di una presa da una scena: la sua
-    LibraryItem entering = shape ? *shape : sphericalSectionOfScene(shapePath, &sceneScale);
+    if (!shape || shape->name.isEmpty()) return;
+    LibraryItem entering = *shape;
     // Scritta per S3: lo dice il suo record, dovunque venga poi salvato.
     if (itemIsSphericalSection(entering, shapePath)) entering.space = QStringLiteral("S3");
     const LibraryItem *d = &entering;
-    if (d->name.isEmpty()) return;
     // In H3 entrano mesh e ray marching (GLWidget::hyperbolicObject), ma non
     // le Cross Section (decisione dell'utente, 2026-11-13): la fetta di
     // un'ipersuperficie di R4 a una quota p non ha un senso geometrico in H3,
@@ -1249,7 +1230,7 @@ void MainWindow::addShapeToScene(const QString &shapePath)
                 + fromScript);
         return;
     }
-    const int index = addShapeObject(*d, uniqueObjectName(d->name), sceneScale > 0.0f ? sceneScale : sceneFitScale(*d));
+    const int index = addShapeObject(*d, uniqueObjectName(d->name), sceneFitScale(*d));
     m_objectSessions[index].libraryPath = shapePath;
     focusLibraryPath(m_objectSessions[index].libraryPath);
     // Il messaggio della Shape (quali slider usa), una volta, al suo ingresso:
@@ -1284,9 +1265,6 @@ int MainWindow::addShapeObject(const LibraryItem &shape, const QString &name, fl
     captureObjectStartPose();   // la posa a cui lo riporta il RESET
     m_sceneObjectsChanged = true;
     refreshObjectsUi();
-    // Presa da una scena (sphericalSectionOfScene) e' un record, e il suo load non
-    // rifa' i tasti 4D: P+/P- di una Cross Section restavano spenti.
-    updateRotation4DControls();
     return index;
 }
 

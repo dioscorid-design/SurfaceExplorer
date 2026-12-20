@@ -2245,10 +2245,6 @@ private:
     static QString librarySourceToPath(const QString &key);
     // Add to Scene (menu delle Shapes): la Shape come oggetto, nell'origine.
     void addShapeToScene(const QString &shapePath);
-    // La Cross Section di una scena S3 del ramo Scenes che non ha altri oggetti
-    // (scenes/S3/Cross Sections): Add to Scene la prende da li'. Senza nome = il
-    // file non e' una scena cosi'. scale: la sua nel file.
-    static LibraryItem sphericalSectionOfScene(const QString &scenePath, float *scale = nullptr);
     // Una Shape scritta per il taglio della sfera non si apre da sola: scena S3
     // nuova, con lei dentro.
     void openInSphericalScene(const QString &shapePath);
