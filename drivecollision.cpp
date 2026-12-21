@@ -427,6 +427,38 @@ void DriveCollider::forEachTriangle(const QVector3D &lo, const QVector3D &hi,
     forFieldTriangles(field, lo, hi, f);
 }
 
+namespace {
+// UNA SPINTA NON ATTRAVERSA LE SUPERFICI (2026-12-21). Spinta fuori da una
+// superficie (drivePushOut) o portata da un oggetto veloce (driveCarry), la
+// camera schiacciata fra un oggetto in moto e una parete passava oltre la
+// parete: la spinta dell'oggetto la metteva dall'altra parte, e quella della
+// parete, a due facce, ancora piu' in la' (nella scena S3 dell'utente usciva
+// dal tubo). Qui il centro va da `from` verso `to` come un punto (una sfera
+// minuscola) e si ferma un soffio prima della prima superficie che incontra:
+// meglio che un oggetto passi per un attimo attraverso la camera. `carrier`:
+// l'oggetto che la porta con se' (driveCarry), che la camera segue e non urta.
+QVector3D limitedPush(const std::vector<DrivePlacedCollider> &colliders, const QVector3D &from, const QVector3D &to,
+                      float radius, const DrivePlacedCollider *carrier = nullptr)
+{
+    const QVector3D d = to - from;
+    const float len = d.length();
+    if (len < 1e-9f) return to;
+    float best = 1.0f;
+    for (const DrivePlacedCollider &pc : colliders) {
+        if (&pc == carrier || !pc.collider || pc.collider->empty()) continue;
+        bool invertible = false;
+        const QMatrix4x4 inv = pc.model.inverted(&invertible);
+        const float scale = minScale(pc.model);
+        if (!invertible || scale < 1e-12f) continue;
+        float t = 1.0f;
+        QVector3D n;
+        if (pc.collider->sweep(inv.map(from), inv.mapVector(d), 0.001f * radius / scale, &t, &n) && t < best) best = t;
+    }
+    if (best >= 1.0f) return to;
+    return from + d * (std::max(0.0f, len * best - 0.01f * radius) / len);
+}
+} // namespace
+
 QVector3D drivePushOut(const std::vector<DrivePlacedCollider> &colliders, const QVector3D &from, float radius,
                        bool *pushed)
 {
@@ -443,7 +475,9 @@ QVector3D drivePushOut(const std::vector<DrivePlacedCollider> &colliders, const 
             if (!invertible || scale < 1e-12f) continue;
             QVector3D p = inv.map(pos);
             if (!pc.collider->pushOut(p, std::max(radius, pc.minRadius) / scale)) continue;
-            pos = pc.model.map(p);
+            const QVector3D to = limitedPush(colliders, pos, pc.model.map(p), radius);
+            if ((to - pos).lengthSquared() < 1e-18f) continue;   // fermata da un'altra superficie
+            pos = to;
             moved = true;
         }
         if (!moved) break;
@@ -483,7 +517,7 @@ QVector3D driveCarry(const std::vector<DrivePlacedCollider> &colliders, const QV
         if (!pc.collider->sweep(p0, d, r, &t, &n)) continue;
         // Fino al contatto, un soffio prima, e li' con l'oggetto di adesso.
         const float skin = 0.01f * r;
-        pos = pc.model.map(p0 + d * (std::max(0.0f, len * t - skin) / len));
+        pos = limitedPush(colliders, pos, pc.model.map(p0 + d * (std::max(0.0f, len * t - skin) / len)), radius, &pc);
         if (carried) *carried = true;
     }
     return pos;

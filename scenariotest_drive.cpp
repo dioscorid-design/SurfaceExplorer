@@ -838,6 +838,31 @@ void ScenarioTest::runDriveCollisionScenarios()
                       .arg(double(worstFast)).arg(double(cam.z())).arg(double(old.z())).arg(double(afterJump.z()))
                       .arg(double(afterAway.z())));
         }
+        // LO SCHIACCIAMENTO (scena S3 dell'utente, 2026-12-21): il pavimento fermo
+        // z = 0 e un coperchio, lo stesso foglio, che scende di 0.005 a passo
+        // verso la camera ferma fin quasi al pavimento. Sotto i due raggi di
+        // distanza la spinta del coperchio portava il centro oltre il pavimento,
+        // e la spinta del pavimento (a due facce) ancora piu' giu': la camera
+        // usciva dal tubo, schiacciata da un oggetto in moto contro la parete.
+        // Ora nessuna spinta attraversa una superficie: la camera resta sopra il
+        // pavimento e il coperchio, per un passo, le passa attraverso.
+        {
+            QVector3D cam(0.1f, 0.1f, 0.05f);
+            float lowest = 1e30f;
+            QMatrix4x4 before, now;
+            for (int i = 0; i <= 19; ++i) {
+                before.setToIdentity();
+                before.translate(0.0f, 0.0f, 0.1f - 0.005f * float(i - 1));
+                now.setToIdentity();
+                now.translate(0.0f, 0.0f, 0.1f - 0.005f * float(i));
+                cam = driveSlide({ { &plane, QMatrix4x4() }, { &plane, now, 0.0f, i > 0, before } }, cam, QVector3D(), r);
+                lowest = std::min(lowest, cam.z());
+            }
+            check(lowest > 0.0f,
+                  QStringLiteral("schiacciamento: un coperchio scende fin quasi al pavimento con la camera in mezzo, "
+                                 "e la camera resta sopra il pavimento (z minima %1, alla fine %2)")
+                      .arg(double(lowest)).arg(double(cam.z())));
+        }
         check(cHead && std::abs(head.z() - r) < tol && cOblique && std::abs(oblique.x() - 0.6f) < tol
                   && std::abs(oblique.z() - r) < tol && std::abs(below.z() + r) < tol && cAway
                   && std::abs(away.z() - 0.5f - r) < tol && !cBeside && std::abs(beside.z() + 0.5f) < 1e-5f
