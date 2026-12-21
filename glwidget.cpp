@@ -2224,8 +2224,6 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         // zoom e il suo centro (zoomSphericalChart, panSphericalChart).
         if (curvedSpace()) {
             m_projection.setToIdentity();
-            double d = curvedGeometry().distance(Curved::Space::origin(), curvedCamera() * Curved::Space::origin());
-            if (d < 0.1 * curvedK()) d = 4.0 * curvedK();   // come camDist sopra
             const auto outside = [&](float halfH, QVector2D q, float farPlane) {
                 m_projection.ortho(q.x() - halfH * aspect, q.x() + halfH * aspect, q.y() - halfH, q.y() + halfH,
                                    -farPlane, farPlane);
@@ -2233,7 +2231,7 @@ void GLWidget::render(QRhiCommandBuffer *cb)
             switch (curvedView()) {
             case CurvedView::None:
             case CurvedView::Inside:
-                m_projection.perspective(effectiveCameraFov(), aspect, float(std::min(0.0025 * d, 0.01)),
+                m_projection.perspective(effectiveCameraFov(), aspect, float(curvedNearPlane()),
                                          m_spherical ? float(kS3DepthFar) : 1.001f);
                 break;
             case CurvedView::OutsideBall:
@@ -8205,6 +8203,19 @@ bool GLWidget::rawPathPlacement(QMatrix4x4 *placement) const
 void GLWidget::updateViewMatrix()
 {
     m_view = euclideanView();
+}
+
+double GLWidget::curvedNearPlane() const
+{
+    // Come in euclideo, scalato con la distanza D della camera dal centro della
+    // scena (in raggi), al piu' 0.01: vedi la prospettiva da dentro in render.
+    double d = curvedGeometry().distance(Curved::Space::origin(), curvedCamera() * Curved::Space::origin());
+    if (d < 0.1 * curvedK()) d = 4.0 * curvedK();   // come camDist in euclideo
+    // LA GUIDA LIBERA, come in euclideo, al piu' 0.01 unita' della scena: un
+    // terzo del raggio della camera negli urti (driveCurvedRadius), che cosi'
+    // resta lo stesso dovunque voli.
+    if (m_driveCamera) return std::min({ 0.0025 * d, 0.01, 0.01 * curvedK() });
+    return std::min(0.0025 * d, 0.01);
 }
 
 QMatrix4x4 GLWidget::cameraPlacement() const

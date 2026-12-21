@@ -1474,6 +1474,9 @@ public:
     // sotto per H3. Le funzioni col nome di H3 restano di H3 (la guida libera e i
     // test le usano nelle scene H3).
     const Space4::Matrix &curvedCamera() const { return m_spherical ? m_s3Camera : m_h3Camera; }
+    // Il near della prospettiva da dentro, in raggi (render; ne dipende il
+    // raggio della camera negli urti, driveCurvedRadius).
+    double curvedNearPlane() const;
     // La camera di una scena H3 o S3 riaperta da file (MainWindow::applyCurvedSceneJson),
     // dopo il raggio di curvatura, che la riscalerebbe. Rifiuta (false) cio' che
     // non e' un'isometria o sta oltre la distanza massima dal centro. E' anche

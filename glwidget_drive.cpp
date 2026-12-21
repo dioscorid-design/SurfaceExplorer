@@ -849,9 +849,16 @@ double logStretch(double r0, double r1)
 
 float GLWidget::driveCurvedRadius() const
 {
-    // Il raggio della camera in raggi di curvatura; almeno kCollisionRadius
-    // raggi, tre volte il near della guida nelle scene curve (0.01, render).
-    return std::max(CameraDrive::kCollisionRadius * float(curvedK()), CameraDrive::kCollisionRadius);
+    // Il raggio della camera in raggi di curvatura: kCollisionRadius unita'
+    // della scena, come in R3. Durante la guida il near del render
+    // (curvedNearPlane) non supera un terzo di lui, o toccando una parete la si
+    // vedrebbe tagliata: il max e' solo una guardia.
+    // Prima era almeno kCollisionRadius RAGGI, tre volte il near massimo: col
+    // raggio di curvatura 4 una palla di 0.12 unita', quasi larga quanto il tubo
+    // della scena S3 "T3 from Multi-Twisted Torus" (0.15): toccava due pareti
+    // insieme e gli oggetti in moto la schiacciavano contro di loro (segnalato
+    // dall'utente, 2026-12-21; lo schiacciamento: drivePushOut).
+    return float(std::max(double(CameraDrive::kCollisionRadius) * curvedK(), 3.0 * curvedNearPlane()));
 }
 
 std::vector<DrivePlacedCollider> GLWidget::driveChartColliders(const Space4::Matrix &camera, float reach,

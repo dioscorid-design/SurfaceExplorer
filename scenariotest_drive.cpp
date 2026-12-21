@@ -1817,6 +1817,100 @@ void ScenarioTest::runDriveCollisionScenarios()
         }
     }
 
+    // --- DENTRO IL TUBO DI UNA CROSS SECTION DI S3 (segnalata dall'utente il
+    // 2026-12-21) ---------------------------------------------------------------
+    // T3 from Multi-Twisted Torus nella scena S3 (raggio di curvatura 4) con le
+    // costanti della scena dell'utente (A 0.8, B 0.15, C 0.34, D 5) e scala 0.6:
+    // un tubo ovale ritorto, largo ~0.15 unita', attorno a un cerchio massimo.
+    // La palla della camera era di 0.03 RAGGI (0.12 unita'), quasi larga quanto
+    // il tubo; ora e' di 0.03 unita' (driveCurvedRadius). In 900 passi di virate
+    // contro le pareti la camera resta dove il campo della sezione e' negativo.
+    // (Nella scena dell'utente usciva per la spinta degli oggetti in moto contro
+    // le pareti ammaccate: lo schiacciamento, provato sui fogli piu' sopra.)
+    {
+        const QString t3 = shapePath(QStringLiteral("surfaces/Implicit/Cross Sections/T3 from Multi-Twisted Torus.json"));
+        pressNew();
+        m_discardOnPrompt = true;
+        m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
+        wait(300);
+        m_discardOnPrompt = false;
+        m_mw->addShapeToScene(t3);
+        wait(1500);
+        if (gl->objectCount() != 2 || !gl->sphericalSection(*gl->m_objects[1])) {
+            check(false, QStringLiteral("S3: T3 from Multi-Twisted Torus non entra come sezione della sfera (popup: %1)")
+                             .arg(m_lastPopup.simplified()));
+        } else {
+            m_mw->selectSceneObject(1);
+            setConstantByField(QStringLiteral("B"), QStringLiteral("0.15"));
+            setConstantByField(QStringLiteral("C"), QStringLiteral("0.34"));
+            setConstantByField(QStringLiteral("D"), QStringLiteral("5"));
+            gl->setObjectScale(0.6f);
+            wait(300);
+            SurfaceObject &tube = *gl->m_objects[1];
+            const double A = tube.engine->getValA(), B = tube.engine->getValB();
+            const double C = tube.engine->getValC(), D = tube.engine->getValD();
+            const double sigma = double(tube.scale) * gl->curvedK();
+            const double lambda = std::min(0.5 * sigma, 1.0);
+            // Il campo nel punto del modello: la mappa di kCrossSectionS3, poi
+            // l'equazione della Shape.
+            const auto field = [&](const QVector3D &m) {
+                const double L = double(m.length());
+                const double a = std::sin(0.5 * sigma * L), b = lambda * std::cos(0.5 * sigma * L), n = a * a + b * b;
+                const double k = L > 1e-6 ? 2.0 * a * b / (n * L) : sigma / lambda;
+                const double x = m.x() * k, y = m.y() * k, z = m.z() * k, p = (b * b - a * a) / n;
+                const double ph = std::atan2(y, x);
+                const double s = std::sqrt((std::hypot(x, y) - A) * (std::hypot(x, y) - A) + z * z + p * p);
+                const double w = p * std::cos(D * ph) - z * std::sin(D * ph);
+                return std::sqrt((s - B) * (s - B) + w * w) - C;
+            };
+            const auto modelCam = [&] {
+                QVector3D p;
+                float unit = 1.0f;
+                gl->driveCameraInModel(tube, &p, &unit);
+                return p;
+            };
+            const Curved::Space g = gl->curvedGeometry();
+            m_mw->m_btnDrive->click();
+            const int before = tube.driveProbe ? tube.driveProbe->arrived : 0;
+            // Sull'asse del tubo (l'equatore della sezione, 2 atan(lambda) raggi
+            // dal centro dell'oggetto), guardando lungo l'asse.
+            gl->setDriveCurvedCamera(gl->curvedObjectPlacement(1) * g.translation({ 2.0 * std::atan(lambda), 0.0, 0.0 })
+                                     * g.rotation({ 1.0, 0.0, 0.0 }, M_PI / 2.0));
+            const bool arrived = waitProbe(tube, before);
+            const double start = field(modelCam());
+            quint32 rng = 12345u;
+            int outside = 0, contacts = 0;
+            double worst = -1e9;
+            const int steps = 900;
+            for (int i = 0; i < steps; ++i) {
+                if (i % 30 == 0) {   // una virata nuova ogni mezzo secondo
+                    c.yawLeft = c.yawRight = c.pitchUp = c.pitchDown = c.rollLeft = false;
+                    rng = rng * 1664525u + 1013904223u;
+                    const int pick = int((rng >> 16) % 7u);
+                    if (pick == 0) c.yawLeft = true;
+                    else if (pick == 1) c.yawRight = true;
+                    else if (pick == 2) c.pitchUp = true;
+                    else if (pick == 3) c.pitchDown = true;
+                    else if (pick == 4) c.rollLeft = true;
+                }
+                c.throttleUp = i < 40;
+                drive->advance(dt, true);
+                gl->update();
+                wait(4);   // le letture della sonda arrivano col disegno
+                const double f = field(modelCam());
+                worst = std::max(worst, f);
+                if (f > 0.0) ++outside;
+                if (drive->contact()) ++contacts;
+            }
+            c.yawLeft = c.yawRight = c.pitchUp = c.pitchDown = c.rollLeft = c.throttleUp = false;
+            check(arrived && start < -0.1 && outside == 0 && contacts > 50,
+                  QStringLiteral("S3, dentro il tubo di T3 from Multi-Twisted Torus (scala 0.6, palla di %1 raggi): %2 passi "
+                                 "di virate, %3 a contatto, %4 fuori dal tubo (campo alla partenza %5, massimo %6)")
+                      .arg(double(gl->driveCurvedRadius())).arg(steps).arg(contacts).arg(outside).arg(start).arg(worst));
+            m_mw->stopDrive();
+        }
+    }
+
     // --- MOVING TORUS RIDE (scena H3, segnalata dall'utente il 2026-11-26) ----
     // Il toro si muove su un path; sfera, nodo e perlina hanno lui per
     // riferimento. Con DRIVE si entrava e usciva dal toro.
