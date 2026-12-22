@@ -119,6 +119,8 @@ bool MainWindow::driveAvailable() const
 
 bool MainWindow::driveRunning() const { return m_drive && m_drive->isOn(); }
 
+bool MainWindow::drivePiloted() const { return driveRunning() && !m_drive->replaying(); }
+
 bool MainWindow::driveOwnsCamera() const { return m_drive && m_drive->ownsCamera(); }
 
 bool MainWindow::driveTouchUi() const
@@ -155,11 +157,10 @@ bool MainWindow::driveMovesW() const
 
 void MainWindow::setupDrive()
 {
-    m_drive = new CameraDrive(ui->glWidget, [this] { return m_isRecording; },
+    m_drive = new CameraDrive(ui->glWidget, [this] { return m_isRecording || m_recSetup; },
                               [this] { return driveMovesW(); }, this);
-    // I comandi arrivano alla guida finche' e' accesa, anche durante il REC:
-    // li' il passo e' quello del recorder, senza comandi, e il mouse non deve
-    // tornare a girare la scena dentro il video.
+    // I comandi arrivano alla guida finche' e' accesa, anche durante il REC: li'
+    // il passo e' quello del recorder (advanceSceneBy), e si pilota lo stesso.
     ui->glWidget->setDriveControls(&m_drive->controls(), [this] { return driveRunning(); });
     // Gli urti (tasto C) come li si e' lasciati l'ultima volta; li salva stopDrive.
     m_drive->controls().collisions = QSettings().value(QStringLiteral("drive/collisions"), true).toBool();
@@ -349,7 +350,7 @@ void MainWindow::refreshDriveButton()
     m_btnDrive->setText(on ? QStringLiteral("STOP DRIVE") : QStringLiteral("DRIVE"));
     // Solo in una scena, non in vista 2D (driveAvailable). In volo resta
     // acceso: fermarla si puo' sempre. Non durante il REC (enterRecordingUi):
-    // li' i comandi di volo non si leggono, il REC rifa' il volo registrato.
+    // li' si pilota, ma il moto della camera e' quello dell'avvio.
     m_btnDrive->setEnabled(!m_isRecording && (on || driveAvailable()));
 }
 

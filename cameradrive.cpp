@@ -140,9 +140,9 @@ int CameraDrive::touchButtonAt(const QPointF &pos, const QSizeF &view, int count
     return -1;
 }
 
-CameraDrive::CameraDrive(GLWidget *view, std::function<bool()> recording, std::function<bool()> movesW,
+CameraDrive::CameraDrive(GLWidget *view, std::function<bool()> held, std::function<bool()> movesW,
                          QObject *parent)
-    : QObject(parent), m_view(view), m_recording(std::move(recording)), m_movesW(std::move(movesW))
+    : QObject(parent), m_view(view), m_held(std::move(held)), m_movesW(std::move(movesW))
 {
     m_timer = new QTimer(this);
     m_timer->setInterval(16);
@@ -239,22 +239,23 @@ void CameraDrive::tick()
 {
     // Durante il REC il tempo lo avanza il loop del recorder (advanceSceneBy):
     // qui niente, e l'orologio riparte a ogni tick, cosi' a fine REC il primo
-    // passo dal vivo e' di un tick e non della durata della registrazione.
-    if (m_recording && m_recording()) {
+    // passo dal vivo e' di un tick e non della durata della registrazione. E
+    // sotto i dialoghi del REC, che fermano ogni moto.
+    if (m_held && m_held()) {
         m_clock.restart();
         return;
     }
     // Un tick al massimo di 0.1 s: un'app bloccata un istante non fa un salto.
     const double dt = std::min(double(m_clock.restart()) / 1000.0, 0.1);
-    advance(dt, true);
+    advance(dt);
 }
 
-void CameraDrive::advance(double dt, bool live)
+void CameraDrive::advance(double dt)
 {
     if (m_track.empty() || dt <= 0.0) return;
     adoptExternalMove();
     const float t0 = m_view->sceneTime();
-    if (live && m_controls.any()) {
+    if (m_controls.any()) {
         m_changedSinceLoad = true;
         if (!m_droveSinceStart) {
             m_droveSinceStart = true;
@@ -265,7 +266,7 @@ void CameraDrive::advance(double dt, bool live)
     }
     m_view->advanceSceneTime(float(dt));
     const float t1 = m_view->sceneTime();
-    extendTo(t1, live ? &m_controls : nullptr);
+    extendTo(t1, /*piloted=*/true);
     apply(stateAt(t1));
 }
 
@@ -274,7 +275,7 @@ void CameraDrive::seekTo(float target)
     if (m_track.empty()) return;
     target = std::max(0.0f, target);
     adoptExternalMove();
-    extendTo(target, nullptr);
+    extendTo(target, /*piloted=*/false);
     m_view->setSceneTime(target);
     apply(stateAt(target));
 }
@@ -282,7 +283,7 @@ void CameraDrive::seekTo(float target)
 void CameraDrive::applyAt(float t)
 {
     if (m_track.empty()) return;
-    extendTo(t, nullptr);
+    extendTo(t, /*piloted=*/false);
     apply(stateAt(t));
 }
 
@@ -346,7 +347,7 @@ void CameraDrive::appendStep(const DriveControls &c)
     const float boost = (c.boost || c.padBoost) ? kBoost : 1.0f;
     const bool brake = c.brake || c.padBrake;
     // La scala delle velocita': cambiandola, la crociera la segue (un -
-    // rallenta subito). Senza comandi (REC, cursore) resta quella del volo.
+    // rallenta subito). Senza comandi (cursore) resta quella del volo.
     const float scale = &c == &m_controls ? c.speedScale : m_appliedScale;
     if (scale != m_appliedScale) {
         s.cruise *= scale / m_appliedScale;
@@ -450,13 +451,13 @@ void CameraDrive::appendStep(const DriveControls &c)
     m_track.push_back(s);
 }
 
-void CameraDrive::extendTo(float t, const DriveControls *live)
+void CameraDrive::extendTo(float t, bool piloted)
 {
     static const DriveControls none;
     while (m_track.back().t < t - 1e-6f) {
-        appendStep(live ? *live : none);
+        appendStep(piloted ? m_controls : none);
         // La rotella e il doppio tocco si consumano al primo passo.
-        if (live) {
+        if (piloted) {
             m_controls.wheelSteps = 0.0f;
             m_controls.brakeTap = false;
         }

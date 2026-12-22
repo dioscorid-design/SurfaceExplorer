@@ -15,6 +15,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QThread>
 #include <QDir>
 #include <QProcess>
 #include <QSharedPointer>
@@ -656,9 +658,13 @@ void VideoRecorder::toggleRecord()
     if (wasPath3D) m_mainWindow->m_paths->stop(CameraPaths::Path3D);
     m_mainWindow->ui->glWidget->stopAllTimers();
     m_mainWindow->ui->glWidget->pauseMotion();
+    // Anche la guida libera: sotto i dialoghi i comandi non le arrivano, e
+    // andava avanti da sola per inerzia.
+    m_mainWindow->m_recSetup = true;
 
     // Helper per ripristinare lo stato
     auto restoreState = [this, wasAnimating, wasPath4D, wasPath3D, wasTimeAnimating, wasGeoAnimating, geoAnimTimer, startGeoTime]() {
+        m_mainWindow->m_recSetup = false;
         if (wasAnimating) m_mainWindow->ui->glWidget->resumeMotion();
         // Gli altri oggetti col GO acceso: stopAllTimers li aveva fermati.
         m_mainWindow->ui->glWidget->resumeObjectRotations();
@@ -830,6 +836,7 @@ void VideoRecorder::toggleRecord()
     // 3. PREPARAZIONE REGISTRAZIONE
     // ==============================================================
     m_mainWindow->m_isRecording = true;
+    m_mainWindow->m_recSetup = false;
     // Il flusso del selezionato: da qui lo stato e' m_recGeoFlowRunning, timer spento.
     m_mainWindow->setSelectedGeoFlowRunning(wasGeoAnimating);
     // Durante il REC il mouse non modella la traiettoria dei path: RESET spento.
@@ -918,6 +925,9 @@ void VideoRecorder::toggleRecord()
     // a moti gia' ripartiti: il master li legge, e prima li trovava fermi per i
     // dialoghi (diceva START con tutto in moto).
     m_mainWindow->enterRecordingUi(true);
+    // La guida libera si pilota anche nel REC: i tasti alla vista (dove il clic
+    // su REC prende il fuoco, i dialoghi lo restituiscono al tasto).
+    if (m_mainWindow->driveRunning()) m_mainWindow->ui->glWidget->setFocus(Qt::OtherFocusReason);
 
     // Feedback visivo
     m_mainWindow->m_btnRec->setText("STOP");
@@ -1140,11 +1150,26 @@ void VideoRecorder::toggleRecord()
     // ==============================================================
     // 4. CICLO RENDERING
     // ==============================================================
+    QElapsedTimer pilotClock;   // dall'inizio dell'ultimo fotogramma
+    pilotClock.start();
     for (int i = 0; i < totalFrames; i++) {
 
-        if (i % 5 == 0) {
+        if (m_mainWindow->drivePiloted()) {
+            // CHI GUIDA LA CAMERA (DRIVE, fuori da un volo gia' registrato): i
+            // comandi si leggono a ogni fotogramma, e il video non corre piu'
+            // del tempo vero -- con una scena leggera un tasto tenuto un secondo
+            // ne varrebbe piu' di uno. Se la scena e' pesante il REC va piu'
+            // piano del tempo vero, come sempre.
+            const qint64 frameNs = qint64(1e9 / double(fps));
+            QApplication::processEvents();
+            while (pilotClock.nsecsElapsed() < frameNs && !m_mainWindow->m_stopRecordingRequested) {
+                QThread::usleep(500);
+                QApplication::processEvents();
+            }
+        } else if (i % 5 == 0) {
             QApplication::processEvents();
         }
+        pilotClock.restart();
 
         if (m_mainWindow->m_stopRecordingRequested) {
             break;

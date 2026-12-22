@@ -2412,6 +2412,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("drive-rec")) {
+        runDriveRecordingScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("scene-stopped")) {
         runSceneStoppedScenarios();
         finish();

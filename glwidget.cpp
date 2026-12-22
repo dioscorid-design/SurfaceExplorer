@@ -2957,7 +2957,8 @@ void GLWidget::setGamepad(Gamepad *pad)
 
 void GLWidget::applyGamepadStep(float dt)
 {
-    if (!m_gamepad || !m_inputHandler || m_isRecording || QApplication::activeModalWidget()) return;
+    // Durante il REC il pad non gira la vista, ma la guida libera si pilota.
+    if (!m_gamepad || !m_inputHandler || (m_isRecording && !driveActive()) || QApplication::activeModalWidget()) return;
     // Come il tocco: il passo che ha mosso la vista lo dice subito (scena da salvare).
     if (m_inputHandler->handleGamepad(m_gamepad->state(), dt)) emit userMovedView();
 }

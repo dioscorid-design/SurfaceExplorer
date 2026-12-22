@@ -12,12 +12,14 @@
 // del recorder (MainWindow::advanceSceneBy) e il cursore passano tutti da
 // advance/seekTo: e' il contratto del recorder, "il frame i mostra cio' che
 // mostrerebbe lo schermo al tempo equivalente".
-//   - Oltre la fine della traccia il veicolo prosegue con la sua fisica: dal
-//     vivo coi comandi tenuti, nel REC e nel cursore senza comandi (cio' che
-//     farebbe lo schermo senza toccare nulla). Ogni passo si aggiunge.
+//   - Oltre la fine della traccia il veicolo prosegue con la sua fisica, coi
+//     comandi in uso: dal vivo e nel REC, che si pilota come lo schermo
+//     (segnalato dall'utente, 2026-12-22: prima il REC andava avanti per
+//     inerzia e i comandi si perdevano). Il cursore no, prosegue senza
+//     comandi. Ogni passo si aggiunge.
 //   - Dentro la traccia (dopo un RESET, che riporta T a 0, o col cursore) la
-//     camera rifa' il volo; un comando toccato dal vivo ne prende il posto: la
-//     traccia si tronca a T e da li' si riscrive.
+//     camera rifa' il volo; un comando toccato, dal vivo o nel REC, ne prende
+//     il posto: la traccia si tronca a T e da li' si riscrive.
 //   - Una camera spostata da altri (RESET View, cambio di inquadratura) e'
 //     un taglio: due campioni allo stesso T.
 //
@@ -49,8 +51,8 @@ class QTimer;
 struct GamepadState;
 
 // I COMANDI IN USO: li scrive InputHandler (tasti premuti, trascinamenti,
-// rotella), li legge il passo della guida. Dal vivo soltanto: il REC e il
-// cursore guidano senza comandi.
+// rotella), li legge il passo della guida, dal vivo e nel REC
+// (CameraDrive::advance). Il cursore T guida senza comandi.
 struct DriveControls {
     // Tastiera
     bool throttleUp = false, throttleDown = false;   // W / S: la velocita' di crociera
@@ -129,8 +131,8 @@ struct DriveControls {
     }
     // GLI URTI: la camera non attraversa le superfici, ci scivola sopra
     // (drivecollision.h). Come la scala, non e' un tasto tenuto: resta quando i
-    // comandi si rilasciano, e vale anche nei passi senza comandi (REC e
-    // cursore oltre la fine del volo). MainWindow lo ricorda fra le sessioni.
+    // comandi si rilasciano, e vale anche nei passi senza comandi (il cursore
+    // oltre la fine del volo). MainWindow lo ricorda fra le sessioni.
     bool collisions = true;
     // Accesi o spenti: il tasto C, il quadrato del pad (scelta dell'utente,
     // 2026-11-27), il tastino in cima alla colonna a tocco.
@@ -204,10 +206,10 @@ public:
         float wSpeed = 0.0f;            // verso W, unita' al secondo
     };
 
-    // `recording`: vero durante il REC (il tick dal vivo e' un no-op: il tempo
-    // lo avanza il loop del recorder). `movesW`: il 4D si puo' attraversare
-    // (le stesse condizioni dei tasti P+/P- del dock 4D).
-    CameraDrive(GLWidget *view, std::function<bool()> recording, std::function<bool()> movesW,
+    // `held`: vero durante il REC (il tick dal vivo e' un no-op: il tempo lo
+    // avanza il loop del recorder) e sotto i suoi dialoghi. `movesW`: il 4D si
+    // puo' attraversare (le stesse condizioni dei tasti P+/P- del dock 4D).
+    CameraDrive(GLWidget *view, std::function<bool()> held, std::function<bool()> movesW,
                 QObject *parent = nullptr);
 
     DriveControls &controls() { return m_controls; }
@@ -224,8 +226,8 @@ public:
     void release();
 
     // IL PASSO: T avanza di dt, la traccia si allunga fino a li' e la camera
-    // va al nuovo T. `live`: dal tick, coi comandi; falso dal loop del REC.
-    void advance(double dt, bool live);
+    // va al nuovo T, coi comandi in uso. Lo stesso dal tick e dal loop del REC.
+    void advance(double dt);
     // Il cursore T: la camera al tempo target, la traccia allungata senza
     // comandi se serve.
     void seekTo(float target);
@@ -298,8 +300,8 @@ private:
     void deriveVelocities();
     // Un passo di fisica dall'ultimo campione, coi comandi dati.
     void appendStep(const DriveControls &c);
-    // Allunga la traccia fino a t (senza comandi oltre i primi).
-    void extendTo(float t, const DriveControls *live);
+    // Allunga la traccia fino a t: `piloted` coi comandi in uso, se no senza.
+    void extendTo(float t, bool piloted);
     // Tronca la traccia a t (il campione a t interpolato, se manca).
     void truncateAt(float t) { truncate(m_track, t); }
     void truncate(std::vector<State> &track, float t) const;
@@ -319,7 +321,7 @@ private:
     Curved::Space trackGeometry() const;
 
     GLWidget *m_view;
-    std::function<bool()> m_recording;
+    std::function<bool()> m_held;
     std::function<bool()> m_movesW;
     QTimer *m_timer = nullptr;
     QElapsedTimer m_clock;

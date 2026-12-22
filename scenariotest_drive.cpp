@@ -80,7 +80,7 @@ void ScenarioTest::runDriveScenarios()
     DriveControls &c = drive->controls();
     const float dt = 1.0f / 60.0f;
     // I passi dal vivo, a mano e senza attese: i tick del timer restano fuori.
-    auto fly = [&](int frames) { for (int i = 0; i < frames; ++i) drive->advance(dt, true); };
+    auto fly = [&](int frames) { for (int i = 0; i < frames; ++i) drive->advance(dt); };
     auto camPos = [&]() { return gl->cameraPlacement().column(3).toVector3D(); };
     auto camFront = [&]() { return -gl->cameraPlacement().column(2).toVector3D().normalized(); };
     auto camUp = [&]() { return gl->cameraPlacement().column(1).toVector3D().normalized(); };
@@ -170,7 +170,7 @@ void ScenarioTest::runDriveScenarios()
     std::vector<QVector3D> liveFront;
     auto flyRecording = [&](int frames) {
         for (int i = 0; i < frames; ++i) {
-            drive->advance(dt, true);
+            drive->advance(dt);
             livePos.push_back(camPos());
             liveFront.push_back(camFront());
         }
@@ -213,7 +213,7 @@ void ScenarioTest::runDriveScenarios()
     float minFront = 1.0f, minUp = 1.0f;
     c.pitchUp = true;
     for (int i = 0; i < 480; ++i) {
-        drive->advance(dt, true);
+        drive->advance(dt);
         livePos.push_back(camPos());
         liveFront.push_back(camFront());
         minFront = std::min(minFront, QVector3D::dotProduct(camFront(), f0));
@@ -634,7 +634,7 @@ void ScenarioTest::runDriveScenarios()
             S3::Matrix cMid = c0;
             c.throttleUp = c.boost = true;
             for (int i = 0; i < 900; ++i) {
-                drive->advance(dt, true);
+                drive->advance(dt);
                 const S3::Matrix &cam = gl->curvedCamera();
                 const S3::Matrix rel = S3::inverse(c0) * cam;
                 for (int a = 0; a < 4; ++a)
@@ -699,6 +699,7 @@ void ScenarioTest::runDriveScenarios()
     runDriveFlightFileScenarios();
     runDriveTouchScenarios();
     runDrivePadScenarios();
+    runDriveRecordingScenarios();
     runDriveControlsWindowScenarios();
     runDriveCollisionScenarios();
 }
@@ -988,7 +989,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     float speedBefore = 0.0f;
     for (int i = 0, pressed = 0; i < 360 && pressed < kPressSteps; ++i) {
         if (pressed == 0) speedBefore = drive->m_track.back().speed;
-        drive->advance(dt, true);
+        drive->advance(dt);
         minR = std::min(minR, camPos().length());
         if (drive->contact()) ++pressed;
     }
@@ -1018,7 +1019,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     for (int i = 0; i < 120 && camPos().length() < 1.0f + r + 0.05f; ++i) {
         const QVector3D before = camPos();
         const float sinOff = QVector3D::crossProduct(camFront(), before.normalized()).length();
-        drive->advance(dt, true);
+        drive->advance(dt);
         minR = std::min(minR, camPos().length());
         const float stepWay = (camPos() - before).length();
         if (drive->contact() && stepWay > 1e-4f) ++slidSteps;
@@ -1043,7 +1044,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     c.boost = false;
     c.throttleUp = false;
     c.brake = true;
-    for (int i = 0; i < 60; ++i) drive->advance(dt, true);
+    for (int i = 0; i < 60; ++i) drive->advance(dt);
     c.brake = false;
     // Di nuovo dove si era fermata, verso il centro: scivolando se n'e'
     // staccata, e frenando si e' allontanata.
@@ -1059,7 +1060,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     c.throttleUp = true;
     float insideR = camPos().length();
     for (int i = 0; i < 120; ++i) {
-        drive->advance(dt, true);
+        drive->advance(dt);
         insideR = std::min(insideR, camPos().length());
     }
     const bool hudOff = m_mw->m_driveHud && m_mw->m_driveHud->text().contains(QLatin1String("collisions off"));
@@ -1068,7 +1069,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     const bool on = c.collisions;
     float maxInside = 0.0f;
     for (int i = 0; i < 240; ++i) {
-        drive->advance(dt, true);
+        drive->advance(dt);
         maxInside = std::max(maxInside, camPos().length());
     }
     c.throttleUp = false;
@@ -1101,7 +1102,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         c.boost = true;
         float throughR = camPos().length();
         for (int i = 0; i < 360; ++i) {
-            drive->advance(dt, true);
+            drive->advance(dt);
             throughR = std::min(throughR, camPos().length());
         }
         c.throttleUp = false;
@@ -1151,7 +1152,7 @@ void ScenarioTest::runDriveCollisionScenarios()
                 wait(10);
             }
             followed = followed && (fast.model.column(3).toVector3D() - at).length() <= 1e-4f;
-            drive->advance(dt, true);
+            drive->advance(dt);
             worst = std::min(worst, (drive->m_track.back().pos - fast.model.column(3).toVector3D()).length());
         }
         const float pushedBy = (drive->m_track.back().pos - cam0).length();
@@ -1177,9 +1178,9 @@ void ScenarioTest::runDriveCollisionScenarios()
         const QVector3D node = first ? torus.driveProbe->collider.parts.front().points[k] : QVector3D();
         const bool movesW = m_mw->driveMovesW();
         c.wPlus = true;
-        for (int i = 0; i < 60; ++i) drive->advance(dt, true);
+        for (int i = 0; i < 60; ++i) drive->advance(dt);
         c.wPlus = false;
-        for (int i = 0; i < 30; ++i) drive->advance(dt, true);
+        for (int i = 0; i < 30; ++i) drive->advance(dt);
         const bool again = waitProbe(torus, afterFirst);
         const float moved = again ? (torus.driveProbe->collider.parts.front().points[k] - node).length() : 0.0f;
         check(first && movesW && again && moved > 1e-3f,
@@ -1203,7 +1204,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         const QVector3D up = std::abs(d.y()) < 0.9f ? QVector3D(0.0f, 1.0f, 0.0f) : QVector3D(1.0f, 0.0f, 0.0f);
         c.releaseAll();
         c.brake = true;
-        for (int i = 0; i < 60; ++i) drive->advance(dt, true);
+        for (int i = 0; i < 60; ++i) drive->advance(dt);
         c.brake = false;
         QMatrix4x4 m;
         m.translate(target - d * 0.8f);
@@ -1212,7 +1213,7 @@ void ScenarioTest::runDriveCollisionScenarios()
         a.aimed = QVector3D::dotProduct(camFront(), d) > 0.999f;
         c.throttleUp = c.boost = true;
         for (int i = 0, pressed = 0; i < 240 && pressed < kPressSteps; ++i) {
-            drive->advance(dt, true);
+            drive->advance(dt);
             a.minDist = std::min(a.minDist, gl->driveSurfaceDistance(camPos()));
             if (drive->contact()) ++pressed;
         }
@@ -1353,7 +1354,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     // Il cubo della griglia segue la camera a ogni disegno: qui un frame per passo, come dal vivo.
     auto flyRendered = [&](int steps, const std::function<void()> &each) {
         for (int i = 0; i < steps; ++i) {
-            drive->advance(dt, true);
+            drive->advance(dt);
             each();
             gl->update();
             wait(17);
@@ -1362,7 +1363,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     // Lo stesso contro una parete: si ferma dopo kPressSteps passi a contatto.
     auto pressRendered = [&](int steps, const std::function<void()> &each) {
         for (int i = 0, pressed = 0; i < steps && pressed < kPressSteps; ++i) {
-            drive->advance(dt, true);
+            drive->advance(dt);
             each();
             gl->update();
             wait(17);
@@ -1597,9 +1598,9 @@ void ScenarioTest::runDriveCollisionScenarios()
         const int afterFirst = first ? duo.driveProbe->arrived : 0;
         const bool movesW = m_mw->driveMovesW();
         c.wPlus = true;
-        for (int i = 0; i < 60; ++i) drive->advance(dt, true);
+        for (int i = 0; i < 60; ++i) drive->advance(dt);
         c.wPlus = false;
-        for (int i = 0; i < 30; ++i) drive->advance(dt, true);
+        for (int i = 0; i < 30; ++i) drive->advance(dt);
         const bool again = waitProbe(duo, afterFirst);
         float changed = 0.0f;
         if (again && duo.driveProbe->collider.field.values.size() == values0.size()
@@ -1808,7 +1809,7 @@ void ScenarioTest::runDriveCollisionScenarios()
             while (length < 2.0 * M_PI + 0.05 && steps < 6000) {
                 QElapsedTimer clock;
                 clock.start();
-                drive->advance(dt, true);
+                drive->advance(dt);
                 busy += clock.nsecsElapsed();
                 ++steps;
                 const S3::Vec4 q = gl->curvedCamera() * S3::origin();
@@ -1919,7 +1920,7 @@ void ScenarioTest::runDriveCollisionScenarios()
                     else if (pick == 4) c.rollLeft = true;
                 }
                 c.throttleUp = i < 40;
-                drive->advance(dt, true);
+                drive->advance(dt);
                 gl->update();
                 wait(4);   // le letture della sonda arrivano col disegno
                 const double f = field(modelCam());
@@ -1961,7 +1962,7 @@ void ScenarioTest::runDriveCollisionScenarios()
                 gl->advanceClocksBy(dt);
                 if (gl->anyObjectRotating()) gl->advanceRotationsBy(dt);
                 m_mw->advanceGeodesicObjectsBy(dt);
-                drive->advance(dt, true);
+                drive->advance(dt);
                 each();
                 gl->update();
                 wait(17);
@@ -2076,7 +2077,7 @@ void ScenarioTest::runDriveCollisionScenarios()
     c.boost = true;
     float sceneMin = (camPos() - center).length();
     for (int i = 0, pressed = 0; i < 360 && pressed < kPressSteps; ++i) {
-        drive->advance(dt, true);
+        drive->advance(dt);
         sceneMin = std::min(sceneMin, (camPos() - center).length());
         if (drive->contact()) ++pressed;
     }
@@ -2244,7 +2245,7 @@ void ScenarioTest::runDriveTouchScenarios()
     CameraDrive *drive = m_mw->m_drive;
     DriveControls &c = drive->controls();
     const float dt = 1.0f / 60.0f;
-    auto fly = [&](int frames) { for (int i = 0; i < frames; ++i) drive->advance(dt, true); };
+    auto fly = [&](int frames) { for (int i = 0; i < frames; ++i) drive->advance(dt); };
     auto camPos = [&]() { return gl->cameraPlacement().column(3).toVector3D(); };
     auto camUp = [&]() { return gl->cameraPlacement().column(1).toVector3D().normalized(); };
     struct Finger { int id; QEventPoint::State state; QPointF at; };
@@ -2510,7 +2511,7 @@ void ScenarioTest::runDriveFlightFileScenarios()
     std::vector<Shot> shots;
     auto flyShooting = [&](int frames) {
         for (int i = 0; i < frames; ++i) {
-            drive->advance(dt, true);
+            drive->advance(dt);
             if (i % 20 == 19) shots.push_back({ gl->sceneTime(), camPos(), camFront(), gl->curvedCamera() });
         }
     };
@@ -2790,7 +2791,7 @@ void ScenarioTest::runDrivePadScenarios()
     auto restorePad = qScopeGuard([pad] { pad->setTestState(std::nullopt); });
     DriveControls &c = drive->controls();
     const float dt = 1.0f / 60.0f;
-    auto fly = [&](int frames) { for (int i = 0; i < frames; ++i) drive->advance(dt, true); };
+    auto fly = [&](int frames) { for (int i = 0; i < frames; ++i) drive->advance(dt); };
     auto camPos = [&]() { return gl->cameraPlacement().column(3).toVector3D(); };
     auto camRight = [&]() { return gl->cameraPlacement().column(0).toVector3D().normalized(); };
     auto camUp = [&]() { return gl->cameraPlacement().column(1).toVector3D().normalized(); };
@@ -2812,7 +2813,7 @@ void ScenarioTest::runDrivePadScenarios()
         pad->setTestState(s);
         for (int i = 0; i < frames; ++i) {
             pad->step(dt);
-            drive->advance(dt, true);
+            drive->advance(dt);
         }
         pad->setTestState(rest);
         pad->step(dt);
@@ -3090,6 +3091,139 @@ void ScenarioTest::runDrivePadScenarios()
                   .arg(double(w0)).arg(double(w1)).arg(double(p0)).arg(double(p1)).arg(freed ? 1 : 0)
                   .arg(selectable ? 1 : 0));
     }
+}
+
+// UN REC VERO PILOTANDO (segnalato dall'utente, 2026-12-22): durante la
+// registrazione tasti, mouse, tocco e pad si perdevano e la camera proseguiva
+// per inerzia. Un video vero di tre secondi con la guida accesa e in crociera,
+// i gesti a mano a mano che T avanza; poi un secondo video sopra il volo
+// registrato, senza toccare nulla: lo rifa' com'era. Da sola: drive-rec.
+void ScenarioTest::runDriveRecordingScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    CameraDrive *drive = m_mw->m_drive;
+    Gamepad *pad = m_mw->m_gamepad;
+    DriveControls &c = drive->controls();
+    m_lines.append(QStringLiteral("-- un REC vero pilotando --"));
+    if (!pad) {
+        check(false, QStringLiteral("il pad esiste (MainWindow::setupGamepad)"));
+        return;
+    }
+    auto restorePad = qScopeGuard([pad] { pad->setTestState(std::nullopt); });
+    if (!buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
+    GamepadState rest;
+    rest.connected = true;
+    rest.name = QStringLiteral("Test pad");
+    pad->setTestState(rest);
+    auto sendKey = [&](QEvent::Type type, int key) {
+        QKeyEvent e(type, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(gl, &e);
+    };
+    auto mouse = [&](QEvent::Type type, const QPointF &at, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent e(type, at, gl->mapToGlobal(at), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(gl, &e);
+    };
+    auto touch = [&](QEvent::Type type, QEventPoint::State state, const QPointF &at) {
+        QEventPoint pt(1, state, at, gl->mapToGlobal(at));
+        QMutableEventPoint::setPosition(pt, at);
+        QTouchEvent e(type, nullptr, Qt::NoModifier, { pt });
+        QCoreApplication::sendEvent(gl, &e);
+    };
+    const QPointF mid(gl->width() / 2.0, gl->height() / 2.0), left(gl->width() * 0.25, gl->height() * 0.6);
+
+    m_mw->m_btnDrive->click();
+    // In crociera, all'indietro (davanti c'e' il toro): l'inerzia di prima del REC.
+    c.throttleDown = true;
+    for (int i = 0; i < 30; ++i) drive->advance(1.0 / 60.0);
+    c.throttleDown = false;
+    const float cruise0 = drive->current().cruise;
+    const bool collisions0 = c.collisions;
+
+    float tBegin = -1.0f, cruiseKey = 0.0f, yaw = 0.0f, lift = 0.0f, pitch = 0.0f;
+    bool focus = false, padToggled = false;
+    int stage = 0;
+    QElapsedTimer wall;
+    qint64 wallMs = 0;
+    // Il T dell'avvio: la guida va dal vivo fino al clic su REC.
+    const float t0 = gl->sceneTime();
+    const bool recorded = recordRealVideo(3, 30, QStringLiteral("rec-drive.mp4"), [&]() {
+        const float t = gl->sceneTime();
+        if (tBegin < 0.0f) {
+            tBegin = t;
+            wall.start();
+        }
+        wallMs = wall.elapsed();
+        const float s = t - tBegin;
+        if (stage == 0 && s > 0.1f) {
+            focus = m_mw->focusWidget() == gl;
+            sendKey(QEvent::KeyPress, Qt::Key_S);
+            ++stage;
+        } else if (stage == 1 && s > 0.6f) {
+            sendKey(QEvent::KeyRelease, Qt::Key_S);
+            cruiseKey = drive->current().cruise;
+            mouse(QEvent::MouseButtonPress, mid, Qt::LeftButton, Qt::LeftButton);
+            mouse(QEvent::MouseMove, mid + QPointF(150.0, 0.0), Qt::NoButton, Qt::LeftButton);
+            ++stage;
+        } else if (stage == 2 && s > 1.1f) {
+            yaw = drive->current().turn.y();
+            mouse(QEvent::MouseButtonRelease, mid + QPointF(150.0, 0.0), Qt::LeftButton, Qt::NoButton);
+            touch(QEvent::TouchBegin, QEventPoint::Pressed, left);
+            touch(QEvent::TouchUpdate, QEventPoint::Updated, left + QPointF(0.0, -60.0));
+            ++stage;
+        } else if (stage == 3 && s > 1.6f) {
+            lift = drive->current().lift;
+            touch(QEvent::TouchEnd, QEventPoint::Released, left + QPointF(0.0, -60.0));
+            GamepadState p = rest;
+            p.rightStick = QPointF(0.0, 1.0);
+            p.buttons = 1u << int(GamepadButton::Square);
+            pad->setTestState(p);
+            pad->step(1.0f / 60.0f);
+            padToggled = c.collisions != collisions0;
+            ++stage;
+        } else if (stage == 4 && s > 2.1f) {
+            pitch = drive->current().turn.x();
+            pad->setTestState(rest);
+            pad->step(1.0f / 60.0f);
+            ++stage;
+        }
+    }, 0, 1);
+    c.collisions = collisions0;
+    check(recorded && std::abs(tBegin - t0) < 0.1f && focus,
+          QStringLiteral("REC con la guida accesa (rec-drive.mp4, %1): sotto i dialoghi la camera non va avanti da sola "
+                         "(T %2 al clic, %3 al primo fotogramma), i tasti vanno alla vista (%4)")
+              .arg(recorded).arg(double(t0)).arg(double(tBegin)).arg(focus));
+    check(stage == 5 && cruiseKey < cruise0 - 0.1f && yaw < -0.1f && lift > 0.05f && pitch > 0.1f && padToggled,
+          QStringLiteral("durante il REC si pilota: S tenuto, crociera %1 -> %2; mouse, virata %3; tocco, salita %4; "
+                         "pad, beccheggio %5 e \u25a1 per gli urti (%6)")
+              .arg(double(cruise0)).arg(double(cruiseKey)).arg(double(yaw)).arg(double(lift)).arg(double(pitch))
+              .arg(padToggled));
+    check(wallMs > 2700,
+          QStringLiteral("pilotando il REC non corre piu' del tempo vero: tre secondi di video in %1 ms").arg(wallMs));
+
+    // IL VOLO GIA' REGISTRATO: da T = tBegin, niente comandi, le stesse pose; e
+    // nessun freno all'esportazione finche' lo rifa'.
+    m_mw->m_btnDrive->click();
+    const std::vector<CameraDrive::State> flight = drive->track();
+    m_mw->seekSceneTime(tBegin);
+    m_mw->m_btnDrive->click();
+    float err = 0.0f;
+    int seen = 0;
+    const bool replayed = recordRealVideo(1, 30, QStringLiteral("rec-drive-replay.mp4"), [&]() {
+        const float t = gl->sceneTime();
+        for (size_t i = 1; i < flight.size(); ++i) {
+            if (flight[i].t < t) continue;
+            const float span = flight[i].t - flight[i - 1].t;
+            const float f = span > 0.0f ? (t - flight[i - 1].t) / span : 1.0f;
+            const QVector3D want = flight[i - 1].pos + (flight[i].pos - flight[i - 1].pos) * f;
+            err = std::max(err, (gl->cameraPlacement().column(3).toVector3D() - want).length());
+            ++seen;
+            break;
+        }
+    }, 0, 1);
+    check(replayed && seen > 3 && err < 1e-3f && drive->trackEnd() >= flight.back().t - 1e-3f,
+          QStringLiteral("REC sopra il volo registrato, senza comandi: lo rifa' com'era (%1 letture, scarto massimo %2)")
+              .arg(seen).arg(double(err)));
+    pressNew();
 }
 
 // CIO' CHE ERA FERMO AL SAVE DI UNA SCENA resta fermo al load (segnalato

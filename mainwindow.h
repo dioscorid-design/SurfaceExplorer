@@ -1226,6 +1226,8 @@ private:
     // Si puo' accendere: solo in una scena (3D, 4D, H3, S3), non in vista 2D.
     bool driveAvailable() const;
     bool driveRunning() const;
+    // Accesa, e non sta rifacendo un volo registrato: la camera la porta chi guida.
+    bool drivePiloted() const;
     bool driveOwnsCamera() const;
     void setupDrive();
     void onDriveClicked();
@@ -1756,6 +1758,9 @@ private:
     VideoRecorder *m_videoRecorder;
 
     bool m_isRecording = false;
+    // I dialoghi del REC (VideoRecorder::toggleRecord, prima di m_isRecording):
+    // la guida libera sta ferma, come gli altri moti.
+    bool m_recSetup = false;
     bool m_stopRecordingRequested = false;
     bool m_isProcessingVideo = false;
     QString m_recFolder;

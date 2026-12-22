@@ -409,6 +409,7 @@ private:
     void runDriveFlightFileScenarios();
     void runDriveTouchScenarios();
     void runDrivePadScenarios();
+    void runDriveRecordingScenarios();        // un REC vero pilotando (anche da soli: drive-rec)
     void runDriveControlsWindowScenarios();   // le finestre Help con la guida libera
     void runDriveCollisionScenarios();        // gli urti con le superfici (anche da soli: drive-collision)
     void runDriveCollisionAuditScenarios();   // la sonda degli urti su tutta la libreria (drive-collision-audit)

@@ -356,8 +356,8 @@ void MainWindow::advanceSceneBy(double dt, bool selectedGeoFlow)
         break;   // uno solo: i due path sono esclusivi
     }
     // La guida libera, esclusiva coi path: lo stesso passo del tick dal vivo
-    // (CameraDrive::advance), senza comandi.
-    if (driveRunning()) m_drive->advance(dt, /*live=*/false);
+    // (CameraDrive::advance), coi comandi in uso.
+    if (driveRunning()) m_drive->advance(dt);
     // Rotazioni: lo stesso predicato del tick live (rotationTimer in corsa e
     // almeno un GO acceso) e la stessa cinematica (advanceRotationsBy, ogni
     // oggetto col suo GO). FUORI dalla catena dei path: in una scena gli

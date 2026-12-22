@@ -503,8 +503,10 @@ void MainWindow::setupGamepad()
 void MainWindow::onGamepadButton(GamepadButton button)
 {
     // Come il pad sulla vista (GLWidget::applyGamepadStep): non durante il
-    // REC, ne' sotto una finestra modale, dove il mouse non arriva.
-    if (!m_uiReady || m_isRecording || QApplication::activeModalWidget()) return;
+    // REC (tranne i pulsanti della guida libera, che li' si pilota), ne' sotto
+    // una finestra modale, dove il mouse non arriva.
+    if (!m_uiReady || QApplication::activeModalWidget()) return;
+    if (m_isRecording && !driveRunning()) return;
     if (handleDrivePadButton(button)) return;   // prima la guida libera
     GLWidget *gl = ui->glWidget;
     // I tasti sullo schermo col loro clic: le stesse condizioni (spenti, il
