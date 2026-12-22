@@ -272,6 +272,7 @@ private:
     void recordingGeoFlowCheck();       // il flusso geodetico animato e il master durante un REC vero
     void recordingGeometryClockCheck(); // l'orologio della geometria a fine REC dopo uno STOP
     void recordingRealCheck();   // un REC vero: il master e i tasti durante
+    void recordingSoundStartCheck();   // un REC lungo col suono parte subito (anche da solo: rec-sound-start)
     // Lo scatto di un'immagine a risoluzione libera (ImageCapture): dimensioni dal
     // rapporto, riquadro guida, e che il riquadro dica la verita'. Da sola:
     // --scenario-only image-capture.

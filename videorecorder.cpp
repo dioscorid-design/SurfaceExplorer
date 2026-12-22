@@ -875,23 +875,13 @@ void VideoRecorder::toggleRecord()
     QString timeStamp = QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
     m_mainWindow->m_recFolder = targetPath + "/Temp_Render_" + timeStamp;
 #if defined(Q_OS_MACOS)
-    // macOS: la cartella la creiamo SOLO se serve davvero (colonna sonora
-    // procedurale). I frame non passano piu' dal disco — vanno dal QImage
-    // direttamente nell'encoder — quindi su clip muta resterebbe una cartella
-    // vuota per tutto l'export. La crea, quando serve, ensureRecFolder().
+    // macOS: niente cartella. Ne' i frame ne' la colonna sonora passano dal
+    // disco: vanno direttamente nell'encoder.
 #else
     if (!QDir(m_mainWindow->m_recFolder).exists()) {
         QDir().mkpath(m_mainWindow->m_recFolder);
     }
 #endif
-
-    // Crea la cartella temporanea al primo uso reale. Su macOS l'unico uso e' la
-    // colonna sonora; altrove la cartella e' gia' stata creata qui sopra e questa
-    // e' una no-op difensiva.
-    auto ensureRecFolder = [this]() {
-        if (!QDir(m_mainWindow->m_recFolder).exists())
-            QDir().mkpath(m_mainWindow->m_recFolder);
-    };
 
     // Il loop avanza direttamente lo stato VERO (i tempi dei path in
     // CameraPaths, omega/phi/psi), con la stessa semantica del tick live
@@ -967,59 +957,27 @@ void VideoRecorder::toggleRecord()
     bool nativeMacStarted = false;   // begin() riuscito: da chiudere a fine loop
     int nativeW = 0, nativeH = 0;    // fissate al primo frame, come per la pipe
 
-    // --- COLONNA SONORA PRODOTTA PRIMA DEL LOOP (obbligatorio, non un'ottimizzazione) ---
+    // --- COLONNA SONORA, A PEZZI INSIEME AI FOTOGRAMMI ---
     // AVAssetWriter bilancia l'interleaving fra TUTTI gli input dichiarati: una
     // traccia audio dichiarata e lasciata vuota blocca readyForMoreMediaData del
-    // VIDEO al primo frame, e l'export va in deadlock. L'audio quindi deve poter
-    // entrare INSIEME ai frame, il che vuol dire averlo pronto prima di begin().
-    // Si puo' fare: il bouncing offline dipende solo dalla durata, non dai frame.
+    // VIDEO al primo frame, e l'export va in deadlock. L'audio quindi entra
+    // INSIEME ai frame: l'encoder chiede ogni volta il tratto che gli serve.
+    // Prima si preparava qui, per tutta la durata chiesta: un REC lungo (3000 s,
+    // da fermare quando si vuole) partiva dopo mezzo minuto.
     QString macAudioFile;
+    NativeVideoEncoder::AudioSource macAudioSource;
     if (willHaveAudio) {
         const QString preCode = m_mainWindow->sceneAudioSource();
-
-        if (preCode.contains("mainSound") && m_mainWindow->m_audioController) {
-            // Audio procedurale: lo renderizziamo alla durata NOMINALE richiesta.
-            // Se l'utente ferma il REC prima, il taglio alla durata reale lo fa
-            // NativeVideoEncoder::end(), che riceve actualSeconds.
-            ensureRecFolder();
-            const QString rawPath = m_mainWindow->m_recFolder + "/soundtrack.raw";
-            const int nominalSecs = (int)ceil((double)totalFrames / (double)fps);
-            if (m_mainWindow->m_audioController->saveSynthToRawFile(rawPath, nominalSecs)) {
-                // L'encoder legge via AVAsset: serve un contenitore, non il raw.
-                // Stessa intestazione WAV (44.1k, stereo, float32) del ramo iOS.
-                const QString wavPath = m_mainWindow->m_recFolder + "/soundtrack.wav";
-                QFile rawFile(rawPath);
-                QFile wavFile(wavPath);
-                if (rawFile.open(QIODevice::ReadOnly) && wavFile.open(QIODevice::WriteOnly)) {
-                    QByteArray rawData = rawFile.readAll();
-                    QDataStream out(&wavFile);
-                    out.setByteOrder(QDataStream::LittleEndian);
-                    out.writeRawData("RIFF", 4);
-                    out << (quint32)(36 + rawData.size());
-                    out.writeRawData("WAVE", 4);
-                    out.writeRawData("fmt ", 4);
-                    out << (quint32)16 << (quint16)3 << (quint16)2 << (quint32)44100;
-                    out << (quint32)(44100 * 2 * 4) << (quint16)(2 * 4) << (quint16)32;
-                    out.writeRawData("data", 4);
-                    out << (quint32)rawData.size();
-                    wavFile.write(rawData);
-                    rawFile.close();
-                    wavFile.close();
-                    macAudioFile = wavPath;
-                }
-            }
+        AudioController *audio = m_mainWindow->m_audioController;
+        if (preCode.contains("mainSound")) {
+            if (audio->synthReady())
+                macAudioSource = [audio](qint64 from, int frames) { return audio->readSynth(from, frames); };
         } else {
             // File esterno (//MUSIC:): gia' un contenitore, si usa com'e'.
-            QRegularExpression musicRe(R"(^\s*//MUSIC:\s*(.*)$)", QRegularExpression::MultilineOption);
-            QRegularExpressionMatch m = musicRe.match(preCode);
-            if (m.hasMatch()) {
-                const QString p = m.captured(1).trimmed();
-                if (QFile::exists(p)) macAudioFile = p;
-            }
+            const QString p = AudioController::musicPathOf(preCode);
+            if (QFile::exists(p)) macAudioFile = p;
         }
     }
-    // Se la preparazione e' fallita, la clip esce muta: meglio che in deadlock.
-    const bool macWithAudio = !macAudioFile.isEmpty();
 #else
     const bool usePipe = !willHaveAudio;
     const bool useNativeMac = false;
@@ -1187,15 +1145,15 @@ void VideoRecorder::toggleRecord()
             if (!nativeMacStarted) {
                 nativeW = frame.width();
                 nativeH = frame.height();
-                // macAudioFile e' la colonna sonora GIA' PRONTA su disco (viene
-                // preparata sopra, prima del loop): l'encoder la versa insieme
-                // ai frame. Passare qui un file inesistente, o dichiarare la
-                // traccia e non riempirla, manda l'export in deadlock.
+                // La colonna sonora (un file, o macAudioSource che la da' a
+                // pezzi): l'encoder la versa insieme ai frame. Un file
+                // inesistente, o una traccia dichiarata e non riempita, manda
+                // l'export in deadlock.
                 // Il limite di durata e' quello nominale; end() rifinisce con
                 // la durata reale, che uno stop anticipato rende piu' corta.
                 const double nominalSecs = (double)totalFrames / (double)fps;
                 if (NativeVideoEncoder::begin(userSelectedFile, fps, nativeW, nativeH,
-                                              macAudioFile, nominalSecs)) {
+                                              macAudioFile, nominalSecs, macAudioSource)) {
                     nativeMacStarted = true;
                 } else {
                     // Interrompiamo pulito: il messaggio lo diamo dopo il loop,
@@ -1457,6 +1415,8 @@ void VideoRecorder::toggleRecord()
     // ==============================================================
     // 6. GENERAZIONE VIDEO (FFMPEG)
     // ==============================================================
+#if !defined(Q_OS_MACOS)
+    // La colonna sonora, alla durata vera. Non su macOS: li' e' gia' nel video.
     float actualSeconds = (float)actualFramesRendered / (float)fps;
 
     // 1. Tutto il codice che puo' portare la musica: la stessa sorgente del player.
@@ -1470,7 +1430,6 @@ void VideoRecorder::toggleRecord()
     // Gate wasSoundPlaying su entrambi gli scenari (stesso criterio di
     // willHaveAudio): suono fermato dall'utente prima del REC = clip muta.
     if (wasSoundPlaying && currentCode.contains("mainSound") && m_mainWindow->m_audioController) {
-        ensureRecFolder();   // primo (e su macOS unico) uso reale della cartella
         audioFile = m_mainWindow->m_recFolder + "/soundtrack.raw";
 
         // Bouncing Offline (Molto più veloce del tempo reale)
@@ -1489,12 +1448,13 @@ void VideoRecorder::toggleRecord()
             isRaw = false;
         }
     }
+#endif
 
 // Da qui alla fine del blocco: SOLO le piattaforme che usano ffmpeg (Windows,
 // Linux, Android). Su iOS e macOS l'encoder e' AVFoundation e questi argomenti
 // non servono a nessuno: tenerli fuori dalla guardia li faceva compilare come
 // codice morto, con il rischio (tipico di questo file) che qualcuno li creda
-// ancora in uso. La preparazione dell'audio sopra, invece, e' COMUNE a tutti.
+// ancora in uso. La preparazione dell'audio sopra serve anche a iOS.
 #if !defined(Q_OS_IOS) && !defined(Q_OS_MACOS)
 
 #if defined(Q_OS_ANDROID)
@@ -1682,13 +1642,12 @@ void VideoRecorder::toggleRecord()
     // VERSIONE APPLE (AVFoundation Nativo con Audio Multiplexing)
     // iOS: i frame sono su disco (.raw), l'encoder li legge in createMP4.
     // macOS: i frame sono GIA' dentro l'encoder (appendFrame nel loop), qui
-    //        resta solo da muxare l'audio e chiudere il file.
-    // La preparazione dell'audio (raw -> WAV) e' identica sulle due: sta qui
-    // una volta sola, non duplicata per piattaforma.
+    //        resta solo da chiudere il file.
     // ==============================================================
     m_mainWindow->m_statusLabel->setText("Generating MP4... please wait.");
     QApplication::processEvents();
 
+#if defined(Q_OS_IOS)
     QString finalAudioFile = "";
 
     // NUOVO: Se c'è audio grezzo (.raw), gli costruiamo attorno un'intestazione WAV!
@@ -1722,6 +1681,7 @@ void VideoRecorder::toggleRecord()
             finalAudioFile = audioFile;
         }
     }
+#endif
 
     // Usa il percorso scelto dall'utente tramite la finestra di dialogo
     QString finalSafePath = userSelectedFile;
@@ -1742,8 +1702,6 @@ void VideoRecorder::toggleRecord()
     // l'encoder, versati insieme durante il loop (l'audio DEVE avanzare coi
     // frame, vedi nativevideoencoder.h); end() chiude solo il contenitore,
     // tagliando l'audio alla durata realmente renderizzata.
-    // finalAudioFile qui non si usa: e' il percorso del ramo iOS, che assembla
-    // a posteriori dai .raw su disco.
     m_mainWindow->m_isProcessingVideo = true;
     if (nativeMacStarted) {
         success = NativeVideoEncoder::end();

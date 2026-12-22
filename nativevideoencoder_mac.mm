@@ -45,6 +45,8 @@ struct MacEncoderState {
     AVAssetReader            *audioReader = nil;
     AVAssetReaderTrackOutput *audioOut    = nil;
     QString  audioPath;                       // per riaprire l'asset a ogni ripetizione
+    NativeVideoEncoder::AudioSource audioSource;   // la colonna sonora a pezzi, al posto del file
+    qint64   audioSamples   = 0;              // i campioni gia' presi da audioSource
     CMTime   audioWritten   = kCMTimeZero;    // fin dove la traccia e' riempita
     CMTime   audioPassStart = kCMTimeZero;    // offset della ripetizione in corso
     bool     audioDone      = false;          // niente piu' da scrivere
@@ -70,6 +72,8 @@ void resetState() {
     g_enc.audioReader = nil;
     g_enc.audioOut = nil;
     g_enc.audioPath.clear();
+    g_enc.audioSource = nullptr;
+    g_enc.audioSamples = 0;
     g_enc.audioWritten = kCMTimeZero;
     g_enc.audioPassStart = kCMTimeZero;
     g_enc.audioDone = false;
@@ -166,6 +170,42 @@ void finishAudioInput() {
     g_enc.audioOut = nil;
 }
 
+// Il prossimo pezzo della colonna sonora da audioSource, coi suoi tempi. NULL =
+// finita (la funzione non da' piu' niente) o non impacchettabile.
+CMSampleBufferRef nextSourceSample() {
+    const int frames = 4096;
+    const QByteArray pcm = g_enc.audioSource(g_enc.audioSamples, frames);
+    const size_t frameBytes = 2 * sizeof(float);
+    const CMItemCount count = CMItemCount((size_t)pcm.size() / frameBytes);
+    if (count <= 0) return NULL;
+
+    AudioStreamBasicDescription asbd;
+    bzero(&asbd, sizeof(asbd));
+    asbd.mSampleRate       = 44100.0;
+    asbd.mFormatID         = kAudioFormatLinearPCM;
+    asbd.mFormatFlags      = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    asbd.mBytesPerPacket   = (UInt32)frameBytes;
+    asbd.mFramesPerPacket  = 1;
+    asbd.mBytesPerFrame    = (UInt32)frameBytes;
+    asbd.mChannelsPerFrame = 2;
+    asbd.mBitsPerChannel   = 32;
+
+    const size_t bytes = (size_t)count * frameBytes;
+    CMAudioFormatDescriptionRef format = NULL;
+    CMBlockBufferRef block = NULL;
+    CMSampleBufferRef sample = NULL;
+    if (CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &asbd, 0, NULL, 0, NULL, NULL, &format) == noErr
+        && CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, NULL, bytes, kCFAllocatorDefault, NULL, 0, bytes,
+                                              kCMBlockBufferAssureMemoryNowFlag, &block) == noErr
+        && CMBlockBufferReplaceDataBytes(pcm.constData(), block, 0, bytes) == noErr)
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(kCFAllocatorDefault, block, format, count,
+                                                             CMTimeMake(g_enc.audioSamples, 44100), NULL, &sample);
+    if (block) CFRelease(block);
+    if (format) CFRelease(format);
+    if (sample) g_enc.audioSamples += count;
+    return sample;
+}
+
 // Versa audio finche' la traccia non copre `target` (o finche' l'input non e'
 // piu' pronto). Chiamata a ogni frame: cosi' l'audio avanza INSIEME al video e
 // il writer non blocca mai nessuno dei due.
@@ -179,6 +219,21 @@ void pumpAudioUpTo(CMTime target) {
     while (CMTimeCompare(g_enc.audioWritten, target) < 0) {
         if (!g_enc.audioIn.readyForMoreMediaData) return;   // riprenderemo al prossimo frame
         if (g_enc.writer.status == AVAssetWriterStatusFailed) { g_enc.audioDone = true; finishAudioInput(); return; }
+
+        // La colonna sonora a pezzi: si prende solo quella che serve adesso.
+        if (g_enc.audioSource) {
+            if (CMTIME_IS_NUMERIC(g_enc.audioLimit) && CMTimeCompare(g_enc.audioWritten, g_enc.audioLimit) >= 0) {
+                g_enc.audioDone = true;
+                finishAudioInput();
+                return;
+            }
+            CMSampleBufferRef sample = nextSourceSample();
+            if (!sample) { g_enc.audioDone = true; finishAudioInput(); return; }
+            [g_enc.audioIn appendSampleBuffer:sample];
+            CFRelease(sample);
+            g_enc.audioWritten = CMTimeMake(g_enc.audioSamples, 44100);
+            continue;
+        }
 
         if (!g_enc.audioOut && !openAudioReader()) { g_enc.audioDone = true; finishAudioInput(); return; }
 
@@ -266,7 +321,8 @@ void pumpAudioUpTo(CMTime target) {
 } // namespace
 
 bool NativeVideoEncoder::begin(const QString& outputFile, int fps, int width, int height,
-                               const QString& audioFile, double maxSeconds) {
+                               const QString& audioFile, double maxSeconds,
+                               const AudioSource& audioSource) {
     if (g_enc.active) {
         // Un encoder gia' aperto significa che una sessione precedente non e'
         // stata chiusa: la scartiamo invece di sovrascriverne lo stato a meta'.
@@ -345,11 +401,11 @@ bool NativeVideoEncoder::begin(const QString& outputFile, int fps, int width, in
     // Va aggiunta ORA: dopo startWriting AVFoundation rifiuta ogni nuovo input
     // (canAddInput restituisce NO) e il muxing successivo fallirebbe in
     // SILENZIO, dando un video perfetto ma senza audio.
-    // Per questo la colonna sonora dev'essere gia' pronta su disco: la
+    // Per questo la colonna sonora va data qui (file o audioSource): la
     // dichiariamo solo se c'e' davvero, perche' un input dichiarato e lasciato
     // vuoto blocca l'interleaving e manda l'export in deadlock.
     AVAssetWriterInput *audioIn = nil;
-    if (!audioFile.isEmpty()) {
+    if (audioSource || !audioFile.isEmpty()) {
         AudioChannelLayout acl;
         bzero(&acl, sizeof(acl));
         acl.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
@@ -383,6 +439,7 @@ bool NativeVideoEncoder::begin(const QString& outputFile, int fps, int width, in
     g_enc.videoIn    = videoIn;
     g_enc.audioIn    = audioIn;
     g_enc.audioPath  = audioIn ? audioFile : QString();
+    g_enc.audioSource = audioIn ? audioSource : AudioSource();
     g_enc.audioLimit = (maxSeconds > 0.0)
                          ? CMTimeMakeWithSeconds(maxSeconds, (fps > 0 ? fps : 30))
                          : kCMTimeInvalid;

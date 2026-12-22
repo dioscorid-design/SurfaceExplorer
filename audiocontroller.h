@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QByteArray>
 #include <QMediaPlayer>
 #include <QAudioOutput>
 
@@ -31,6 +32,14 @@ public:
     static bool containsAudio(const QString &scriptCode);
 
     bool saveSynthToRawFile(const QString &filePath, int durationSeconds);
+    // Il file della riga //MUSIC: del testo, se c'e'.
+    static QString musicPathOf(const QString &scriptCode);
+    // La colonna sonora dello script a pezzi: `frames` campioni da `from`, float32
+    // stereo interlacciato a 44.1 kHz. Il recorder la prende insieme ai fotogrammi:
+    // prepararla prima, per tutta la durata chiesta, teneva fermo un REC di 3000 s
+    // per mezzo minuto (segnalato dall'utente, 2026-12-22).
+    bool synthReady() const;
+    QByteArray readSynth(qint64 from, int frames);
 
 signals:
     // Cambia cio' che isPlaying() risponde. Per la musica arriva quando il

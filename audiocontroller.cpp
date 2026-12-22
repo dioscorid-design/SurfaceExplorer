@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDebug>
+#include <algorithm>
 
 // I due tag dell'audio, per playFromScript, validateScript e containsAudio.
 static const QRegularExpression &musicTagRe()
@@ -20,6 +21,12 @@ static const QRegularExpression &soundBlockRe()
 {
     static const QRegularExpression re(R"(//SOUND_BEGIN(.*?)//SOUND_END)", QRegularExpression::DotMatchesEverythingOption);
     return re;
+}
+
+QString AudioController::musicPathOf(const QString &scriptCode)
+{
+    const QRegularExpressionMatch m = musicTagRe().match(scriptCode);
+    return m.hasMatch() ? m.captured(1).trimmed() : QString();
 }
 
 bool AudioController::containsAudio(const QString &scriptCode)
@@ -173,4 +180,19 @@ bool AudioController::saveSynthToRawFile(const QString &filePath, int durationSe
         return m_synth->saveToRawFile(filePath, durationSeconds);
     }
     return false;
+}
+
+bool AudioController::synthReady() const
+{
+    return m_synth && m_synth->isReady();
+}
+
+QByteArray AudioController::readSynth(qint64 from, int frames)
+{
+    const qsizetype samples = qsizetype(frames) * 2;
+    QByteArray out(samples * qsizetype(sizeof(float)), '\0');
+    float *pcm = reinterpret_cast<float *>(out.data());
+    if (m_synth && m_synth->render(int(from), frames, pcm))
+        for (qsizetype k = 0; k < samples; ++k) pcm[k] = std::clamp(pcm[k], -1.0f, 1.0f);
+    return out;
 }

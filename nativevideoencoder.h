@@ -2,6 +2,8 @@
 #define NATIVEVIDEOENCODER_H
 
 #include <QString>
+#include <QByteArray>
+#include <functional>
 #include <QtGlobal>   // Q_OS_MACOS: senza questo la sezione macOS sparisce in silenzio
 
 class QImage;
@@ -22,8 +24,11 @@ public:
     // Uso: begin() una volta note W/H (primo frame), poi appendFrame() per ogni
     // frame nell'ordine, infine end() per chiudere il file.
     //
-    // ATTENZIONE all'audio: la colonna sonora va passata QUI, gia' pronta su
-    // disco (wav/mp3/m4a; vuoto = clip muta). Due vincoli di AVFoundation lo
+    // ATTENZIONE all'audio: la colonna sonora va passata QUI, o come file su
+    // disco (wav/mp3/m4a) o come funzione che la da' a pezzi (audioSource, ha la
+    // precedenza): chiamata da appendFrame col primo campione e quanti ne
+    // servono, risponde float32 stereo interlacciato a 44.1 kHz. Ne' l'uno ne'
+    // l'altra = clip muta. Due vincoli di AVFoundation lo
     // impongono, ed entrambi si manifestano in modi che non sembrano audio:
     //   - un input non si puo' aggiungere a sessione avviata: dichiararlo dopo
     //     begin() da' un video MUTO senza alcun errore;
@@ -39,8 +44,10 @@ public:
     // Le dimensioni passate a begin() valgono per tutta la clip: appendFrame
     // rifiuta (return false) un frame di dimensioni diverse, invece di produrre
     // un video corrotto.
+    using AudioSource = std::function<QByteArray(qint64 from, int frames)>;
     static bool begin(const QString& outputFile, int fps, int width, int height,
-                      const QString& audioFile = QString(), double maxSeconds = 0.0);
+                      const QString& audioFile = QString(), double maxSeconds = 0.0,
+                      const AudioSource& audioSource = AudioSource());
     static bool appendFrame(const QImage& frame);
     static bool end();
     // Chiude e scarta senza produrre il file (stop anticipato / errore).

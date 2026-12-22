@@ -36,6 +36,10 @@ public:
     void start();
     void stop();
     bool saveToRawFile(const QString &filename, int durationSeconds);
+    // `frames` campioni stereo float32 (interlacciati) da `from`, fuori dal tempo
+    // reale: la riproduzione dal vivo resta dov'e'. false = sintetizzatore non pronto.
+    bool isReady() const { return m_isScriptValid && m_rhi && m_pipeline; }
+    bool render(int from, int frames, float *out);
 
     qint64 readData(char *data, qint64 maxlen) override;
     qint64 writeData(const char *data, qint64 len) override;
