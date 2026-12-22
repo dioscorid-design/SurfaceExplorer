@@ -7910,7 +7910,8 @@ void ScenarioTest::recordingSoundStartCheck()
           QStringLiteral("REC di 3000 s con due suoni: la registrazione parte dopo %1 ms (al piu' 3000); STOP a %2, "
                          "video chiuso a %3").arg(startMs).arg(stopMs).arg(endMs));
 
-    // Le due note nel file.
+    // Le due note nel file, quando e' chiuso (con ffmpeg finisce in sottofondo).
+    for (int i = 0; i < 200 && m_mw->m_isProcessingVideo; ++i) wait(100);
     QAudioFormat fmt;
     fmt.setSampleRate(44100);
     fmt.setChannelCount(1);
