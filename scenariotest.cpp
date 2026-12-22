@@ -35,13 +35,13 @@
 #include <QFile>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QAudioDecoder>
+#include <QAudioBuffer>
 #include "imagecapture.h"
 #include "sphericalvideo.h"
 #ifdef Q_OS_MACOS
 #include "nativevideoencoder.h"
 #include <QMediaPlayer>
-#include <QAudioDecoder>
-#include <QAudioBuffer>
 #include <QVideoSink>
 #include <QVideoFrame>
 #endif
