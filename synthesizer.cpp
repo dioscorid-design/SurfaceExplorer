@@ -306,7 +306,7 @@ void Synthesizer::stop() {
 }
 
 bool Synthesizer::saveToRawFile(const QString &filename, int durationSeconds) {
-    if (!m_isScriptValid || !m_rhi || !m_pipeline) {
+    if (!isReady()) {
         qWarning() << "Synthesizer non pronto per il render offline.";
         return false;
     }
@@ -317,19 +317,29 @@ bool Synthesizer::saveToRawFile(const QString &filename, int durationSeconds) {
         return false;
     }
 
-    int totalSamplesToRender = durationSeconds * m_sampleRate;
-    int offlineSampleOffset = 0; // Usiamo un contatore separato per non rompere il tempo reale
+    const int total = durationSeconds * m_sampleRate;
+    for (int from = 0; from < total; from += m_chunkSize) {
+        const int frames = qMin(m_chunkSize, total - from);
+        QByteArray chunk(qsizetype(frames) * 2 * qsizetype(sizeof(float)), Qt::Uninitialized);
+        if (!render(from, frames, reinterpret_cast<float *>(chunk.data()))) break;
+        outFile.write(chunk);
+    }
 
-    while (offlineSampleOffset < totalSamplesToRender) {
+    outFile.close();
+    return true;
+}
+
+bool Synthesizer::render(int from, int frames, float *out) {
+    if (!isReady()) return false;
+
+    for (int done = 0; done < frames;) {
         QRhiCommandBuffer *cb = nullptr;
-        if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) {
-            break;
-        }
+        if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return false;
 
         QRhiResourceUpdateBatch *rub = m_rhi->nextResourceUpdateBatch();
 
         // 1. Carica il campione esatto
-        m_uboData.startSample = offlineSampleOffset;
+        m_uboData.startSample = from + done;
         m_uboData.sampleRate = (float)m_sampleRate;
         rub->updateDynamicBuffer(m_ubo, 0, sizeof(AudioUboData), &m_uboData);
 
@@ -351,31 +361,20 @@ bool Synthesizer::saveToRawFile(const QString &filename, int durationSeconds) {
         m_rhi->endOffscreenFrame();
         m_rhi->finish(); // Sincronizza lettura dalla GPU
 
-        if (!readResult.data.isEmpty()) {
-            // Calcola quanti campioni servono davvero (per non eccedere la durata)
-            int samplesRemaining = totalSamplesToRender - offlineSampleOffset;
-            int samplesToProcess = qMin(m_chunkSize, samplesRemaining);
-
-            QByteArray rawChunk;
-            rawChunk.resize(samplesToProcess * 2 * sizeof(float));
-            float *outData = reinterpret_cast<float*>(rawChunk.data());
-
-            const float *pixels = reinterpret_cast<const float*>(readResult.data.constData());
-
-            for (int i = 0; i < samplesToProcess; ++i) {
-                outData[i*2]     = pixels[i*4];     // Canale Sinistro (R)
-                outData[i*2 + 1] = pixels[i*4 + 1]; // Canale Destro (G)
-            }
-
-            outFile.write(rawChunk);
-            offlineSampleOffset += samplesToProcess;
-        } else {
+        if (readResult.data.isEmpty()) {
             qWarning() << "Errore nella lettura dei pixel dal RHI durante il bouncing audio.";
-            break;
+            return false;
         }
-    }
 
-    outFile.close();
+        // Solo i campioni che servono davvero
+        const int n = qMin(m_chunkSize, frames - done);
+        const float *pixels = reinterpret_cast<const float *>(readResult.data.constData());
+        for (int i = 0; i < n; ++i) {
+            out[(done + i) * 2]     = pixels[i * 4];     // Canale Sinistro (R)
+            out[(done + i) * 2 + 1] = pixels[i * 4 + 1]; // Canale Destro (G)
+        }
+        done += n;
+    }
     return true;
 }
 

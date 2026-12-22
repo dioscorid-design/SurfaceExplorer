@@ -40,6 +40,8 @@
 #ifdef Q_OS_MACOS
 #include "nativevideoencoder.h"
 #include <QMediaPlayer>
+#include <QAudioDecoder>
+#include <QAudioBuffer>
 #include <QVideoSink>
 #include <QVideoFrame>
 #endif
@@ -2414,6 +2416,11 @@ void ScenarioTest::run()
     }
     if (m_only == QLatin1String("drive-rec")) {
         runDriveRecordingScenarios();
+        finish();
+        return;
+    }
+    if (m_only == QLatin1String("rec-sound-start")) {
+        recordingSoundStartCheck();
         finish();
         return;
     }
@@ -7572,6 +7579,7 @@ void ScenarioTest::runVideoFrameScenarios()
     recordingGeoFlowCheck();
     recordingGeometryClockCheck();
     recordingSoundMasterCheck();
+    recordingSoundStartCheck();
 }
 
 // UN REC VERO, dal tasto al file: il dialogo del video (durata, fps, la vista, motore
@@ -7862,6 +7870,88 @@ void ScenarioTest::recordingSoundMasterCheck()
               .arg(masterDuring)
               .arg(times.size() == 3 ? QStringLiteral("%1 %2 %3").arg(times[0]).arg(times[1]).arg(times[2]) : QString())
               .arg(gl->isSurfaceAnimating()).arg(m_mw->m_btnStart->text()));
+}
+
+// L'ATTESA PRIMA DEL REC (segnalata dall'utente, 2026-12-22): si chiede un video
+// lunghissimo per fermarlo quando si vuole, e con dei suoni il recorder ne
+// preparava la colonna sonora per TUTTA la durata prima del primo fotogramma, col
+// selettore del file ancora sullo schermo. Due suoni, 3000 s chiesti, STOP dopo due:
+// parte subito, e nel video si sentono tutti e due, lunghi quanto le immagini.
+void ScenarioTest::recordingSoundStartCheck()
+{
+    AudioController *audio = m_mw->m_audioController;
+    if (!buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json") })) return;
+    const auto tone = [](int hz) {
+        return QStringLiteral("vec2 mainSound(int s, float t) { return vec2(0.2 * sin(TWO_PI * fract(%1.0 * float(s % 44100) "
+                              "/ 44100.0))); }").arg(hz);
+    };
+    for (const auto &[object, hz] : { std::pair{ 0, 220 }, std::pair{ 1, 440 } }) {
+        m_mw->selectSceneObject(object);
+        m_mw->setScriptText(MainWindow::SlotSound, tone(hz));
+        setScriptMode(MainWindow::ScriptModeSound);
+        audio->stopVoice(object);
+        m_mw->onRunSoundClicked();
+        wait(300);
+    }
+    const bool playing = audio->playingVoices().size() == 2;
+    QElapsedTimer clock;
+    qint64 startMs = -1, stopMs = -1;
+    clock.start();
+    const QString name = QStringLiteral("rec-sound-start.mp4");
+    const bool recorded = recordRealVideo(3000, 24, name, [&]() {
+        if (startMs < 0) startMs = clock.elapsed();
+        if (stopMs < 0 && m_mw->m_renderProgress->value() >= 48) {
+            stopMs = clock.elapsed();
+            m_mw->m_stopRecordingRequested = true;
+        }
+    });
+    const qint64 endMs = clock.elapsed();
+    check(playing && recorded && startMs >= 0 && startMs < 3000,
+          QStringLiteral("REC di 3000 s con due suoni: la registrazione parte dopo %1 ms (al piu' 3000); STOP a %2, "
+                         "video chiuso a %3").arg(startMs).arg(stopMs).arg(endMs));
+
+    // Le due note nel file.
+    QAudioFormat fmt;
+    fmt.setSampleRate(44100);
+    fmt.setChannelCount(1);
+    fmt.setSampleFormat(QAudioFormat::Float);
+    QVector<float> pcm;
+    QAudioDecoder decoder;
+    decoder.setAudioFormat(fmt);
+    decoder.setSource(QUrl::fromLocalFile(m_outDir + QLatin1Char('/') + name));
+    QEventLoop loop;
+    QObject::connect(&decoder, &QAudioDecoder::bufferReady, &loop, [&]() {
+        const QAudioBuffer b = decoder.read();
+        if (b.isValid() && b.format() == fmt) pcm.append(QVector<float>(b.constData<float>(), b.constData<float>() + b.sampleCount()));
+    });
+    QObject::connect(&decoder, &QAudioDecoder::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&decoder, qOverload<QAudioDecoder::Error>(&QAudioDecoder::error), &loop, &QEventLoop::quit);
+    QTimer::singleShot(20000, &loop, &QEventLoop::quit);
+    decoder.start();
+    loop.exec();
+    // Quanto c'e' di una frequenza (ampiezza), in tre punti: inizio, meta' e fine.
+    const auto level = [&](double hz, int from) {
+        const int n = 8820;   // 0.2 s: un numero intero di periodi delle due note
+        if (from < 0 || from + n > pcm.size()) return 0.0;
+        double re = 0.0, im = 0.0;
+        for (int i = 0; i < n; ++i) {
+            const double a = 2.0 * M_PI * hz * i / 44100.0;
+            re += pcm[from + i] * std::cos(a);
+            im += pcm[from + i] * std::sin(a);
+        }
+        return 2.0 * std::hypot(re, im) / n;
+    };
+    double low = 1.0, high = 1.0, other = 0.0;
+    for (int from : { 4410, int(pcm.size()) / 2, int(pcm.size()) - 13230 }) {
+        low = std::min(low, level(220.0, from));
+        high = std::min(high, level(440.0, from));
+        other = std::max(other, level(330.0, from));
+    }
+    const double secs = pcm.size() / 44100.0;
+    check(secs > 1.9 && secs < 3.0 && low > 0.15 && high > 0.15 && other < 0.02,
+          QStringLiteral("il suono del video: %1 s, le due note a %2 e %3 dall'inizio alla fine (330 Hz, che non c'e': %4)")
+              .arg(secs, 0, 'f', 2).arg(low, 0, 'f', 3).arg(high, 0, 'f', 3).arg(other, 0, 'f', 3));
+    audio->stopAll();
 }
 
 // UN REC VERO su una superficie sola che gira (segnalato dall'utente, 2026-12-16): col

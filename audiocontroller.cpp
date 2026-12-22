@@ -12,7 +12,6 @@
 #include <QAudioBuffer>
 #include <QEventLoop>
 #include <QTimer>
-#include <QTemporaryFile>
 #include <algorithm>
 
 // I due tag dell'audio, per playFromScript, validateScript e containsAudio.
@@ -249,9 +248,8 @@ bool AudioController::saveSynthToRawFile(const QString &filePath, int durationSe
     return false;
 }
 
-// Un file audio decodificato in float32 stereo 44.1 kHz, ripetuto fino a
-// `frames` campioni (il player lo suona in loop).
-static bool decodeMusicLooped(const QString &path, qint64 frames, QVector<float> &out)
+// Un file audio decodificato in float32 stereo 44.1 kHz.
+static QVector<float> decodeMusic(const QString &path)
 {
     QAudioDecoder decoder;
     QAudioFormat fmt;
@@ -280,49 +278,59 @@ static bool decodeMusicLooped(const QString &path, qint64 frames, QVector<float>
     decoder.start();
     loop.exec();
     guard.stop();
-    if (once.isEmpty()) return false;
+    return once;
+}
 
-    const qint64 samples = frames * 2;
-    out.resize(int(samples));
-    for (qint64 i = 0; i < samples; ++i) out[int(i)] = once[int(i % once.size())];
-    return true;
+std::shared_ptr<SoundtrackStream> AudioController::soundtrack(const QList<int> &voices, const QStringList &sources) const
+{
+    auto stream = std::make_shared<SoundtrackStream>();
+    for (int i = 0; i < voices.size() && i < sources.size(); ++i) {
+        SoundtrackStream::Part part;
+        if (sources.at(i).contains(QLatin1String("mainSound"))) {
+            const Voice *v = voiceIfAny(voices.at(i));
+            if (!v || !v->synth->isReady()) continue;
+            part.synth = v->synth;
+        } else {
+            const QString music = musicPathOf(sources.at(i));
+            if (music.isEmpty() || !QFile::exists(music)) continue;
+            part.music = decodeMusic(music);
+            if (part.music.isEmpty()) continue;
+        }
+        stream->m_parts.append(part);
+    }
+    return stream;
+}
+
+QByteArray SoundtrackStream::read(qint64 from, int frames) const
+{
+    const qsizetype samples = qsizetype(frames) * 2;
+    QByteArray out(samples * qsizetype(sizeof(float)), '\0');
+    float *mix = reinterpret_cast<float *>(out.data());
+    QVector<float> voice(samples);
+    for (const Part &part : m_parts) {
+        if (part.synth) {
+            if (!part.synth->render(int(from), frames, voice.data())) continue;
+            for (qsizetype k = 0; k < samples; ++k) mix[k] += voice[k];
+        } else if (!part.music.isEmpty()) {
+            // Alla stessa altezza di quando suona dal vivo (volume del player).
+            const float gain = 0.5f;
+            for (qsizetype k = 0; k < samples; ++k) mix[k] += part.music[(from * 2 + k) % part.music.size()] * gain;
+        }
+    }
+    for (qsizetype k = 0; k < samples; ++k) mix[k] = std::clamp(mix[k], -1.0f, 1.0f);
+    return out;
 }
 
 bool AudioController::renderMixToRaw(const QList<int> &voices, const QStringList &sources,
                                      int durationSeconds, const QString &filePath)
 {
-    const qint64 frames = qint64(std::max(1, durationSeconds)) * 44100;
-    QVector<float> mix(int(frames * 2), 0.0f);
-    bool any = false;
-    for (int i = 0; i < voices.size() && i < sources.size(); ++i) {
-        const QString &src = sources.at(i);
-        if (src.contains(QLatin1String("mainSound"))) {
-            QTemporaryFile tmp;
-            if (!tmp.open()) continue;
-            const QString tmpPath = tmp.fileName();
-            tmp.close();
-            if (!saveSynthToRawFile(tmpPath, durationSeconds, voices.at(i))) continue;
-            QFile f(tmpPath);
-            if (!f.open(QIODevice::ReadOnly)) continue;
-            const QByteArray raw = f.readAll();
-            const float *p = reinterpret_cast<const float *>(raw.constData());
-            const int n = std::min<int>(mix.size(), int(raw.size() / sizeof(float)));
-            for (int k = 0; k < n; ++k) mix[k] += p[k];
-            any = true;
-        } else {
-            const QString music = musicPathOf(src);
-            QVector<float> pcm;
-            if (music.isEmpty() || !QFile::exists(music) || !decodeMusicLooped(music, frames, pcm)) continue;
-            // Alla stessa altezza di quando suona dal vivo (volume del player).
-            const float gain = 0.5f;
-            for (int k = 0; k < mix.size() && k < pcm.size(); ++k) mix[k] += pcm[k] * gain;
-            any = true;
-        }
-    }
-    if (!any) return false;
-    for (float &x : mix) x = std::clamp(x, -1.0f, 1.0f);
+    const std::shared_ptr<SoundtrackStream> stream = soundtrack(voices, sources);
+    if (stream->isEmpty()) return false;
     QFile out(filePath);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
-    out.write(reinterpret_cast<const char *>(mix.constData()), qint64(mix.size()) * sizeof(float));
+    const qint64 total = qint64(std::max(1, durationSeconds)) * SoundtrackStream::kRate;
+    const int step = 4096;
+    for (qint64 from = 0; from < total; from += step)
+        out.write(stream->read(from, int(std::min<qint64>(step, total - from))));
     return true;
 }

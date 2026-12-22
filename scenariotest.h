@@ -304,6 +304,7 @@ private:
     bool recordRealVideo(int seconds, int fps, const QString &name, const std::function<void()> &during,
                          int resolution = 0, int engine = 0);
     void recordingRealCheck();
+    void recordingSoundStartCheck();   // un REC lungo coi suoni parte subito (anche da solo: rec-sound-start)
     void recordingSoundMasterCheck();  // il master durante il REC di un record col suono
     void recordingGeometryClockCheck(); // l'orologio della geometria a fine REC (master, selettore)
     void recordingGeoFlowCheck();     // il flusso geodetico animato durante un REC vero (selettore, master)

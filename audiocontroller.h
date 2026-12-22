@@ -7,9 +7,33 @@
 #include <QAudioOutput>
 #include <QList>
 #include <QStringList>
+#include <QPointer>
+#include <QVector>
+#include <memory>
 
 class MainWindow;
 class Synthesizer;
+
+// LA COLONNA SONORA DI UN VIDEO, A PEZZI: la somma delle voci (script e file
+// //MUSIC:, ripetuti come fa il player) per il tratto che si chiede. Il recorder
+// la prende insieme ai fotogrammi: prepararla prima, per tutta la durata chiesta,
+// teneva fermo un REC di 3000 s per mezzo minuto (segnalato dall'utente, 2026-12-22).
+class SoundtrackStream
+{
+public:
+    static constexpr int kRate = 44100;
+    bool isEmpty() const { return m_parts.isEmpty(); }
+    // `frames` campioni da `from`: float32 stereo interlacciato, 44.1 kHz.
+    QByteArray read(qint64 from, int frames) const;
+
+private:
+    friend class AudioController;
+    struct Part {
+        QPointer<Synthesizer> synth;   // uno script; se no, `music`
+        QVector<float> music;          // il file decodificato, una volta sola
+    };
+    QList<Part> m_parts;
+};
 
 class AudioController : public QObject
 {
@@ -45,6 +69,8 @@ public:
     static QString musicPathOf(const QString &scriptCode);
 
     bool saveSynthToRawFile(const QString &filePath, int durationSeconds, int voice = 0);
+    // La colonna sonora di queste voci, da leggere a pezzi; `sources` come sotto.
+    std::shared_ptr<SoundtrackStream> soundtrack(const QList<int> &voices, const QStringList &sources) const;
     // La colonna sonora di piu' voci sommate (raw float32 stereo 44.1 kHz, come
     // saveSynthToRawFile): per ogni voce il suo testo audio in `sources` (stesso
     // ordine di `voices`); gli script si renderizzano offline, i file //MUSIC:
