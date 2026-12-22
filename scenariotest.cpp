@@ -742,6 +742,10 @@ void ScenarioTest::runTubeScenarios()
     // il test, come il recorder), con la passata e senza, in tube-cusps/<modo>/.
     if (loadRecord(QStringLiteral("records/Animations/Parametric/Solid Curves/Multi Curves/Lissajous Layers Wave.json"))) {
         const bool compute = gl->rhi() && gl->rhi()->isFeatureSupported(QRhi::Compute);
+        // La passata nasce col primo fotogramma, che in 4K a volte arriva dopo
+        // l'attesa del load: la verifica falliva, e le immagini subito dopo
+        // l'avevano gia' (17 e 22 dicembre 2026). Al piu' 5 s.
+        for (int i = 0; i < 50 && compute && !gl->tubeFramesActive(); ++i) wait(100);
         check(!compute || gl->tubeFramesActive(),
               QStringLiteral("Lissajous Layers Wave -> anelli distribuiti dalla passata compute (compute %1, passata %2)")
                   .arg(onOff(compute), onOff(gl->tubeFramesActive())));
