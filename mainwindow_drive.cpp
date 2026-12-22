@@ -359,6 +359,7 @@ void MainWindow::refreshDriveHud()
     GLWidget *gl = ui->glWidget;
     if (!gl || !m_drive) return;
     if (!driveRunning()) {
+        if (m_isRecording && m_driveHud && m_driveHud->isVisible()) m_statusLabel->clear();
         if (m_driveHud) m_driveHud->hide();
         if (m_driveTouchOverlay) m_driveTouchOverlay->hide();
         gl->setDriveTouchButtons(0);
@@ -428,6 +429,16 @@ void MainWindow::refreshDriveHud()
         keys += QStringLiteral("  Space brake  Shift faster  +/- scale");
         if (canCollide) keys += QStringLiteral("  C collisions");
         keys += QStringLiteral("  Esc stop");
+    }
+    // DURANTE IL REC la vista non si ridisegna (setUpdatesEnabled(false) del
+    // recorder) e l'indicatore, che e' suo figlio, resterebbe ai numeri
+    // dell'avvio: cambiando velocita' sembrava che non succedesse niente
+    // (segnalato dall'utente, 2026-12-22). I numeri vanno nella barra in basso,
+    // accanto all'avanzamento; sulla vista resta la legenda, ridisegnata una
+    // volta prima che il recorder la fermi.
+    if (m_isRecording) {
+        m_statusLabel->setText(status);
+        status = QStringLiteral("DRIVE   speed, cruise and scale: in the bar below");
     }
     const QString text = status + QLatin1Char('\n') + keys;
     // Su una riga se ci sta; altrimenti a capo entro la vista (un telefono),

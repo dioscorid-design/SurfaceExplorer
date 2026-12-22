@@ -3140,6 +3140,9 @@ void ScenarioTest::runDriveRecordingScenarios()
     const bool collisions0 = c.collisions;
 
     float tBegin = -1.0f, cruiseKey = 0.0f, yaw = 0.0f, lift = 0.0f, pitch = 0.0f;
+    float cruiseL2 = 0.0f, cruiseR2 = 0.0f, scaleUp = 0.0f, cruiseUp = 0.0f, scaleDown = 0.0f;
+    QString barR2, barUp, hudRec;
+    const auto padStep = [&](GamepadState p) { pad->setTestState(p); pad->step(1.0f / 60.0f); };
     bool focus = false, padToggled = false;
     int stage = 0;
     QElapsedTimer wall;
@@ -3182,8 +3185,30 @@ void ScenarioTest::runDriveRecordingScenarios()
             ++stage;
         } else if (stage == 4 && s > 2.1f) {
             pitch = drive->current().turn.x();
-            pad->setTestState(rest);
-            pad->step(1.0f / 60.0f);
+            // I COMANDI DI VELOCITA' DEL PAD: R2, poi la croce in su e in giu'.
+            cruiseL2 = drive->current().cruise;
+            GamepadState p = rest;
+            p.rightTrigger = 1.0f;
+            padStep(p);
+            ++stage;
+        } else if (stage == 5 && s > 2.6f) {
+            cruiseR2 = drive->current().cruise;
+            barR2 = m_mw->m_statusLabel->text();
+            hudRec = m_mw->m_driveHud->text();
+            GamepadState p = rest;
+            p.buttons = 1u << int(GamepadButton::Up);
+            padStep(p);
+            padStep(rest);
+            ++stage;
+        } else if (stage == 6 && s > 2.8f) {
+            scaleUp = c.speedScale;
+            cruiseUp = drive->current().cruise;
+            barUp = m_mw->m_statusLabel->text();
+            GamepadState p = rest;
+            p.buttons = 1u << int(GamepadButton::Down);
+            padStep(p);
+            padStep(rest);
+            scaleDown = c.speedScale;
             ++stage;
         }
     }, 0, 1);
@@ -3192,11 +3217,21 @@ void ScenarioTest::runDriveRecordingScenarios()
           QStringLiteral("REC con la guida accesa (rec-drive.mp4, %1): sotto i dialoghi la camera non va avanti da sola "
                          "(T %2 al clic, %3 al primo fotogramma), i tasti vanno alla vista (%4)")
               .arg(recorded).arg(double(t0)).arg(double(tBegin)).arg(focus));
-    check(stage == 5 && cruiseKey < cruise0 - 0.1f && yaw < -0.1f && lift > 0.05f && pitch > 0.1f && padToggled,
+    check(stage == 7 && cruiseKey < cruise0 - 0.1f && yaw < -0.1f && lift > 0.05f && pitch > 0.1f && padToggled,
           QStringLiteral("durante il REC si pilota: S tenuto, crociera %1 -> %2; mouse, virata %3; tocco, salita %4; "
                          "pad, beccheggio %5 e \u25a1 per gli urti (%6)")
               .arg(double(cruise0)).arg(double(cruiseKey)).arg(double(yaw)).arg(double(lift)).arg(double(pitch))
               .arg(padToggled));
+    check(cruiseR2 > cruiseL2 + 0.15f && scaleUp == 2.0f && std::abs(cruiseUp - 2.0f * cruiseR2) < 0.02f && scaleDown == 1.0f,
+          QStringLiteral("velocita' dal pad nel REC: R2 per mezzo secondo, crociera %1 -> %2; croce in su, scala x%3 e "
+                         "crociera %4; in giu', scala x%5")
+              .arg(double(cruiseL2)).arg(double(cruiseR2)).arg(double(scaleUp)).arg(double(cruiseUp)).arg(double(scaleDown)));
+    check(barR2.contains(QStringLiteral("cruise %1").arg(double(cruiseR2), 0, 'f', 2)) && barUp.contains(QLatin1String("scale x2"))
+              && hudRec.contains(QLatin1String("in the bar below")) && !hudRec.contains(QLatin1String("cruise 0"))
+              && !m_mw->m_statusLabel->text().contains(QLatin1String("cruise"))
+              && m_mw->m_driveHud->text().contains(QStringLiteral("speed %1").arg(double(drive->current().speed), 0, 'f', 2)),
+          QStringLiteral("nel REC i numeri nella barra in basso (\"%1\", poi \"%2\"), non sulla vista ferma; finito il REC "
+                         "di nuovo sulla vista").arg(barR2, barUp));
     check(wallMs > 2700,
           QStringLiteral("pilotando il REC non corre piu' del tempo vero: tre secondi di video in %1 ms").arg(wallMs));
 

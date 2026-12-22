@@ -845,6 +845,10 @@ void VideoRecorder::toggleRecord()
     // = intervalli lentissimi per costruzione, non falso allarme da carico GPU).
     m_mainWindow->ui->glWidget->setRecordingActive(true);
     m_mainWindow->m_stopRecordingRequested = false;
+    // L'indicatore della guida libera com'e' nel REC (refreshDriveHud), finche'
+    // la vista si ridisegna.
+    m_mainWindow->refreshDriveHud();
+    if (m_mainWindow->driveRunning()) m_mainWindow->m_driveHud->repaint();
     m_mainWindow->ui->glWidget->setUpdatesEnabled(false);
 
     // I moti fermati per i dialoghi RIPARTONO qui, sotto il clock virtuale:

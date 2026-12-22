@@ -7,7 +7,7 @@
 // IL PASSO. Con un pad collegato un timer a ~60 Hz legge il backend, ripulisce
 // lo stato (zona morta, curva) ed emette stepped(dt); senza pad il timer e'
 // fermo. Il pad e' un comando dal vivo come mouse e tastiera: niente orologi
-// suoi, e durante il REC non comanda (GLWidget::applyGamepadStep).
+// suoi, e durante il REC comanda solo la guida libera (GLWidget::applyGamepadStep).
 #pragma once
 
 #include <QElapsedTimer>
