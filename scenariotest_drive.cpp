@@ -3141,7 +3141,8 @@ void ScenarioTest::runDriveRecordingScenarios()
 
     float tBegin = -1.0f, cruiseKey = 0.0f, yaw = 0.0f, lift = 0.0f, pitch = 0.0f;
     float cruiseL2 = 0.0f, cruiseR2 = 0.0f, scaleUp = 0.0f, cruiseUp = 0.0f, scaleDown = 0.0f;
-    QString barR2, barUp, hudRec;
+    QString hudR2, hudUp;
+    bool hudLive = true;
     const auto padStep = [&](GamepadState p) { pad->setTestState(p); pad->step(1.0f / 60.0f); };
     bool focus = false, padToggled = false;
     int stage = 0;
@@ -3193,8 +3194,8 @@ void ScenarioTest::runDriveRecordingScenarios()
             ++stage;
         } else if (stage == 5 && s > 2.6f) {
             cruiseR2 = drive->current().cruise;
-            barR2 = m_mw->m_statusLabel->text();
-            hudRec = m_mw->m_driveHud->text();
+            hudR2 = m_mw->m_driveHud->text();
+            hudLive &= m_mw->m_driveHud->isVisible() && m_mw->m_driveHud->updatesEnabled() && !gl->updatesEnabled();
             GamepadState p = rest;
             p.buttons = 1u << int(GamepadButton::Up);
             padStep(p);
@@ -3203,7 +3204,7 @@ void ScenarioTest::runDriveRecordingScenarios()
         } else if (stage == 6 && s > 2.8f) {
             scaleUp = c.speedScale;
             cruiseUp = drive->current().cruise;
-            barUp = m_mw->m_statusLabel->text();
+            hudUp = m_mw->m_driveHud->text();
             GamepadState p = rest;
             p.buttons = 1u << int(GamepadButton::Down);
             padStep(p);
@@ -3226,12 +3227,12 @@ void ScenarioTest::runDriveRecordingScenarios()
           QStringLiteral("velocita' dal pad nel REC: R2 per mezzo secondo, crociera %1 -> %2; croce in su, scala x%3 e "
                          "crociera %4; in giu', scala x%5")
               .arg(double(cruiseL2)).arg(double(cruiseR2)).arg(double(scaleUp)).arg(double(cruiseUp)).arg(double(scaleDown)));
-    check(barR2.contains(QStringLiteral("cruise %1").arg(double(cruiseR2), 0, 'f', 2)) && barUp.contains(QLatin1String("scale x2"))
-              && hudRec.contains(QLatin1String("in the bar below")) && !hudRec.contains(QLatin1String("cruise 0"))
-              && !m_mw->m_statusLabel->text().contains(QLatin1String("cruise"))
-              && m_mw->m_driveHud->text().contains(QStringLiteral("speed %1").arg(double(drive->current().speed), 0, 'f', 2)),
-          QStringLiteral("nel REC i numeri nella barra in basso (\"%1\", poi \"%2\"), non sulla vista ferma; finito il REC "
-                         "di nuovo sulla vista").arg(barR2, barUp));
+    const auto firstLine = [](const QString &t) { return t.section(QLatin1Char('\n'), 0, 0); };
+    check(hudLive && hudR2.contains(QStringLiteral("cruise %1").arg(double(cruiseR2), 0, 'f', 2))
+              && hudUp.contains(QLatin1String("scale x2")) && m_mw->m_driveHud->parentWidget() == gl
+              && m_mw->m_driveHud->isVisible(),
+          QStringLiteral("nel REC l'indicatore si ridisegna sopra la vista ferma (%1): \"%2\", poi \"%3\"; finito il REC "
+                         "torna suo figlio").arg(hudLive).arg(firstLine(hudR2), firstLine(hudUp)));
     check(wallMs > 2700,
           QStringLiteral("pilotando il REC non corre piu' del tempo vero: tre secondi di video in %1 ms").arg(wallMs));
 
@@ -3258,6 +3259,18 @@ void ScenarioTest::runDriveRecordingScenarios()
     check(replayed && seen > 3 && err < 1e-3f && drive->trackEnd() >= flight.back().t - 1e-3f,
           QStringLiteral("REC sopra il volo registrato, senza comandi: lo rifa' com'era (%1 letture, scarto massimo %2)")
               .arg(seen).arg(double(err)));
+
+    // ESC A META' REC: l'indicatore lo dice e resta (sotto, la vista ferma non
+    // si ripulisce); finito il REC se ne va.
+    if (!m_mw->driveRunning()) m_mw->m_btnDrive->click();
+    QString stopped;
+    const bool escRecorded = recordRealVideo(1, 30, QStringLiteral("rec-drive-esc.mp4"), [&]() {
+        if (m_mw->driveRunning()) sendKey(QEvent::KeyPress, Qt::Key_Escape);
+        else if (stopped.isEmpty() && m_mw->m_driveHud->isVisible()) stopped = m_mw->m_driveHud->text();
+    }, 0, 1);
+    check(escRecorded && stopped == QLatin1String("DRIVE stopped") && !m_mw->driveRunning()
+              && !m_mw->m_driveHud->isVisible(),
+          QStringLiteral("Esc durante il REC: l'indicatore dice \"%1\"; finito il REC non c'e' piu'").arg(stopped));
     pressNew();
 }
 

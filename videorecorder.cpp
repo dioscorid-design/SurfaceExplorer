@@ -845,8 +845,8 @@ void VideoRecorder::toggleRecord()
     // = intervalli lentissimi per costruzione, non falso allarme da carico GPU).
     m_mainWindow->ui->glWidget->setRecordingActive(true);
     m_mainWindow->m_stopRecordingRequested = false;
-    // L'indicatore della guida libera com'e' nel REC (refreshDriveHud), finche'
-    // la vista si ridisegna.
+    // L'indicatore della guida libera passa sopra la vista (refreshDriveHud)
+    // finche' lei si ridisegna: dopo, resterebbe dipinto anche il vecchio.
     m_mainWindow->refreshDriveHud();
     if (m_mainWindow->driveRunning()) m_mainWindow->m_driveHud->repaint();
     m_mainWindow->ui->glWidget->setUpdatesEnabled(false);
@@ -1391,6 +1391,7 @@ void VideoRecorder::toggleRecord()
     }
 
     m_mainWindow->ui->glWidget->setUpdatesEnabled(true);
+    m_mainWindow->refreshDriveHud();   // l'indicatore della guida torna figlio della vista
 
 #if defined(Q_OS_IOS)
     NativeVideoEncoder::setKeepScreenOn(false);

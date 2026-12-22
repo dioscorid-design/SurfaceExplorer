@@ -359,8 +359,10 @@ void MainWindow::refreshDriveHud()
     GLWidget *gl = ui->glWidget;
     if (!gl || !m_drive) return;
     if (!driveRunning()) {
-        if (m_isRecording && m_driveHud && m_driveHud->isVisible()) m_statusLabel->clear();
-        if (m_driveHud) m_driveHud->hide();
+        // Fermata durante il REC: sotto l'indicatore la vista non si ridisegna,
+        // e nascosto resterebbe dipinto; lo toglie la fine del REC.
+        if (m_driveHud && m_isRecording && m_driveHud->isVisible()) m_driveHud->setText(QStringLiteral("DRIVE stopped"));
+        else if (m_driveHud) m_driveHud->hide();
         if (m_driveTouchOverlay) m_driveTouchOverlay->hide();
         gl->setDriveTouchButtons(0);
         return;
@@ -384,15 +386,6 @@ void MainWindow::refreshDriveHud()
         m_driveHud->setObjectName(QStringLiteral("driveHud"));
         m_driveHud->setTextFormat(Qt::PlainText);
         m_driveHud->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        m_driveHud->setStyleSheet(QStringLiteral(
-            "QLabel#driveHud {"
-            "  color: #ffffff;"
-            "  background-color: rgba(0, 0, 0, 150);"
-            "  border: 1px solid rgba(255, 255, 255, 70);"
-            "  border-radius: 6px;"
-            "  padding: 4px 10px;"
-            "  font-size: 12px;"
-            "}"));
     }
     const CameraDrive::State &s = m_drive->current();
     QString status = QStringLiteral("DRIVE   speed %1   cruise %2")
@@ -431,20 +424,32 @@ void MainWindow::refreshDriveHud()
         keys += QStringLiteral("  Esc stop");
     }
     // DURANTE IL REC la vista non si ridisegna (setUpdatesEnabled(false) del
-    // recorder) e l'indicatore, che e' suo figlio, resterebbe ai numeri
-    // dell'avvio: cambiando velocita' sembrava che non succedesse niente
-    // (segnalato dall'utente, 2026-12-22). I numeri vanno nella barra in basso,
-    // accanto all'avanzamento; sulla vista resta la legenda, ridisegnata una
-    // volta prima che il recorder la fermi.
-    if (m_isRecording) {
-        m_statusLabel->setText(status);
-        status = QStringLiteral("DRIVE   speed, cruise and scale: in the bar below");
+    // recorder), e con lei i suoi figli: l'indicatore restava ai numeri
+    // dell'avvio, e cambiando velocita' sembrava che non succedesse niente
+    // (segnalato dall'utente, 2026-12-22). Li' passa al genitore della vista,
+    // sopra di lei nello stesso punto; finito il REC torna suo figlio. Nei video
+    // non entra comunque. Con lo sfondo pieno: sotto di lui la vista non si
+    // ripulisce, e quello trasparente si sommava a se stesso a ogni numero.
+    QWidget *host = m_isRecording && gl->parentWidget() ? gl->parentWidget() : gl;
+    if (m_driveHud->parentWidget() != host || m_driveHud->styleSheet().isEmpty()) {
+        m_driveHud->setParent(host);
+        m_driveHud->setStyleSheet(QStringLiteral(
+            "QLabel#driveHud {"
+            "  color: #ffffff;"
+            "  background-color: %1;"
+            "  border: 1px solid rgba(255, 255, 255, 70);"
+            "  border-radius: 6px;"
+            "  padding: 4px 10px;"
+            "  font-size: 12px;"
+            "}").arg(host == gl ? QStringLiteral("rgba(0, 0, 0, 150)") : QStringLiteral("rgb(40, 40, 40)")));
     }
+    const QPoint origin = host == gl ? QPoint() : gl->pos();
     const QString text = status + QLatin1Char('\n') + keys;
     // Su una riga se ci sta; altrimenti a capo entro la vista (un telefono),
     // lasciando libera la colonna dei tastini a tocco.
     const int maxWidth = std::max(120, gl->width() - 24 - (touch ? 80 : 0));
     if (m_driveHud->text() != text || m_driveHud->width() > maxWidth) {
+        const QSize before = m_driveHud->size();
         m_driveHud->setText(text);
         m_driveHud->setWordWrap(false);
         const QSize oneLine = m_driveHud->sizeHint();
@@ -454,8 +459,10 @@ void MainWindow::refreshDriveHud()
             m_driveHud->setWordWrap(true);
             m_driveHud->resize(maxWidth, m_driveHud->heightForWidth(maxWidth));
         }
+        // Nel REC non si stringe: la parte scoperta resterebbe dipinta.
+        if (host != gl) m_driveHud->resize(m_driveHud->size().expandedTo(before));
     }
-    m_driveHud->move(12, std::max(0, gl->height() - m_driveHud->height() - 12));
+    m_driveHud->move(origin + QPoint(12, std::max(0, gl->height() - m_driveHud->height() - 12)));
     m_driveHud->show();
     m_driveHud->raise();
 }
