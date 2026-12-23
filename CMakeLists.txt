@@ -285,6 +285,17 @@ qt_add_executable(SurfaceExplorer
 set_source_files_properties(docs/documentation.html PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 set_source_files_properties(icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
+# Col generatore Xcode (iPhone, iPad, Mac App Store) una build interrotta puo'
+# lasciare le risorse vuote, e l'app esce senza: check_resources.cmake. Ninja
+# non ne ha bisogno: cancella da se' cio' che un comando interrotto ha lasciato.
+if(CMAKE_GENERATOR STREQUAL "Xcode")
+    add_custom_target(check_resources
+        COMMAND ${CMAKE_COMMAND} -DAUTOGEN_DIR=${CMAKE_CURRENT_BINARY_DIR}/SurfaceExplorer_autogen
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/check_resources.cmake
+        VERBATIM)
+    add_dependencies(SurfaceExplorer check_resources)
+endif()
+
 # 🔹 Collega le librerie Qt
 target_link_libraries(SurfaceExplorer PRIVATE
     Qt6::Core
