@@ -44,7 +44,7 @@ void ScenarioTest::runUniformLatticeScenarios()
             bool hit = false;
             if (x < on.width()) {
                 const QRgb a = on.pixel(x, y), b = off.pixel(x, y);
-                hit = std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 90;
+                hit = std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 40;
             }
             if (hit) ++run;
             else {
@@ -116,11 +116,47 @@ void ScenarioTest::runUniformLatticeScenarios()
         // In S3 di meno: oltre un quarto di giro le cose tornano a ingrandirsi.
         check(tubes.size() >= 4 && 2 * tubes.back() >= 3 * tubes.front(),
               QStringLiteral("%1: in prospettiva invece la larghezza cambia con la distanza (%2)").arg(name, text(tubes)));
-        // Il colore e' quello scelto, senza la luce.
-        int exact = 0;
-        for (int x = 0; x < on.width(); ++x)
-            if (QColor(on.pixel(x, on.height() / 2)) == color) ++exact;
-        check(exact > 4, QStringLiteral("%1: il colore scelto, senza luce ne' ombra (%2 pixel sulla riga)").arg(name).arg(exact));
+        // LE LINEE SPESSE SONO TONDE (segnalazione dell'utente, 2026-12-23: da
+        // spesse erano piatte): in mezzo il colore scelto, verso i bordi piu'
+        // scuro. Sulle linee isolate della riga.
+        {
+            m_mw->m_latticeThickness->setValue(60);
+            const QImage thick = grab(name + QStringLiteral("-uniform-thick"));
+            const int y = thick.height() / 2;
+            const int wanted = int(std::lround(2.0 * gl->uniformLatticePixelRadius(thick.size())));
+            const auto lit = [&](int x) {
+                const QRgb a = thick.pixel(x, y), b = off.pixel(x, y);
+                return std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 40;
+            };
+            int start = -1, round = 0, seen = 0;
+            QString profile;
+            for (int x = 0; x < thick.width(); ++x) {
+                if (lit(x)) {
+                    if (start < 0) start = x;
+                    continue;
+                }
+                if (start > 0 && std::abs(x - start - wanted) <= 3) {
+                    const int w = x - start;
+                    const auto red = [&](double at) { return qRed(thick.pixel(start + int(at * w), y)); };
+                    // Quelle che sfumano in lontananza no: il loro rosso e' misto al fondo.
+                    if (red(0.5) < 250) {
+                        start = -1;
+                        continue;
+                    }
+                    ++seen;
+                    if (red(0.25) < red(0.5) && red(0.75) < red(0.5) && red(0.08) < red(0.25) - 15
+                        && red(0.92) < red(0.75) - 15)
+                        ++round;
+                    if (profile.isEmpty())
+                        profile = QStringLiteral("%1 %2 %3 %4 %5").arg(red(0.08)).arg(red(0.25)).arg(red(0.5)).arg(red(0.75)).arg(red(0.92));
+                }
+                start = -1;
+            }
+            check(seen >= 2 && round == seen,
+                  QStringLiteral("%1: spesse %2 pixel le linee sono tonde, chiare in mezzo e scure ai bordi (%3 su %4; rosso %5)")
+                      .arg(name).arg(wanted).arg(round).arg(seen).arg(profile));
+            m_mw->m_latticeThickness->setValue(13);
+        }
 
         // Le altre proiezioni: si disegna, e le linee non sono i tubi.
         for (const int mode : { int(GLWidget::Ortho4D), int(GLWidget::PerspectiveWide4D) }) {

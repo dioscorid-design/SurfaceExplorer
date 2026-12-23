@@ -2038,7 +2038,7 @@ void MainWindow::setupObjectsDock()
         linesLay->addWidget(m_latticeLines, 1);
         m_latticeLinesRow->setToolTip(QStringLiteral(
             "Perspective: tubes, thinner the farther they are. Uniform: lines of the same thickness at every distance, "
-            "like the beams of photocells, in the plain colour you choose, without light and shade."));
+            "like the beams of photocells, in the colour you choose whatever the light."));
     }
     // Lo spessore dei tubi, in unita' della scena: il raggio di curvatura non
     // lo cambia (GLWidget::setSceneLatticeThickness).
@@ -2286,7 +2286,7 @@ void MainWindow::refreshLatticeControls()
     m_latticeColorRow->setEnabled(on);
     const bool uniform = gl->sceneLatticeUniform();
     m_latticeColor->setToolTip(uniform
-        ? QStringLiteral("Colour of the lattice lines, drawn as it is: the light does not shade them.")
+        ? QStringLiteral("Colour of the lattice lines, whatever the light of the scene.")
         : QStringLiteral("Colour of the lattice walls. It is the base colour: the light still shades them, as it does the "
                          "objects."));
     const QSignalBlocker linesBlocker(m_latticeLines);

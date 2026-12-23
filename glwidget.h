@@ -1784,8 +1784,9 @@ public:
     // LA GABBIA UNIFORME (richiesta dell'utente, 2026-12-23): le linee larghe
     // uguali sullo schermo a ogni distanza, come i fasci delle cellule
     // fotoelettriche, invece dei tubi in prospettiva. Nastri rivolti allo
-    // schermo, del colore scelto senza la luce (nel LatticeUbo, screen.w; in
-    // S3 resta la nebbia). E' della scena come spessore e colore: la porta il
+    // schermo, tondi come tubi (piatti non piacevano, da spessi: l'utente,
+    // 2026-12-23), del colore scelto senza la luce della scena (nel
+    // LatticeUbo, screen.w; in S3 resta la nebbia). E' della scena come spessore e colore: la porta il
     // cambio di spazio; chiave "latticeUniform", scritta solo se accesa.
     void setSceneLatticeUniform(bool on);
     bool sceneLatticeUniform() const { return m_sceneLatticeUniform; }
@@ -3151,8 +3152,10 @@ private:
     // Poi il tubo corto degli spigoli fitti di S3 (4 anelli, 6 lati).
     enum LatticeMeshKind { LatticeTubePerspective, LatticeTubeArc0, LatticeTubeArc1, LatticeTubeArc2, LatticeTubeArc3,
                            LatticeTubeShort, LatticeSphereFine, LatticeSphereCoarse,
-                           // La gabbia uniforme: nastri di 8, 32, 16 e 4 tratti, e il disco dei vertici.
-                           LatticeRibbon8, LatticeRibbon32, LatticeRibbon16, LatticeRibbon4, LatticeDisc,
+                           // La gabbia uniforme: nastri bombati di 8, 32, 16 e 4 tratti (Thin: con
+                           // meno strisce di traverso), e il disco dei vertici.
+                           LatticeRibbon8, LatticeRibbon32, LatticeRibbon16, LatticeRibbon8Thin, LatticeRibbon4,
+                           LatticeDisc,
                            LatticeMeshCount };
     struct LatticeMesh { int first = 0; int count = 0; };
     LatticeMesh m_latticeMesh[LatticeMeshCount];

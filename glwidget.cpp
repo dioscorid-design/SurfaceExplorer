@@ -7109,26 +7109,38 @@ bool GLWidget::createLatticePipeline()
     addTube(4, 6);   // LatticeTubeShort, gli spigoli fitti di S3
     addSphere(kLatticeAround / 2 + 1, kLatticeAround);
     addSphere(2, kLatticeArcAround[3] + 1);
-    // - LA GABBIA UNIFORME: i nastri, a = il lato (-1, 1), c = 2; e il disco dei
-    //   vertici, s = frazione del raggio, a = angolo, c = 3. Li stende sullo
-    //   schermo il vertex shader (ub.screen.w).
-    const auto addRibbon = [&](int along) {
+    // - LA GABBIA UNIFORME: i nastri, a = la frazione della mezza larghezza (da
+    //   -1 a 1), c = 2; e il disco dei vertici, s = frazione del raggio, a =
+    //   angolo, c = 3. Li stende sullo schermo il vertex shader (ub.screen.w),
+    //   bombati verso chi guarda come mezzo tubo e mezza sfera: per questo le
+    //   strisce di traverso, a passi uguali d'angolo.
+    const auto addRibbon = [&](int along, int across) {
         beginMesh();
-        for (int i = 0; i < along; ++i) {
-            const float s0 = float(i) / along, s1 = float(i + 1) / along;
-            const float quad[18] = {s0, -1.0f, 2.0f, s1, -1.0f, 2.0f, s1, 1.0f, 2.0f,
-                                    s0, -1.0f, 2.0f, s1, 1.0f, 2.0f, s0, 1.0f, 2.0f};
-            verts.insert(verts.end(), quad, quad + 18);
-        }
+        for (int i = 0; i < along; ++i)
+            for (int j = 0; j < across; ++j) {
+                const float s0 = float(i) / along, s1 = float(i + 1) / along;
+                const float a0 = std::sin(3.14159265f * (float(j) / across - 0.5f));
+                const float a1 = std::sin(3.14159265f * (float(j + 1) / across - 0.5f));
+                const float quad[18] = {s0, a0, 2.0f, s1, a0, 2.0f, s1, a1, 2.0f,
+                                        s0, a0, 2.0f, s1, a1, 2.0f, s0, a1, 2.0f};
+                verts.insert(verts.end(), quad, quad + 18);
+            }
         endMesh();
     };
-    for (int along : { 8, 32, 16, 4 }) addRibbon(along);
+    addRibbon(8, 8);
+    addRibbon(32, 8);
+    addRibbon(16, 8);
+    addRibbon(8, 2);   // le fasce lontane di H3 da fuori, decine di migliaia
+    addRibbon(4, 4);
     beginMesh();
-    for (int j = 0; j < 12; ++j) {
-        const float a0 = 6.2831853f * float(j) / 12.0f, a1 = 6.2831853f * float(j + 1) / 12.0f;
-        const float tri[9] = {0.0f, a0, 3.0f, 1.0f, a0, 3.0f, 1.0f, a1, 3.0f};
-        verts.insert(verts.end(), tri, tri + 9);
-    }
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 12; ++j) {
+            const float r0 = std::sin(1.57079633f * float(i) / 3.0f), r1 = std::sin(1.57079633f * float(i + 1) / 3.0f);
+            const float a0 = 6.2831853f * float(j) / 12.0f, a1 = 6.2831853f * float(j + 1) / 12.0f;
+            const float quad[18] = {r0, a0, 3.0f, r1, a0, 3.0f, r1, a1, 3.0f,
+                                    r0, a0, 3.0f, r1, a1, 3.0f, r0, a1, 3.0f};
+            verts.insert(verts.end(), quad, quad + 18);
+        }
     endMesh();
     m_latticeVbo = rhi()->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, quint32(verts.size() * sizeof(float)));
     m_latticeUbo = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(LatticeUbo));
@@ -7244,15 +7256,29 @@ bool GLWidget::createLatticePipeline()
         // schermo e' cell per la scala nel punto, misurata di traverso alla
         // linea (di scorcio la linea e' corta, la cella no): sotto 10
         // larghezze di linea la linea sfuma, sotto 2 non c'e'.
-        "float cellCover(mat4 m, vec4 axis, float cell, float px) {\n"
-        "    float r = 0.02 * cell;\n"
+        // Rende i pixel per unita' di lunghezza nel punto (0: dietro la camera).
+        "float pixelsPerUnit(mat4 m, vec4 axis, float r) {\n"
         "    vec4 ca = toClip(m * axis);\n"
         "    vec4 c1 = toClip(m * tubePoint(axis, vec4(1.0, 0.0, 0.0, 0.0), r));\n"
         "    vec4 c2 = toClip(m * tubePoint(axis, vec4(0.0, 1.0, 0.0, 0.0), r));\n"
-        "    if (ca.w < 1.0e-6 || c1.w < 1.0e-6 || c2.w < 1.0e-6) return 1.0;\n"
+        "    if (ca.w < 1.0e-6 || c1.w < 1.0e-6 || c2.w < 1.0e-6) return 0.0;\n"
         "    vec2 sa = ca.xy / ca.w;\n"
-        "    float size = 50.0 * max(length((c1.xy / c1.w - sa) * ub.screen.xy), length((c2.xy / c2.w - sa) * ub.screen.xy));\n"
-        "    return smoothstep(4.0 * px, 20.0 * px, size);\n"
+        "    return max(length((c1.xy / c1.w - sa) * ub.screen.xy), length((c2.xy / c2.w - sa) * ub.screen.xy)) / r;\n"
+        "}\n"
+        // IL RILIEVO: di quanto la linea sporge verso chi guarda, in profondita'
+        // (NDC), se e' un tubo di raggio r: il gradiente della profondita' nel
+        // punto, dalle tre direzioni ortogonali, per r. Vale in ogni spazio e
+        // proiezione. Senza, linee e giunti sarebbero alla stessa profondita' e
+        // ai vertici si vedrebbero i dischi appoggiati sopra.
+        "float bulge(mat4 m, vec4 axis, float s, float r) {\n"
+        "    vec4 along = (ub.euclid.x > 0.5) ? vec4(0.0, 0.0, 1.0, 0.0)\n"
+        "               : (ub.sphere.x > 0.5) ? vec4(0.0, 0.0, cos(s), -sin(s)) : vec4(0.0, 0.0, cosh(s), sinh(s));\n"
+        "    vec4 c0 = toClip(m * axis);\n"
+        "    vec4 c1 = toClip(m * tubePoint(axis, vec4(1.0, 0.0, 0.0, 0.0), r));\n"
+        "    vec4 c2 = toClip(m * tubePoint(axis, vec4(0.0, 1.0, 0.0, 0.0), r));\n"
+        "    vec4 c3 = toClip(m * tubePoint(axis, along, r));\n"
+        "    if (min(min(c0.w, c1.w), min(c2.w, c3.w)) < 1.0e-6) return 0.0;\n"
+        "    return length(vec3(c1.z / c1.w, c2.z / c2.w, c3.z / c3.w) - c0.z / c0.w);\n"
         "}\n"
         "void uniformLine(mat4 m, float s, float edge) {\n"
         "    vec4 h = m * axisPoint(s);\n"
@@ -7270,16 +7296,25 @@ bool GLWidget::createLatticePipeline()
         "        along = (big > 0.0) ? normalize(along / big) : vec2(1.0, 0.0);\n"
         "        across = tube.y * vec2(-along.y, along.x);\n"
         "    }\n"
-        "    v_pos = h.xyz;\n"
+        // Dove si e' nella sezione, in raggi: il fragment ne fa il tondo.
+        "    v_pos = (tube.z > 2.5) ? vec3(across, 0.0) : vec3(tube.y, 0.0, 0.0);\n"
         "    v_normal = vec4(0.0);\n"
         // In S3 la cella e' lo spigolo piu' corto (params.y), altrove il lato.
-        "    v_cover = min(ub.screen.w / ub.screen.z, 1.0) * pieceCover(h.xyz) * cellCover(m, axisPoint(s), ub.params.y, px);\n"
+        "    v_cover = min(ub.screen.w / ub.screen.z, 1.0) * pieceCover(h.xyz);\n"
+        "    float cell = ub.params.y;\n"
+        "    float scale = pixelsPerUnit(m, axisPoint(s), 0.02 * cell);\n"
+        "    float depth = 0.0;\n"
+        "    if (scale > 0.0) {\n"
+        "        v_cover *= smoothstep(4.0 * px, 20.0 * px, scale * cell);\n"
+        "        depth = bulge(m, axisPoint(s), s, min(px / scale, cell)) * sqrt(max(0.0, 1.0 - dot(v_pos, v_pos)));\n"
+        "    }\n"
         "    v_fogDepth = 0.0;\n"
         "    v_side = 1.0;\n"
         "    if (ub.sphere.z > 0.5) v_side = (g_image > 0.5) ? -h.w : h.w;\n"
         "    else if (ub.sphere.x > 0.5 && ub.params.w < 0.5) v_fogDepth = atan(length(h.xyz), h.w) + 3.14159265 * g_image;\n"
         "    vec4 clip = toClip(h);\n"
         "    clip.xy += across * px / ub.screen.xy * clip.w;\n"
+        "    clip.z -= depth * clip.w;\n"
         "    gl_Position = clip;\n"
         "    v_panorama = g_pano;\n"
         "}\n"
@@ -7393,10 +7428,13 @@ bool GLWidget::createLatticePipeline()
         "        c = -v_normal.w / max(length(v_pos), 1.0e-6);\n"
         "    }\n"
         "    float diff = (0.3 + 0.7 * abs(c)) * ub.params.z;\n"
-        // La gabbia uniforme: luce propria, il colore scelto; dove e' sfumata
-        // del tutto non scrive la profondita'.
+        // La gabbia uniforme: luce propria, il colore scelto in mezzo alla linea
+        // e il chiaroscuro di un tubo verso i bordi, che le linee di pochi
+        // pixel non hanno (sarebbero solo piu' scure); dove e' sfumata del
+        // tutto non scrive la profondita'.
         "    if (ub.screen.w > 0.0 && v_cover < 0.004) discard;\n"
-        "    if (ub.screen.w > 0.0) diff = 1.0;\n"
+        "    if (ub.screen.w > 0.0)\n"
+        "        diff = 1.0 - 0.7 * smoothstep(1.0, 3.0, ub.screen.w) * (1.0 - sqrt(max(0.0, 1.0 - dot(v_pos.xy, v_pos.xy))));\n"
         "    vec3 rgb = ub.color.rgb * diff;\n"
         // La nebbia di S3, come le mesh (surface.frag, sphericalFog).
         "    if (ub.sphere.x > 0.5) rgb = mix(ub.fog.rgb, rgb, exp(-ub.fog.a * max(v_fogDepth, 0.0)));\n"
@@ -8047,6 +8085,8 @@ void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
         switch (kind) {
         case LatticeTubeArc0: return LatticeRibbon32;
         case LatticeTubeArc1: return LatticeRibbon16;
+        case LatticeTubeArc2:
+        case LatticeTubeArc3: return LatticeRibbon8Thin;
         case LatticeTubeShort: return LatticeRibbon4;
         case LatticeSphereFine:
         case LatticeSphereCoarse: return LatticeDisc;
