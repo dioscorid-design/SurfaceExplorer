@@ -286,14 +286,16 @@ set_source_files_properties(docs/documentation.html PROPERTIES MACOSX_PACKAGE_LO
 set_source_files_properties(icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
 # Col generatore Xcode (iPhone, iPad, Mac App Store) una build interrotta puo'
-# lasciare le risorse vuote, e l'app esce senza: check_resources.cmake. Ninja
-# non ne ha bisogno: cancella da se' cio' che un comando interrotto ha lasciato.
+# lasciare le risorse vuote, e l'app esce senza: rcc passa da rcc_atomic.sh, che
+# non lascia file a meta'. Ninja non ne ha bisogno: cancella da se' cio' che un
+# comando interrotto ha lasciato.
 if(CMAKE_GENERATOR STREQUAL "Xcode")
-    add_custom_target(check_resources
-        COMMAND ${CMAKE_COMMAND} -DAUTOGEN_DIR=${CMAKE_CURRENT_BINARY_DIR}/SurfaceExplorer_autogen
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/check_resources.cmake
-        VERBATIM)
-    add_dependencies(SurfaceExplorer check_resources)
+    get_target_property(SE_RCC Qt6::rcc LOCATION)
+    configure_file(rcc_atomic.sh.in "${CMAKE_CURRENT_BINARY_DIR}/rcc_atomic.sh" @ONLY)
+    file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/rcc_atomic.sh"
+         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    set_target_properties(SurfaceExplorer PROPERTIES
+        AUTORCC_EXECUTABLE "${CMAKE_CURRENT_BINARY_DIR}/rcc_atomic.sh")
 endif()
 
 # 🔹 Collega le librerie Qt
