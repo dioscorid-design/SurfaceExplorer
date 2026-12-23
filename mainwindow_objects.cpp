@@ -2028,6 +2028,18 @@ void MainWindow::setupObjectsDock()
         m_latticeCellsRow->setVisible(false);
     }
     latticeSlider(latticeRow(QStringLiteral("Density"), m_latticeDensityRow), m_latticeDensity, m_latticeDensityValue);
+    // I tubi in prospettiva o la gabbia uniforme (GLWidget::setSceneLatticeUniform).
+    {
+        QHBoxLayout *linesLay = latticeRow(QStringLiteral("Lines"), m_latticeLinesRow);
+        m_latticeLines = new QComboBox(m_latticeLinesRow);
+        m_latticeLines->addItem(QStringLiteral("Perspective"));
+        m_latticeLines->addItem(QStringLiteral("Uniform"));
+        UiStyleManager::fitComboPopupForMobile(m_latticeLines);   // solo mobile
+        linesLay->addWidget(m_latticeLines, 1);
+        m_latticeLinesRow->setToolTip(QStringLiteral(
+            "Perspective: tubes, thinner the farther they are. Uniform: lines of the same thickness at every distance, "
+            "like the beams of photocells, in the plain colour you choose, without light and shade."));
+    }
     // Lo spessore dei tubi, in unita' della scena: il raggio di curvatura non
     // lo cambia (GLWidget::setSceneLatticeThickness).
     latticeSlider(latticeRow(QStringLiteral("Thickness"), m_latticeThicknessRow), m_latticeThickness, m_latticeThicknessValue);
@@ -2041,8 +2053,6 @@ void MainWindow::setupObjectsDock()
         "the corners of the central cube stay where they were."));
     QHBoxLayout *colorLay = latticeRow(QStringLiteral("Color"), m_latticeColorRow);
     m_latticeColor = new QPushButton(m_latticeColorRow);
-    m_latticeColor->setToolTip(QStringLiteral(
-        "Colour of the lattice walls. It is the base colour: the light still shades them, as it does the objects."));
     m_latticeColor->setMinimumHeight(UiStyleManager::kSliderMinHeight / 2);
     colorLay->addWidget(m_latticeColor, 1);
     int latticeLabelWidth = 0;
@@ -2065,6 +2075,12 @@ void MainWindow::setupObjectsDock()
     connect(m_latticeCells, QOverload<int>::of(&QComboBox::activated), this, [this](int row) {
         if (m_refreshingObjects || !ui->glWidget) return;
         ui->glWidget->setSphericalLatticeTiling(s3TilingFromCells(m_latticeCells->itemData(row).toInt()));
+        refreshLatticeControls();
+        m_sceneObjectsChanged = true;
+    });
+    connect(m_latticeLines, QOverload<int>::of(&QComboBox::activated), this, [this](int row) {
+        if (m_refreshingObjects || !ui->glWidget) return;
+        ui->glWidget->setSceneLatticeUniform(row == 1);
         refreshLatticeControls();
         m_sceneObjectsChanged = true;
     });
@@ -2268,6 +2284,14 @@ void MainWindow::refreshLatticeControls()
         .arg(color.name()).arg(color.red()).arg(color.green()).arg(color.blue()));
     const bool on = gl->sceneLattice();
     m_latticeColorRow->setEnabled(on);
+    const bool uniform = gl->sceneLatticeUniform();
+    m_latticeColor->setToolTip(uniform
+        ? QStringLiteral("Colour of the lattice lines, drawn as it is: the light does not shade them.")
+        : QStringLiteral("Colour of the lattice walls. It is the base colour: the light still shades them, as it does the "
+                         "objects."));
+    const QSignalBlocker linesBlocker(m_latticeLines);
+    m_latticeLines->setCurrentIndex(uniform ? 1 : 0);
+    m_latticeLinesRow->setEnabled(on);
     const QSignalBlocker blocker(m_latticeCheck);
     const QSignalBlocker sliderBlocker(m_latticeDensity);
     const QSignalBlocker thicknessBlocker(m_latticeThickness);
@@ -2331,11 +2355,13 @@ void MainWindow::refreshLatticeControls()
     // Accanto il livello disegnato (lo spessore effettivo / 0.005, almeno 1):
     // lo stesso del cursore, salvo il tetto in raggi degli spazi curvi. Solo
     // col reticolo acceso: in S3 il tetto viene dallo spigolo piu' corto, e
-    // chiederlo genera il reticolo, che a reticolo spento non serve.
+    // chiederlo genera il reticolo, che a reticolo spento non serve. Le linee
+    // uniformi non hanno tetti: il livello scelto.
     if (!on) {
         m_latticeThicknessValue->clear();
     } else {
-        const double drawnThickness = h3   ? gl->hyperbolicLatticeEffectiveThickness()
+        const double drawnThickness = uniform ? gl->sceneLatticeThickness()
+                                    : h3 ? gl->hyperbolicLatticeEffectiveThickness()
                                     : s3 ? gl->sphericalLatticeEffectiveThickness()
                                          : gl->sceneLatticeThickness();
         m_latticeThicknessValue->setText(QString::number(latticeSliderFromThickness(drawnThickness)));
@@ -2345,6 +2371,10 @@ void MainWindow::refreshLatticeControls()
         "fine lines), to 100 (0.5), in steps of 0.005 scene units.");
     m_latticeThicknessRow->setToolTip(
         !on  ? QStringLiteral("Turn the Lattice on to choose its thickness.")
+        : uniform
+             ? QStringLiteral("Lattice thickness: the width of the lines on the screen, the same at every distance, from "
+                              "1, the thinnest and the default, to 100. It follows the height of the view: images and "
+                              "videos show the lines as the screen does.")
         : h3 ? thicknessScale + QStringLiteral(" Changing the radius of curvature leaves it as it is, except that a tube "
                                                "never exceeds 0.3 radii of curvature, or it would close the cubes: the "
                                                "number on the right is the thickness actually drawn.")
@@ -2407,6 +2437,7 @@ void MainWindow::writeSceneLattice(QJsonObject &json) const
     json["latticeDensity"] = gl->sceneLatticeDensity();
     json["latticeColor"] = gl->sceneLatticeColor().name();
     json["latticeThickness"] = gl->sceneLatticeThickness();
+    if (gl->sceneLatticeUniform()) json["latticeUniform"] = true;
 }
 
 void MainWindow::applySceneLatticeJson(const QJsonObject &json, double defaultThickness)
@@ -2415,6 +2446,7 @@ void MainWindow::applySceneLatticeJson(const QJsonObject &json, double defaultTh
     gl->setSceneLattice(json.value(QStringLiteral("lattice")).toBool(false));
     gl->setSceneLatticeDensity(qBound(0.0, json.value(QStringLiteral("latticeDensity")).toDouble(1.0), 1.0));
     gl->setSceneLatticeThickness(json.value(QStringLiteral("latticeThickness")).toDouble(defaultThickness));
+    gl->setSceneLatticeUniform(json.value(QStringLiteral("latticeUniform")).toBool(false));
     const QColor latticeColor(json.value(QStringLiteral("latticeColor")).toString());
     gl->setSceneLatticeColor(latticeColor.isValid() ? latticeColor : GLWidget::defaultSceneLatticeColor());
 }

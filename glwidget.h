@@ -1781,6 +1781,22 @@ public:
     static constexpr double kSceneLatticeMaxThickness = kSceneLatticeThicknessStep * kSceneLatticeThicknessLevels;
     static constexpr double kSceneLatticeDefaultThickness = kSceneLatticeMinThickness;
     static constexpr double kSceneLatticeThicknessBefore = 0.05;
+    // LA GABBIA UNIFORME (richiesta dell'utente, 2026-12-23): le linee larghe
+    // uguali sullo schermo a ogni distanza, come i fasci delle cellule
+    // fotoelettriche, invece dei tubi in prospettiva. Nastri rivolti allo
+    // schermo, del colore scelto senza la luce (nel LatticeUbo, screen.w; in
+    // S3 resta la nebbia). E' della scena come spessore e colore: la porta il
+    // cambio di spazio; chiave "latticeUniform", scritta solo se accesa.
+    void setSceneLatticeUniform(bool on);
+    bool sceneLatticeUniform() const { return m_sceneLatticeUniform; }
+    // La larghezza delle linee uniformi dallo stesso spessore: 1.5 pixel al
+    // livello 1 e un quarto di pixel in piu' a livello, in una vista alta 1080.
+    // In proporzione all'altezza: un'immagine o un video sono lo schermo in
+    // grande (l'uscita puo' mostrarne solo una fascia, m_captureVerticalScale).
+    static constexpr double kUniformLatticeWidth = 1.5;
+    static constexpr double kUniformLatticeWidthStep = 0.25;
+    static constexpr double kUniformLatticeViewHeight = 1080.0;
+    double uniformLatticePixelRadius(const QSize &outputSize) const;
     // Il tetto del raggio del tubo, in raggi: la camera al centro della cella
     // dista 0.84 raggi dagli spigoli; oltre i tubi chiuderebbero il cubo.
     static constexpr double kH3LatticeMaxTubeRadius = 0.3;
@@ -3069,6 +3085,7 @@ private:
     // Colore base delle pareti (prima della luce): nel LatticeUbo, color.
     QColor m_sceneLatticeColor = defaultSceneLatticeColor();
     double m_sceneLatticeThickness = kSceneLatticeDefaultThickness;
+    bool m_sceneLatticeUniform = false;
     // IL PEZZO DEL {4,3,4} DI R3, nel reticolo dei lati (cubo centrale
     // [-1/2, 1/2]^3), generato al primo uso e uguale ovunque: gli spigoli come
     // inizio (x, y, z) e asse (w: 0 x, 1 y, 2 z), in ordine di distanza dal
@@ -3133,7 +3150,10 @@ private:
     // semplice (primo vertice e quanti).
     // Poi il tubo corto degli spigoli fitti di S3 (4 anelli, 6 lati).
     enum LatticeMeshKind { LatticeTubePerspective, LatticeTubeArc0, LatticeTubeArc1, LatticeTubeArc2, LatticeTubeArc3,
-                           LatticeTubeShort, LatticeSphereFine, LatticeSphereCoarse, LatticeMeshCount };
+                           LatticeTubeShort, LatticeSphereFine, LatticeSphereCoarse,
+                           // La gabbia uniforme: nastri di 8, 32, 16 e 4 tratti, e il disco dei vertici.
+                           LatticeRibbon8, LatticeRibbon32, LatticeRibbon16, LatticeRibbon4, LatticeDisc,
+                           LatticeMeshCount };
     struct LatticeMesh { int first = 0; int count = 0; };
     LatticeMesh m_latticeMesh[LatticeMeshCount];
     std::vector<float> m_latticeVertices;   // le maglie canoniche, fino al caricamento nel VBO

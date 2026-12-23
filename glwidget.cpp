@@ -6799,7 +6799,8 @@ static constexpr float kLatticeMinPixelRadius = 0.75f;
 // istanze arrivano gia' nel riferimento della camera); params = raggio del
 // tubo, lato, intensita' della luce, 1 se la proiezione e' ortogonale; screen
 // = meta' larghezza e meta' altezza dell'uscita in pixel, raggio minimo di un
-// tubo sullo schermo in pixel (kLatticeMinPixelRadius); euclid = 1 per il
+// tubo sullo schermo in pixel (kLatticeMinPixelRadius), mezza larghezza in
+// pixel delle linee della gabbia uniforme (0 = i tubi); euclid = 1 per il
 // {4,3,4} di R3 (istanze affini, tubi cilindrici, raggio e lato in unita'
 // della scena), poi dove la sua dissolvenza comincia e finisce (distanza
 // dalla camera, in unita' della scena; uguali = nessuna), e 1 nel Panorama
@@ -6856,6 +6857,7 @@ void GLWidget::resetSceneLattice()
     m_sceneLatticeDensity = 1.0;
     m_sceneLatticeColor = defaultSceneLatticeColor();
     m_sceneLatticeThickness = kSceneLatticeDefaultThickness;
+    m_sceneLatticeUniform = false;
     m_flatLatticeSide = flatLatticeSideForRadius(kH3DefaultCurvatureRadius);
     update();
 }
@@ -6993,6 +6995,21 @@ void GLWidget::setSceneLatticeThickness(double sceneUnits)
     update();
 }
 
+void GLWidget::setSceneLatticeUniform(bool on)
+{
+    if (on == m_sceneLatticeUniform) return;
+    m_sceneLatticeUniform = on;
+    update();
+}
+
+double GLWidget::uniformLatticePixelRadius(const QSize &outputSize) const
+{
+    const double level = m_sceneLatticeThickness / kSceneLatticeThicknessStep;
+    const double width = kUniformLatticeWidth + kUniformLatticeWidthStep * (level - 1.0);
+    const double viewHeight = double(outputSize.height()) / double(m_captureVerticalScale);
+    return 0.5 * width * viewHeight / kUniformLatticeViewHeight;
+}
+
 double GLWidget::hyperbolicLatticeTubeRadius() const
 {
     return std::min(m_sceneLatticeThickness * m_h3RadiiPerSceneUnit, kH3LatticeMaxTubeRadius);
@@ -7092,6 +7109,27 @@ bool GLWidget::createLatticePipeline()
     addTube(4, 6);   // LatticeTubeShort, gli spigoli fitti di S3
     addSphere(kLatticeAround / 2 + 1, kLatticeAround);
     addSphere(2, kLatticeArcAround[3] + 1);
+    // - LA GABBIA UNIFORME: i nastri, a = il lato (-1, 1), c = 2; e il disco dei
+    //   vertici, s = frazione del raggio, a = angolo, c = 3. Li stende sullo
+    //   schermo il vertex shader (ub.screen.w).
+    const auto addRibbon = [&](int along) {
+        beginMesh();
+        for (int i = 0; i < along; ++i) {
+            const float s0 = float(i) / along, s1 = float(i + 1) / along;
+            const float quad[18] = {s0, -1.0f, 2.0f, s1, -1.0f, 2.0f, s1, 1.0f, 2.0f,
+                                    s0, -1.0f, 2.0f, s1, 1.0f, 2.0f, s0, 1.0f, 2.0f};
+            verts.insert(verts.end(), quad, quad + 18);
+        }
+        endMesh();
+    };
+    for (int along : { 8, 32, 16, 4 }) addRibbon(along);
+    beginMesh();
+    for (int j = 0; j < 12; ++j) {
+        const float a0 = 6.2831853f * float(j) / 12.0f, a1 = 6.2831853f * float(j + 1) / 12.0f;
+        const float tri[9] = {0.0f, a0, 3.0f, 1.0f, a0, 3.0f, 1.0f, a1, 3.0f};
+        verts.insert(verts.end(), tri, tri + 9);
+    }
+    endMesh();
     m_latticeVbo = rhi()->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, quint32(verts.size() * sizeof(float)));
     m_latticeUbo = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(LatticeUbo));
     if (!m_latticeVbo->create() || !m_latticeUbo->create()) return false;
@@ -7175,6 +7213,76 @@ bool GLWidget::createLatticePipeline()
         "    if (ub.euclid.x > 0.5) return axis + r * dir;\n"
         "    return (ub.sphere.x > 0.5) ? cos(r) * axis + sin(r) * dir : cosh(r) * axis + sinh(r) * dir;\n"
         "}\n"
+        "vec4 axisPoint(float s) {\n"
+        "    if (ub.euclid.x > 0.5) return vec4(0.0, 0.0, s, 1.0);\n"
+        "    return (ub.sphere.x > 0.5) ? vec4(0.0, 0.0, sin(s), cos(s)) : vec4(0.0, 0.0, sinh(s), cosh(s));\n"
+        "}\n"
+        // Dove il pezzo di R3 si dissolve: verso il suo bordo e, in ortogonale,
+        // verso le facce della fetta.
+        "float pieceCover(vec3 p) {\n"
+        "    float cover = 1.0;\n"
+        // In R3 il pezzo e' finito e non rimpicciolisce come in H3: verso il
+        // suo bordo si dissolve, invece di finire di netto.
+        "    if (ub.euclid.z > ub.euclid.y) cover *= 1.0 - smoothstep(ub.euclid.y, ub.euclid.z, length(p));\n"
+        // In ortogonale il pezzo e' una fetta attorno al punto guardato: si
+        // dissolve verso le sue facce (davanti e dietro), e tutto insieme
+        // quando le celle diventano troppo piccole.
+        "    if (ub.slab.w > 0.0) cover *= ub.slab.w * (1.0 - smoothstep(ub.slab.y, ub.slab.z, abs(p.z - ub.slab.x)));\n"
+        "    return cover;\n"
+        "}\n"
+        // LA GABBIA UNIFORME: il nastro e il disco si stendono sullo schermo,
+        // larghi ub.screen.w pixel per parte a ogni distanza. La direzione
+        // della linea viene da due suoi punti in coordinate omogenee, senza
+        // dividere per w: dove le linee sono dritte (le prospettive e R3 in
+        // ortogonale) bastano i due estremi, e vale anche per quelle che
+        // passano dietro la camera; altrove (le viste da fuori, il Panorama)
+        // la tangente dell'arco. Lo scarto e' proporzionale a w, quindi esatto
+        // anche fra un anello e l'altro.
+        // LE CELLE TROPPO PICCOLE SFUMANO: larghe sempre uguali, le linee
+        // lontane si toccherebbero in una macchia piena (l'orlo della palla di
+        // Poincare', il fondo del semispazio). La grandezza della cella sullo
+        // schermo e' cell per la scala nel punto, misurata di traverso alla
+        // linea (di scorcio la linea e' corta, la cella no): sotto 10
+        // larghezze di linea la linea sfuma, sotto 2 non c'e'.
+        "float cellCover(mat4 m, vec4 axis, float cell, float px) {\n"
+        "    float r = 0.02 * cell;\n"
+        "    vec4 ca = toClip(m * axis);\n"
+        "    vec4 c1 = toClip(m * tubePoint(axis, vec4(1.0, 0.0, 0.0, 0.0), r));\n"
+        "    vec4 c2 = toClip(m * tubePoint(axis, vec4(0.0, 1.0, 0.0, 0.0), r));\n"
+        "    if (ca.w < 1.0e-6 || c1.w < 1.0e-6 || c2.w < 1.0e-6) return 1.0;\n"
+        "    vec2 sa = ca.xy / ca.w;\n"
+        "    float size = 50.0 * max(length((c1.xy / c1.w - sa) * ub.screen.xy), length((c2.xy / c2.w - sa) * ub.screen.xy));\n"
+        "    return smoothstep(4.0 * px, 20.0 * px, size);\n"
+        "}\n"
+        "void uniformLine(mat4 m, float s, float edge) {\n"
+        "    vec4 h = m * axisPoint(s);\n"
+        "    float px = max(ub.screen.w, ub.screen.z);\n"
+        "    vec2 across;\n"
+        "    if (tube.z > 2.5) {\n"
+        "        across = tube.x * vec2(cos(tube.y), sin(tube.y));\n"
+        "    } else {\n"
+        "        bool straight = ub.euclid.w < 0.5 && (ub.euclid.x > 0.5 || ub.params.w < 0.5);\n"
+        "        float ds = edge / 64.0;\n"
+        "        vec4 a = toClip(m * axisPoint(straight ? 0.0 : s - ds));\n"
+        "        vec4 b = toClip(m * axisPoint(straight ? edge : s + ds));\n"
+        "        vec2 along = (b.xy * a.w - a.xy * b.w) * ub.screen.xy;\n"
+        "        float big = max(abs(along.x), abs(along.y));\n"
+        "        along = (big > 0.0) ? normalize(along / big) : vec2(1.0, 0.0);\n"
+        "        across = tube.y * vec2(-along.y, along.x);\n"
+        "    }\n"
+        "    v_pos = h.xyz;\n"
+        "    v_normal = vec4(0.0);\n"
+        // In S3 la cella e' lo spigolo piu' corto (params.y), altrove il lato.
+        "    v_cover = min(ub.screen.w / ub.screen.z, 1.0) * pieceCover(h.xyz) * cellCover(m, axisPoint(s), ub.params.y, px);\n"
+        "    v_fogDepth = 0.0;\n"
+        "    v_side = 1.0;\n"
+        "    if (ub.sphere.z > 0.5) v_side = (g_image > 0.5) ? -h.w : h.w;\n"
+        "    else if (ub.sphere.x > 0.5 && ub.params.w < 0.5) v_fogDepth = atan(length(h.xyz), h.w) + 3.14159265 * g_image;\n"
+        "    vec4 clip = toClip(h);\n"
+        "    clip.xy += across * px / ub.screen.xy * clip.w;\n"
+        "    gl_Position = clip;\n"
+        "    v_panorama = g_pano;\n"
+        "}\n"
         "void main() {\n"
         "    bool spherical = ub.sphere.x > 0.5;\n"
         "    g_image = (spherical && ub.sphere.y > 1.5) ? float(gl_InstanceIndex & 1) : 0.0;\n"
@@ -7191,14 +7299,17 @@ bool GLWidget::createLatticePipeline()
         // colonna, che in una matrice affine vale 0.
         "    if (ub.euclid.w > 0.5) { g_copy = m0.w; c0.w = 0.0; }\n"
         "    float s = tube.x * edge;\n"
-        "    vec4 axis = (ub.euclid.x > 0.5) ? vec4(0.0, 0.0, s, 1.0)\n"
-        "              : spherical ? vec4(0.0, 0.0, sin(s), cos(s)) : vec4(0.0, 0.0, sinh(s), cosh(s));\n"
+        "    vec4 axis = axisPoint(s);\n"
         "    float sb = sqrt(max(0.0, 1.0 - tube.z * tube.z));\n"
         "    vec4 d = vec4(cos(tube.y) * sb, sin(tube.y) * sb, tube.z, 0.0);\n"
         "    mat4 m = ub.view * mat4(c0, m1, m2, m3);\n"
         // L'altra immagine: il punto opposto (-I, un'isometria di S3). Solo in
         // prospettiva: nella carta ortogonale l'istanza e' la palla.
         "    if (g_image > 0.5 && ub.params.w < 0.5) m = -m;\n"
+        "    if (ub.screen.w > 0.0) {\n"
+        "        uniformLine(m, (tube.z > 2.5) ? 0.0 : s, edge);\n"
+        "        return;\n"
+        "    }\n"
         // Il raggio del tubo sullo schermo, a questo anello: l'asse e due punti
         // del bordo a 90 gradi (x e y sono perpendicolari all'asse, e nelle
         // sfere al centro). Sotto il minimo il tubo si allarga di k e la
@@ -7238,14 +7349,7 @@ bool GLWidget::createLatticePipeline()
         "            v_fogDepth = atan(length(p.xyz), p.w) + 3.14159265 * g_image;\n"
         "        }\n"
         "    }\n"
-        // In R3 il pezzo e' finito e non rimpicciolisce come in H3: verso il
-        // suo bordo si dissolve, invece di finire di netto.
-        "    if (ub.euclid.z > ub.euclid.y) cover *= 1.0 - smoothstep(ub.euclid.y, ub.euclid.z, length(p.xyz));\n"
-        // In ortogonale il pezzo e' una fetta attorno al punto guardato: si
-        // dissolve verso le sue facce (davanti e dietro), e tutto insieme
-        // quando le celle diventano troppo piccole.
-        "    if (ub.slab.w > 0.0) cover *= ub.slab.w * (1.0 - smoothstep(ub.slab.y, ub.slab.z, abs(p.z - ub.slab.x)));\n"
-        "    v_cover = cover;\n"
+        "    v_cover = cover * pieceCover(p.xyz);\n"
         "    gl_Position = toClip(p);\n"
         "    v_panorama = g_pano;\n"
         "}\n");
@@ -7289,6 +7393,10 @@ bool GLWidget::createLatticePipeline()
         "        c = -v_normal.w / max(length(v_pos), 1.0e-6);\n"
         "    }\n"
         "    float diff = (0.3 + 0.7 * abs(c)) * ub.params.z;\n"
+        // La gabbia uniforme: luce propria, il colore scelto; dove e' sfumata
+        // del tutto non scrive la profondita'.
+        "    if (ub.screen.w > 0.0 && v_cover < 0.004) discard;\n"
+        "    if (ub.screen.w > 0.0) diff = 1.0;\n"
         "    vec3 rgb = ub.color.rgb * diff;\n"
         // La nebbia di S3, come le mesh (surface.frag, sphericalFog).
         "    if (ub.sphere.x > 0.5) rgb = mix(ub.fog.rgb, rgb, exp(-ub.fog.a * max(v_fogDepth, 0.0)));\n"
@@ -7444,6 +7552,7 @@ void GLWidget::prepareHyperbolicLattice(QRhiResourceUpdateBatch *updates, const 
     u.screen[0] = 0.5f * float(outputSize.width());
     u.screen[1] = 0.5f * float(outputSize.height());
     u.screen[2] = kLatticeMinPixelRadius;
+    u.screen[3] = m_sceneLatticeUniform ? float(uniformLatticePixelRadius(outputSize)) : 0.0f;
     updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
 }
 
@@ -7552,6 +7661,7 @@ void GLWidget::prepareFlatLattice(QRhiResourceUpdateBatch *updates, const QSize 
     u.screen[0] = 0.5f * float(outputSize.width());
     u.screen[1] = 0.5f * float(outputSize.height());
     u.screen[2] = kLatticeMinPixelRadius;
+    u.screen[3] = m_sceneLatticeUniform ? float(uniformLatticePixelRadius(outputSize)) : 0.0f;
     // LA DISSOLVENZA: finisce dove il bordo del pezzo e' piu' vicino alla
     // camera (la camera sta nella sua cella, a mezza diagonale al piu' dal
     // centro), e comincia tanto prima quanto il pezzo e' grande: col solo cubo
@@ -7723,6 +7833,7 @@ void GLWidget::prepareFlatLatticeOrtho(QRhiResourceUpdateBatch *updates, const Q
     u.screen[0] = 0.5f * float(outputSize.width());
     u.screen[1] = 0.5f * float(outputSize.height());
     u.screen[2] = kLatticeMinPixelRadius;
+    u.screen[3] = m_sceneLatticeUniform ? float(uniformLatticePixelRadius(outputSize)) : 0.0f;
     u.euclid[0] = 1.0f;   // euclid.y = euclid.z: niente dissolvenza dalla camera
     u.slab[0] = float(-camDist);
     u.slab[1] = float(std::max(depth - 1.0, 0.5 * depth) * side);
@@ -7894,12 +8005,15 @@ void GLWidget::prepareSphericalLattice(QRhiResourceUpdateBatch *updates, const Q
     u.color[2] = float(m_sceneLatticeColor.blueF());
     u.color[3] = 1.0f;
     u.params[0] = float(sphericalLatticeTubeRadius());   // in raggi, dallo spessore in unita' della scena
-    u.params[1] = 0.0f;   // in S3 la lunghezza e' dell'istanza
+    // In S3 la lunghezza e' dell'istanza; qui lo spigolo piu' corto, la
+    // grandezza delle celle per la gabbia uniforme.
+    u.params[1] = float(piece.shortest);
     u.params[2] = m_objects.front()->lightIntensity;   // la luce dell'ambiente
     u.params[3] = outside ? 1.0f : 0.0f;
     u.screen[0] = 0.5f * float(outputSize.width());
     u.screen[1] = 0.5f * float(outputSize.height());
     u.screen[2] = kLatticeMinPixelRadius;
+    u.screen[3] = m_sceneLatticeUniform ? float(uniformLatticePixelRadius(outputSize)) : 0.0f;
     u.sphere[0] = 1.0f;
     u.sphere[1] = float(images);
     u.sphere[2] = chart ? 1.0f : 0.0f;
@@ -7926,8 +8040,26 @@ void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
     // con meno anelli verso il bordo. Ogni maglia comincia al suo posto nel
     // VBO, le sue istanze al loro nel buffer delle istanze (in ordine di
     // distanza). Prima i tubi, poi le sfere dei vertici.
+    // La gabbia uniforme: al posto di ogni tubo un nastro con gli stessi
+    // tratti, al posto delle sfere un disco; sotto il pixel di raggio il disco
+    // non serve (e dove le linee sfumano farebbe un puntino).
+    const auto flatMesh = [](LatticeMeshKind kind) {
+        switch (kind) {
+        case LatticeTubeArc0: return LatticeRibbon32;
+        case LatticeTubeArc1: return LatticeRibbon16;
+        case LatticeTubeShort: return LatticeRibbon4;
+        case LatticeSphereFine:
+        case LatticeSphereCoarse: return LatticeDisc;
+        default: return LatticeRibbon8;
+        }
+    };
+    const bool discs = uniformLatticePixelRadius(outputSize) > 1.0;
     const auto drawMesh = [&](LatticeMeshKind kind, int firstInstance, int count) {
         if (count <= 0) return;
+        if (m_sceneLatticeUniform) {
+            kind = flatMesh(kind);
+            if (kind == LatticeDisc && !discs) return;
+        }
         const QRhiCommandBuffer::VertexInput inputs[] = {
             { m_latticeVbo, quint32(m_latticeMesh[kind].first * 3 * sizeof(float)) },
             { instances, quint32(firstInstance * 16 * sizeof(float)) } };

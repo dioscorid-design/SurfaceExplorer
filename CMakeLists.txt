@@ -623,6 +623,7 @@ if((CMAKE_BUILD_TYPE STREQUAL "Debug" OR SE_SELF_TESTS) AND NOT ANDROID AND NOT 
         scenariotest_drive.cpp
         scenariotest_volume.cpp
         scenariotest_halfspace.cpp
+        scenariotest_lattice.cpp
         imagetest.h
         imagetest.cpp
         testactivity.h

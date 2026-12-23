@@ -2348,6 +2348,9 @@ private:
     QWidget *m_latticeThicknessRow = nullptr;
     QSlider *m_latticeThickness = nullptr;
     QLabel *m_latticeThicknessValue = nullptr;
+    // Tubi in prospettiva o linee uniformi (GLWidget::setSceneLatticeUniform).
+    QWidget *m_latticeLinesRow = nullptr;
+    QComboBox *m_latticeLines = nullptr;
     QWidget *m_latticeSideRow = nullptr;
     QSlider *m_latticeSide = nullptr;
     QLabel *m_latticeSideValue = nullptr;

@@ -2464,6 +2464,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("lattice-uniform")) {
+        runUniformLatticeScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("half-space")) {
         runHalfSpaceScenarios();
         finish();
@@ -4353,6 +4358,7 @@ void ScenarioTest::run()
     runSceneVolumeScenarios();
     runSceneStoppedScenarios();
     runHalfSpaceScenarios();
+    runUniformLatticeScenarios();
     runSceneSwitchScenarios();
     runStatusBarScenarios();
     runDisabledLookScenarios();

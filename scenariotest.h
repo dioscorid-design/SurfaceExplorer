@@ -405,6 +405,9 @@ private:
     // Il semispazio di H3 (scenariotest_halfspace.cpp). Da sola:
     // --scenario-only half-space.
     void runHalfSpaceScenarios();
+    // La gabbia uniforme (scenariotest_lattice.cpp). Da sola:
+    // --scenario-only lattice-uniform.
+    void runUniformLatticeScenarios();
     // La guida libera (scenariotest_drive.cpp).
     void runDriveScenarios();
     void runDriveFlightFileScenarios();
