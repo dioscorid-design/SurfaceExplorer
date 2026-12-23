@@ -2557,13 +2557,14 @@ void GLWidget::render(QRhiCommandBuffer *cb)
         resourceUpdates = runDriveProbe(o, cb, resourceUpdates);   // gli urti della guida libera
     }
 
-    // IL RETICOLO DELLA SCENA (H3, S3 o R3): cella della camera, istanze e
+    // IL RETICOLO DELLA SCENA (H3, S3, 4D o R3): cella della camera, istanze e
     // uniform. Solo col reticolo acceso: altrimenti il percorso del fotogramma
     // resta quello di sempre.
     if (sceneLatticeShown() && !m_isFlatView) {
         if (!resourceUpdates) resourceUpdates = rhi()->nextResourceUpdateBatch();
         if (m_hyperbolic) prepareHyperbolicLattice(resourceUpdates, outputSize);
         else if (m_spherical) prepareSphericalLattice(resourceUpdates, outputSize);
+        else if (m_scene4D) prepareHyperLattice(resourceUpdates, outputSize);
         else prepareFlatLattice(resourceUpdates, outputSize);
     }
 
@@ -6811,8 +6812,12 @@ static constexpr float kLatticeMinPixelRadius = 0.75f;
 // fog = la nebbia di S3, colore e densita' (come UboData::u_fog); slab = il
 // {4,3,4} in ortogonale (prepareFlatLatticeOrtho): la z dell'occhio del punto
 // guardato, dove la dissolvenza in profondita' comincia e finisce (distanza
-// da quel piano), quanto si vede (0 = non e' l'ortogonale di R3). Un campo
-// nuovo va in coda.
+// da quel piano), quanto si vede (0 = non e' l'ortogonale di R3); hyper = il
+// reticolo delle scene 4D (prepareHyperLattice): 0 = no, altrimenti la
+// proiezione 4D, 1 ortogonale, 2 prospettiva, 3 stereografica, poi
+// l'ingrandimento della proiezione dove comincia a sfumare e dove finisce, e
+// la distanza dalla camera sotto la quale le linee non si vedono;
+// observer = l'osservatore 4D. Un campo nuovo va in coda.
 struct LatticeUbo {
     float proj[16];
     float view[16];
@@ -6823,6 +6828,8 @@ struct LatticeUbo {
     float sphere[4];
     float fog[4];
     float slab[4];
+    float hyper[4];
+    float observer[4];
 };
 static const char *kLatticeUboBlock =
     "layout(std140, binding = 0) uniform LatticeUBO {\n"
@@ -6835,6 +6842,8 @@ static const char *kLatticeUboBlock =
     "    vec4 sphere;\n"
     "    vec4 fog;\n"
     "    vec4 slab;\n"
+    "    vec4 hyper;\n"
+    "    vec4 observer;\n"
     "} ub;\n";
 
 // Una matrice di Lorentz nei 16 float di un'istanza (per colonne, come mat4).
@@ -6859,6 +6868,8 @@ void GLWidget::resetSceneLattice()
     m_sceneLatticeThickness = kSceneLatticeDefaultThickness;
     m_sceneLatticeUniform = false;
     m_flatLatticeSide = flatLatticeSideForRadius(kH3DefaultCurvatureRadius);
+    m_hyperLatticeParts = kHyperLatticeDefaultParts;
+    m_hyperLatticeSide = kHyperLatticeDefaultSide;
     update();
 }
 
@@ -7242,6 +7253,54 @@ bool GLWidget::createLatticePipeline()
         "    if (ub.slab.w > 0.0) cover *= ub.slab.w * (1.0 - smoothstep(ub.slab.y, ub.slab.z, abs(p.z - ub.slab.x)));\n"
         "    return cover;\n"
         "}\n"
+        // IL RETICOLO DELLE SCENE 4D (ub.hyper.x > 0): il punto p dello spigolo
+        // in 3D, con le stesse formule delle mesh (project4D e stereoS3 di
+        // surface.vert), e la derivata lungo d. In prospettiva e in stereografica
+        // il punto e' p.xyz per un ingrandimento k (dall'osservatore), che vale
+        // anche per le lunghezze di traverso: obs.w / (obs.w - w), e r / (r - w).
+        // g_cell e g_cover: la cella e quanto si vede, qui (0 e 1 altrove).
+        "float g_cell = 0.0;\n"
+        "float g_cover = 1.0;\n"
+        "float hyperScale(vec4 p) {\n"
+        "    if (ub.hyper.x < 1.5) return 1.0;\n"
+        "    if (ub.hyper.x < 2.5) return ub.observer.w / (ub.observer.w - p.w);\n"
+        "    float r = length(p);\n"
+        "    return (r < 1.0e-6) ? 1.0 : r / max(r - p.w, 1.0e-6 * r);\n"
+        "}\n"
+        "vec3 hyperPoint(vec4 p, float k) {\n"
+        "    vec3 o = (ub.hyper.x > 1.5 && ub.hyper.x < 2.5) ? ub.observer.xyz : vec3(0.0);\n"
+        "    return o + (p.xyz - o) * k;\n"
+        "}\n"
+        "vec3 hyperTangent(vec4 p, vec4 d) {\n"
+        "    if (ub.hyper.x < 1.5) return d.xyz;\n"
+        "    float k = hyperScale(p);\n"
+        "    if (ub.hyper.x < 2.5) return d.xyz * k + (p.xyz - ub.observer.xyz) * (k * k * d.w / ub.observer.w);\n"
+        "    float r = max(length(p), 1.0e-6);\n"
+        "    float q = r / k;\n"
+        "    return d.xyz * k + p.xyz * ((r * d.w - p.w * dot(p, d) / r) / (q * q));\n"
+        "}\n"
+        // Il riferimento affine dell'anello a s (0..1) dello spigolo da a a b:
+        // origine nel punto, z lungo la linea; x e y sono quelli del suo mezzo
+        // portati qui con la rotazione piu' corta, cosi' il tubo non si torce.
+        // Una linea che si proietta in un punto non ha direzione: una qualunque.
+        "mat4 hyperFrame(vec4 a, vec4 b, float s) {\n"
+        "    vec4 d = b - a;\n"
+        "    vec4 p = a + s * d;\n"
+        "    vec3 t = hyperTangent(p, d);\n"
+        "    vec3 h = hyperTangent(a + 0.5 * d, d);\n"
+        "    float lt = length(t), lh = length(h);\n"
+        "    h = (lh > 1.0e-7) ? h / lh : vec3(0.0, 0.0, 1.0);\n"
+        "    t = (lt > 1.0e-7) ? t / lt : h;\n"
+        "    vec3 g = abs(h);\n"
+        "    vec3 e = (g.x <= g.y && g.x <= g.z) ? vec3(1.0, 0.0, 0.0) : (g.y <= g.z) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);\n"
+        "    vec3 n = normalize(cross(h, e));\n"
+        "    n -= (h + t) * (dot(n, t) / max(1.0 + dot(h, t), 1.0e-3));\n"
+        "    n = normalize(n - t * dot(n, t));\n"
+        "    float k = hyperScale(p);\n"
+        "    g_cell = ub.params.y * k;\n"
+        "    if (ub.hyper.x > 1.5) g_cover = 1.0 - smoothstep(ub.hyper.y, ub.hyper.z, k);\n"
+        "    return mat4(vec4(n, 0.0), vec4(cross(t, n), 0.0), vec4(t, 0.0), vec4(hyperPoint(p, k), 1.0));\n"
+        "}\n"
         // LA GABBIA UNIFORME: il nastro e il disco si stendono sullo schermo,
         // larghi ub.screen.w pixel per parte a ogni distanza. La direzione
         // della linea viene da due suoi punti in coordinate omogenee, senza
@@ -7300,8 +7359,8 @@ bool GLWidget::createLatticePipeline()
         "    v_pos = (tube.z > 2.5) ? vec3(across, 0.0) : vec3(tube.y, 0.0, 0.0);\n"
         "    v_normal = vec4(0.0);\n"
         // In S3 la cella e' lo spigolo piu' corto (params.y), altrove il lato.
-        "    v_cover = min(ub.screen.w / ub.screen.z, 1.0) * pieceCover(h.xyz);\n"
-        "    float cell = ub.params.y;\n"
+        "    v_cover = min(ub.screen.w / ub.screen.z, 1.0) * pieceCover(h.xyz) * g_cover;\n"
+        "    float cell = (g_cell > 0.0) ? g_cell : ub.params.y;\n"
         "    float scale = pixelsPerUnit(m, axisPoint(s), 0.02 * cell);\n"
         "    float depth = 0.0;\n"
         "    if (scale > 0.0) {\n"
@@ -7334,10 +7393,30 @@ bool GLWidget::createLatticePipeline()
         // colonna, che in una matrice affine vale 0.
         "    if (ub.euclid.w > 0.5) { g_copy = m0.w; c0.w = 0.0; }\n"
         "    float s = tube.x * edge;\n"
+        // IN 4D l'istanza e' i due estremi dello spigolo (m0 e m1): il
+        // riferimento e' dell'anello, che sta nella sua origine. I tubi crescono
+        // con l'ingrandimento della proiezione, come le celle, fino a 3 volte:
+        // verso il polo e l'osservatore coprirebbero tutto il resto.
+        "    mat4 placed = mat4(c0, m1, m2, m3);\n"
+        "    if (ub.hyper.x > 0.5) {\n"
+        "        placed = hyperFrame(m0, m1, (tube.z > 2.5) ? 0.0 : tube.x);\n"
+        "        s = 0.0;\n"
+        "        edge = g_cell;\n"
+        "        rho *= min(g_cell / ub.params.y, 3.0);\n"
+        "    }\n"
         "    vec4 axis = axisPoint(s);\n"
         "    float sb = sqrt(max(0.0, 1.0 - tube.z * tube.z));\n"
         "    vec4 d = vec4(cos(tube.y) * sb, sin(tube.y) * sb, tube.z, 0.0);\n"
-        "    mat4 m = ub.view * mat4(c0, m1, m2, m3);\n"
+        "    mat4 m = ub.view * placed;\n"
+        // IN 4D UNA LINEA CHE PASSA PER LA CAMERA (con 2 o 4 parti gli assi della
+        // scena sono linee, e in stereografica ci arrivano) la chiuderebbe
+        // dentro il tubo: il raggio non supera 0.06 volte la distanza dalla
+        // camera, e a ridosso (hyper.w) la linea sfuma. In ortogonale non serve.
+        "    if (ub.hyper.x > 0.5 && ub.params.w < 0.5) {\n"
+        "        float away = length(m[3].xyz);\n"
+        "        rho = min(rho, 0.06 * away);\n"
+        "        g_cover *= smoothstep(ub.hyper.w, 2.5 * ub.hyper.w, away);\n"
+        "    }\n"
         // L'altra immagine: il punto opposto (-I, un'isometria di S3). Solo in
         // prospettiva: nella carta ortogonale l'istanza e' la palla.
         "    if (g_image > 0.5 && ub.params.w < 0.5) m = -m;\n"
@@ -7384,7 +7463,7 @@ bool GLWidget::createLatticePipeline()
         "            v_fogDepth = atan(length(p.xyz), p.w) + 3.14159265 * g_image;\n"
         "        }\n"
         "    }\n"
-        "    v_cover = cover * pieceCover(p.xyz);\n"
+        "    v_cover = cover * pieceCover(p.xyz) * g_cover;\n"
         "    gl_Position = toClip(p);\n"
         "    v_panorama = g_pano;\n"
         "}\n");
@@ -7432,7 +7511,7 @@ bool GLWidget::createLatticePipeline()
         // e il chiaroscuro di un tubo verso i bordi, che le linee di pochi
         // pixel non hanno (sarebbero solo piu' scure); dove e' sfumata del
         // tutto non scrive la profondita'.
-        "    if (ub.screen.w > 0.0 && v_cover < 0.004) discard;\n"
+        "    if ((ub.screen.w > 0.0 || ub.hyper.x > 0.5) && v_cover < 0.004) discard;\n"
         "    if (ub.screen.w > 0.0)\n"
         "        diff = 1.0 - 0.7 * smoothstep(1.0, 3.0, ub.screen.w) * (1.0 - sqrt(max(0.0, 1.0 - dot(v_pos.xy, v_pos.xy))));\n"
         "    vec3 rgb = ub.color.rgb * diff;\n"
@@ -8062,6 +8141,208 @@ void GLWidget::prepareSphericalLattice(QRhiResourceUpdateBatch *updates, const Q
     updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
 }
 
+// --- IL RETICOLO DELLE SCENE 4D (un ipercubo diviso in celle) ---
+// Dove la proiezione 4D ingrandisce troppo le linee vanno all'infinito: in
+// prospettiva vicino all'osservatore (e oltre, dove le mesh si vedono
+// rovesciate), in stereografica vicino al polo. Gli spigoli si tagliano dove
+// l'ingrandimento e' il secondo numero, e sfumano dal primo. In stereografica
+// e' la calotta delle mesh (stereoBeyondCap: rapporto 144, cioe' 72.5 volte).
+static constexpr double kHyperLatticeFade[2] = { 8.0, 12.0 };
+static constexpr double kHyperLatticeStereoFade[2] = { 30.0, 72.5 };
+
+void GLWidget::setHyperLatticeParts(int parts)
+{
+    parts = std::clamp(parts, 1, kHyperLatticeMaxParts);
+    if (parts == m_hyperLatticeParts) return;
+    m_hyperLatticeParts = parts;
+    update();
+}
+
+void GLWidget::setHyperLatticeSide(double sceneUnits)
+{
+    sceneUnits = std::clamp(sceneUnits, kFlatLatticeMinSide, kFlatLatticeMaxSide);
+    if (sceneUnits == m_hyperLatticeSide) return;
+    m_hyperLatticeSide = sceneUnits;
+    update();
+}
+
+void GLWidget::prepareHyperLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize)
+{
+    if (curvedSpace() || !m_scene4D || !sceneLatticeShown() || m_isFlatView) return;
+    if (!m_latticePipeline && !createLatticePipeline()) {
+        releaseSceneLattice();
+        m_sceneLattice = false;   // niente istanze su questo dispositivo: il reticolo resta spento
+        return;
+    }
+    if (!m_latticeVboUploaded) {
+        updates->uploadStaticBuffer(m_latticeVbo, m_latticeVertices.data());
+        m_latticeVboUploaded = true;
+    }
+    m_flatOrthoKeyValid = false;
+    m_latticeWholeDraw = false;
+
+    struct Point { double c[4]; };
+    // LE ROTAZIONI 4D, nell'ordine delle mesh (rotate4D di surface.vert): quella
+    // della scena data dall'ambiente e quella del path, come per gli oggetti.
+    const QVector3D angles = m_sceneRotation.angles4D + viewRotation4D();
+    const double cs[3] = { std::cos(double(angles.x())), std::cos(double(angles.y())), std::cos(double(angles.z())) };
+    const double sn[3] = { std::sin(double(angles.x())), std::sin(double(angles.y())), std::sin(double(angles.z())) };
+    const int n = m_hyperLatticeParts;
+    const double side = m_hyperLatticeSide / n;
+    const auto corner = [&](const int at[4]) {
+        Point p;
+        for (int k = 0; k < 4; ++k) p.c[k] = at[k] * side - 0.5 * m_hyperLatticeSide;
+        for (int k = 0; k < 3; ++k) {
+            const double x = p.c[k], w = p.c[3];
+            p.c[k] = x * cs[k] + w * sn[k];
+            p.c[3] = -x * sn[k] + w * cs[k];
+        }
+        return p;
+    };
+    const bool stereo = projectionMode == PerspectiveWide4D;
+    const bool central = projectionMode == Perspective4D;
+    const double observer = m_observerPos.w();
+    if (central && std::abs(observer) < 1.0e-6) {   // la prospettiva schiaccia tutto in un punto
+        m_latticeDrawn = 0;
+        m_latticeVerticesDrawn = 0;
+        return;
+    }
+    // Un punto si disegna: in prospettiva (obs - w) / obs sopra 1 / limite; in
+    // stereografica w sotto r (1 - 1 / limite), fuori da un cono attorno al polo.
+    const double cone = 1.0 - 1.0 / kHyperLatticeStereoFade[1];
+    const auto shown = [&](const Point &p) {
+        if (central) return (observer - p.c[3]) / observer > 1.0 / kHyperLatticeFade[1];
+        if (!stereo) return true;
+        return p.c[3] < cone * std::sqrt(p.c[0] * p.c[0] + p.c[1] * p.c[1] + p.c[2] * p.c[2] + p.c[3] * p.c[3]) + 1.0e-9;
+    };
+    const auto between = [](const Point &a, const Point &b, double s) {
+        Point p;
+        for (int k = 0; k < 4; ++k) p.c[k] = a.c[k] + s * (b.c[k] - a.c[k]);
+        return p;
+    };
+    // Dopo la proiezione la rotazione 3D della scena, come gli oggetti (placementPrefix).
+    QMatrix4x4 toCamera = m_view;
+    toCamera.rotate(m_sceneRotation.rotation);
+    // DAL PIU' LONTANO AL PIU' VICINO: attorno alla camera le linee sfumano, e
+    // una sfumata disegnata prima nasconderebbe quelle che ha dietro. La
+    // distanza di uno spigolo e' la minore di cinque suoi punti proiettati
+    // (hyperPoint del vertex shader).
+    const auto cameraDistance = [&](const Point &p) {
+        const double r = std::sqrt(p.c[0] * p.c[0] + p.c[1] * p.c[1] + p.c[2] * p.c[2] + p.c[3] * p.c[3]);
+        const double k = central ? observer / (observer - p.c[3])
+                       : stereo && r > 1.0e-6 ? r / std::max(r - p.c[3], 1.0e-6 * r) : 1.0;
+        const QVector3D o = central ? m_observerPos.toVector3D() : QVector3D();
+        const QVector3D x(float(p.c[0]), float(p.c[1]), float(p.c[2]));
+        return toCamera.map(o + (x - o) * float(k)).length();
+    };
+    struct Edge { float distance; Point a, b; };
+    std::vector<Edge> edges;
+    const auto putEdge = [&](const Point &a, const Point &b) {
+        // I tagli: dove lo spigolo attraversa il limite. Fra un taglio e
+        // l'altro sta tutto da una parte, e lo dice il punto di mezzo.
+        std::vector<double> cuts = { 0.0, 1.0 };
+        const auto cut = [&cuts](double s) { if (s > 0.0 && s < 1.0) cuts.push_back(s); };
+        if (central) {
+            const double limit = observer * (1.0 - 1.0 / kHyperLatticeFade[1]);
+            const double dw = b.c[3] - a.c[3];
+            if (std::abs(dw) > 1.0e-12) cut((limit - a.c[3]) / dw);
+        } else if (stereo) {
+            double dd = 0.0, ad = 0.0, aa = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                const double d = b.c[k] - a.c[k];
+                dd += d * d;
+                ad += a.c[k] * d;
+                aa += a.c[k] * a.c[k];
+            }
+            const double dw = b.c[3] - a.c[3], c2 = cone * cone;
+            const double qa = dw * dw - c2 * dd, qb = a.c[3] * dw - c2 * ad, qc = a.c[3] * a.c[3] - c2 * aa;
+            const double disc = qb * qb - qa * qc;
+            // Solo le radici dalla parte del polo: l'equazione vale anche per il cono opposto.
+            if (std::abs(qa) > 1.0e-12 && disc >= 0.0)
+                for (const double sign : { -1.0, 1.0 }) {
+                    const double s = (-qb + sign * std::sqrt(disc)) / qa;
+                    if (a.c[3] + s * dw > 0.0) cut(s);
+                }
+        }
+        std::sort(cuts.begin(), cuts.end());
+        for (size_t i = 0; i + 1 < cuts.size(); ++i)
+            if (cuts[i + 1] - cuts[i] > 1.0e-6 && shown(between(a, b, 0.5 * (cuts[i] + cuts[i + 1])))) {
+                Edge e{ 0.0f, between(a, b, cuts[i]), between(a, b, cuts[i + 1]) };
+                e.distance = cameraDistance(e.a);
+                for (int k = 1; k <= 4; ++k) e.distance = std::min(e.distance, cameraDistance(between(e.a, e.b, 0.25 * k)));
+                edges.push_back(e);
+            }
+    };
+    // Gli spigoli, da ogni vertice lungo i quattro assi, poi i vertici.
+    std::vector<Point> vertices;
+    int at[4];
+    for (at[0] = 0; at[0] <= n; ++at[0])
+        for (at[1] = 0; at[1] <= n; ++at[1])
+            for (at[2] = 0; at[2] <= n; ++at[2])
+                for (at[3] = 0; at[3] <= n; ++at[3]) {
+                    const Point v = corner(at);
+                    if (shown(v)) vertices.push_back(v);
+                    for (int k = 0; k < 4; ++k) {
+                        if (at[k] == n) continue;
+                        int next[4] = { at[0], at[1], at[2], at[3] };
+                        ++next[k];
+                        putEdge(v, corner(next));
+                    }
+                }
+    std::stable_sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) { return a.distance > b.distance; });
+    std::vector<float> instances;
+    instances.reserve((edges.size() + vertices.size()) * 16);
+    const auto put = [&instances](const Point &a, const Point &b) {
+        for (const Point *p : { &a, &b })
+            for (double v : p->c) instances.push_back(float(v));
+        instances.insert(instances.end(), 8, 0.0f);
+    };
+    for (const Edge &e : edges) put(e.a, e.b);
+    m_latticeDrawn = int(edges.size());
+    for (int &end : m_latticeTierEnd) end = m_latticeDrawn;
+    m_latticeVertexInstance = m_latticeDrawn;
+    for (const Point &v : vertices) put(v, v);
+    m_latticeVerticesDrawn = int(vertices.size());
+    m_latticeVerticesFine = m_latticeVerticesDrawn;
+    const quint32 bytes = quint32(std::max<size_t>(16, instances.size()) * sizeof(float));
+    if (!m_latticeInstances || m_latticeInstances->size() < bytes) {
+        delete m_latticeInstances;
+        m_latticeInstances = rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, bytes);
+        if (!m_latticeInstances->create()) {
+            releaseSceneLattice();
+            m_sceneLattice = false;
+            return;
+        }
+    }
+    if (!instances.empty())
+        updates->updateDynamicBuffer(m_latticeInstances, 0, quint32(instances.size() * sizeof(float)), instances.data());
+
+    LatticeUbo u{};
+    const QMatrix4x4 proj = rhi()->clipSpaceCorrMatrix() * m_projection;
+    memcpy(u.proj, proj.constData(), sizeof(u.proj));
+    memcpy(u.view, toCamera.constData(), sizeof(u.view));
+    u.color[0] = float(m_sceneLatticeColor.redF());
+    u.color[1] = float(m_sceneLatticeColor.greenF());
+    u.color[2] = float(m_sceneLatticeColor.blueF());
+    u.color[3] = 1.0f;
+    u.params[0] = float(hyperLatticeTubeRadius());
+    u.params[1] = float(side);
+    u.params[2] = m_objects.front()->lightIntensity;
+    u.params[3] = (projectionMode == Ortho4D) ? 1.0f : 0.0f;
+    u.screen[0] = 0.5f * float(outputSize.width());
+    u.screen[1] = 0.5f * float(outputSize.height());
+    u.screen[2] = kLatticeMinPixelRadius;
+    u.screen[3] = m_sceneLatticeUniform ? float(uniformLatticePixelRadius(outputSize)) : 0.0f;
+    u.euclid[0] = 1.0f;   // dopo la proiezione e' R3: tubi euclidei, nessuna dissolvenza dalla camera
+    const double *fade = stereo ? kHyperLatticeStereoFade : kHyperLatticeFade;
+    u.hyper[0] = stereo ? 3.0f : central ? 2.0f : 1.0f;
+    u.hyper[1] = float(fade[0]);
+    u.hyper[2] = float(fade[1]);
+    u.hyper[3] = 0.08f * std::clamp(m_cameraPos.length(), 0.1f, 4.0f);
+    for (int k = 0; k < 4; ++k) u.observer[k] = m_observerPos[k];
+    updates->updateDynamicBuffer(m_latticeUbo, 0, sizeof(LatticeUbo), &u);
+}
+
 void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
 {
     if (!sceneLatticeShown() || m_isFlatView || !m_latticePipeline || m_latticeDrawn <= 0) return;
@@ -8115,6 +8396,15 @@ void GLWidget::drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize)
                  0, m_latticeDrawn);
         drawMesh(m_s3LatticeDense ? LatticeSphereCoarse : LatticeSphereFine, m_latticeVertexInstance,
                  m_latticeVerticesDrawn);
+        return;
+    }
+    if (m_scene4D) {
+        // L'ipercubo: in stereografica gli spigoli sono curvi, e in prospettiva
+        // vicino all'osservatore si allungano: servono piu' anelli (meno dove le
+        // parti sono gia' corte). In ortogonale sono dritti e corti.
+        drawMesh(projectionMode == Ortho4D ? LatticeTubePerspective
+                 : m_hyperLatticeParts <= 2 ? LatticeTubeArc0 : LatticeTubeArc1, 0, m_latticeDrawn);
+        drawMesh(LatticeSphereFine, m_latticeVertexInstance, m_latticeVerticesDrawn);
         return;
     }
     if (m_latticeWholeDraw) {

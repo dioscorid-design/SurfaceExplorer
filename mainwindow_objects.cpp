@@ -620,6 +620,9 @@ void MainWindow::setSceneSpace(SceneSpace space)
         m_h3SceneMemory = QJsonObject();
         m_s3SceneMemory = QJsonObject();
         m_startCameraPlacement.reset();
+        // La scena girata finisce con lei (senza oggetti non la azzera nessuno).
+        m_startSceneRotation = GLWidget::SceneRotation();
+        if (ui->glWidget) ui->glWidget->setSceneRotation(m_startSceneRotation);
     }
     if (ui->glWidget) {
         ui->glWidget->setHyperbolicSpace(space == SceneSpace::SpaceH3);
@@ -644,15 +647,17 @@ void MainWindow::setSceneSpace(SceneSpace space)
             .arg(space == SceneSpace::SpaceS3 ? QStringLiteral("spherical") : QStringLiteral("hyperbolic")));
     }
     refreshFogControls();
-    // Il pannello del reticolo dello spazio nuovo: nascosto fuori dalle scene
-    // e nel 4D, il suo reticolo in 3D, H3 e S3.
+    // Il pannello del reticolo dello spazio nuovo: nascosto fuori dalle scene.
     refreshLatticeControls();
     // In H3 lo sfondo e' il cielo di H3: i radio della forma lo mostrano, spenti.
     updateBackgroundControlsGate();
     refreshDock4DGate();
     // In una scena 3D (e in H3 e S3, che sono spazi 3D) gli oggetti
     // parametrici sono rigidi (GLWidget::rigidObject).
-    if (ui->glWidget) ui->glWidget->setScene3D(space == SceneSpace::Space3D || curved(space));
+    if (ui->glWidget) {
+        ui->glWidget->setScene3D(space == SceneSpace::Space3D || curved(space));
+        ui->glWidget->setScene4D(space == SceneSpace::Space4D);
+    }
     // Il testo e il tooltip di Projection: le tre viste di H3 e di S3, il Panorama
     // in R3 (GLWidget::panoramaContext guarda setScene3D, quindi dopo: prima la
     // scena R3 appena avviata restava senza tooltip).
@@ -1467,7 +1472,7 @@ bool MainWindow::loadSceneFile(const QString &path)
         if (a.size() == 3)
             r.angles4D = QVector3D(float(a.at(0).toDouble()), float(a.at(1).toDouble()),
                                    float(a.at(2).toDouble()));
-        if (gl->objectCount() > 1) gl->setSceneRotation(r);
+        gl->setSceneRotation(r);   // anche senza oggetti: gira il reticolo
         m_startSceneRotation = gl->sceneRotation();
     }
     // Il riferimento del path della camera (GLWidget::cameraPathFrame), per
@@ -1536,8 +1541,9 @@ bool MainWindow::loadSceneFile(const QString &path)
     } else {
         const bool scene4D = space.isEmpty() ? environmentHasP() : space == QLatin1String("4D");
         setSceneSpace(scene4D ? SceneSpace::Space4D : SceneSpace::Space3D);
-        // Il reticolo di una scena 3D, se il file lo ha (solo acceso).
-        if (!scene4D) applyFlatSceneJson(root.value(QStringLiteral("r3")).toObject());
+        // Il reticolo di una scena 3D o 4D, se il file lo ha (solo acceso).
+        if (scene4D) applyHyperSceneJson(root.value(QStringLiteral("r4")).toObject());
+        else applyFlatSceneJson(root.value(QStringLiteral("r3")).toObject());
     }
     // Fermo cio' che al Save era fermo, a scena completa (nessun ricalcolo
     // dopo lo riaccende).
@@ -2048,9 +2054,6 @@ void MainWindow::setupObjectsDock()
     // Il lato del {4,3,4}, solo in R3: logaritmico, da 0.25 a 25 unita'.
     latticeSlider(latticeRow(QStringLiteral("Size"), m_latticeSideRow), m_latticeSide, m_latticeSideValue);
     m_latticeSide->setRange(0, 200);
-    m_latticeSideRow->setToolTip(QStringLiteral(
-        "Lattice size: the edge of the cubes, in scene units, from 0.25 to 25. Switching from H³ it is set so that "
-        "the corners of the central cube stay where they were."));
     QHBoxLayout *colorLay = latticeRow(QStringLiteral("Color"), m_latticeColorRow);
     m_latticeColor = new QPushButton(m_latticeColorRow);
     m_latticeColor->setMinimumHeight(UiStyleManager::kSliderMinHeight / 2);
@@ -2092,12 +2095,15 @@ void MainWindow::setupObjectsDock()
     });
     connect(m_latticeDensity, &QSlider::valueChanged, this, [this](int v) {
         if (m_refreshingObjects) return;
-        // In S3 una tacca per livello, la densita' di S3; altrove la portata,
+        // In S3 una tacca per livello, la densita' di S3; in 4D una per parte
+        // dell'ipercubo; altrove la portata,
         // la densita' della scena.
         GLWidget *gl = ui->glWidget;
         if (m_sceneSpace == SceneSpace::SpaceS3)
             gl->setSphericalLatticeSubdivisions(
                 GLWidget::sphericalLatticeSubdivisionsAtLevel(gl->sphericalLatticeTiling(), v));
+        else if (m_sceneSpace == SceneSpace::Space4D)
+            gl->setHyperLatticeParts(v + 1);
         else
             gl->setSceneLatticeDensity(v / 100.0);
         refreshLatticeControls();
@@ -2111,7 +2117,8 @@ void MainWindow::setupObjectsDock()
     });
     connect(m_latticeSide, &QSlider::valueChanged, this, [this](int v) {
         if (m_refreshingObjects) return;
-        ui->glWidget->setFlatLatticeSide(latticeSideFromSlider(v));
+        if (m_sceneSpace == SceneSpace::Space4D) ui->glWidget->setHyperLatticeSide(latticeSideFromSlider(v));
+        else ui->glWidget->setFlatLatticeSide(latticeSideFromSlider(v));
         refreshLatticeControls();
         m_sceneObjectsChanged = true;
     });
@@ -2257,10 +2264,12 @@ void MainWindow::refreshLatticeControls()
     const bool h3 = m_sceneSpace == SceneSpace::SpaceH3;
     const bool s3 = m_sceneSpace == SceneSpace::SpaceS3;
     const bool flat = m_sceneSpace == SceneSpace::Space3D;
-    m_latticePanel->setVisible(h3 || s3 || flat);
-    if (!h3 && !s3 && !flat) return;
+    const bool hyper = m_sceneSpace == SceneSpace::Space4D;   // l'ipercubo diviso in celle
+    m_latticePanel->setVisible(h3 || s3 || flat || hyper);
+    if (!h3 && !s3 && !flat && !hyper) return;
     m_latticeCheck->setText(h3 ? QStringLiteral("Lattice {4,3,5}")
                           : s3 ? QStringLiteral("Lattice ") + s3TilingSymbol(gl->sphericalLatticeTiling())
+                       : hyper ? QStringLiteral("Lattice {4,3,3,4}")
                                : QStringLiteral("Lattice {4,3,4}"));
     m_latticeCheck->setToolTip(h3
         ? QStringLiteral("The walls of hyperbolic space: the regular tiling of H³ by cubes whose dihedral angles are "
@@ -2272,6 +2281,10 @@ void MainWindow::refreshLatticeControls()
                               "ordinary space). Its size belongs to S³, not to the scene: the cubes' edge is π/3 radii "
                               "of curvature long (1.05). Density divides the cells into smaller ones. Like the objects, "
                               "each edge is seen twice, the other way round the great circle too.")
+        : hyper ? QStringLiteral("A hypercube at the centre of the scene, divided into smaller hypercubes: a piece of the "
+                                 "tiling of four-dimensional space by hypercubes, the 4D twin of the cubes of R³. It turns "
+                                 "with the scene, 4D rotations included, and is projected like the objects. Lines too "
+                                 "close to the 4D observer (in Stereographic, to the pole of the projection) fade away.")
         : QStringLiteral("The tiling of ordinary space by cubes, four around each edge: the flat twin of the H³ "
                          "lattice, where five meet. Its size is yours (Size). Switching to H³ it becomes the "
                          "hyperbolic lattice, with the same settings."));
@@ -2304,6 +2317,10 @@ void MainWindow::refreshLatticeControls()
         m_latticeDensity->setRange(0, GLWidget::sphericalLatticeLevels(tiling) - 1);
         m_latticeDensity->setPageStep(1);
         m_latticeDensity->setValue(GLWidget::sphericalLatticeLevelOf(tiling, gl->sphericalLatticeSubdivisions()));
+    } else if (hyper) {
+        m_latticeDensity->setRange(0, GLWidget::kHyperLatticeMaxParts - 1);
+        m_latticeDensity->setPageStep(1);
+        m_latticeDensity->setValue(gl->hyperLatticeParts() - 1);
     } else {
         m_latticeDensity->setRange(0, 100);
         m_latticeDensity->setPageStep(10);
@@ -2323,9 +2340,10 @@ void MainWindow::refreshLatticeControls()
     // In S3 in quante parti si divide ogni spigolo delle celle. In R3 in
     // Orthogonal il reticolo e' grande quanto la finestra e la densita' ne fa
     // lo spessore, che cambia con lo zoom: nessun numero.
-    const bool flatOrtho = !s3 && !h3 && gl->projectionMode == GLWidget::Ortho4D;
+    const bool flatOrtho = flat && gl->projectionMode == GLWidget::Ortho4D;
     m_latticeDensityValue->setText(!on || flatOrtho ? QString()
                                    : s3 ? QString::number(gl->sphericalLatticeSubdivisions())
+                                   : hyper ? QString::number(gl->hyperLatticeParts())
                                         : QString::number(h3 ? gl->hyperbolicLatticeReach() : gl->flatLatticeReach(), 'f', 1));
     m_latticeDensityRow->setToolTip(
         !on  ? QStringLiteral("Turn the Lattice on to choose its density.")
@@ -2339,6 +2357,11 @@ void MainWindow::refreshLatticeControls()
                               "new walls are great spheres. It belongs to S³: switching space keeps it for when you "
                               "come back.")
                    .arg(GLWidget::sphericalLatticeMaxSubdivisions(tiling))
+        : hyper
+             ? QStringLiteral("Lattice density: into how many parts each edge of the hypercube is divided, from 1 (the "
+                              "hypercube alone, leftmost) to %1 (%2 cells); the number on the right.")
+                   .arg(GLWidget::kHyperLatticeMaxParts)
+                   .arg(int(std::pow(GLWidget::kHyperLatticeMaxParts, 4)))
         : h3 ? QStringLiteral("Lattice density: how far the lattice reaches, in radii of curvature from the centre of "
                               "the cube around the camera (in Orthogonal, the central cube). Leftmost, that cube alone.")
         : flatOrtho
@@ -2363,6 +2386,7 @@ void MainWindow::refreshLatticeControls()
         const double drawnThickness = uniform ? gl->sceneLatticeThickness()
                                     : h3 ? gl->hyperbolicLatticeEffectiveThickness()
                                     : s3 ? gl->sphericalLatticeEffectiveThickness()
+                                 : hyper ? gl->hyperLatticeTubeRadius()
                                          : gl->sceneLatticeThickness();
         m_latticeThicknessValue->setText(QString::number(latticeSliderFromThickness(drawnThickness)));
     }
@@ -2382,12 +2406,21 @@ void MainWindow::refreshLatticeControls()
                                                "never exceeds 0.3 radii of curvature, nor a fifth of the shortest edge "
                                                "drawn (smaller cells, thinner tubes), or it would close the cells: the "
                                                "number on the right is the thickness actually drawn.")
+        : hyper
+             ? thicknessScale + QStringLiteral(" The 4D projection enlarges the tubes with the cells, up to three times. A tube never "
+                                               "exceeds a fifth of the edge of a cell: the number on the right is the "
+                                               "thickness actually drawn.")
              : thicknessScale);
-    // Il lato, solo in R3 (in H3 lo fissa la geometria).
-    m_latticeSideRow->setVisible(flat);
+    // Il lato, in R3 dei cubi e in 4D dell'ipercubo (in H3 e in S3 lo fissa la geometria).
+    const double side = hyper ? gl->hyperLatticeSide() : gl->flatLatticeSide();
+    m_latticeSideRow->setVisible(flat || hyper);
     m_latticeSideRow->setEnabled(on);
-    m_latticeSide->setValue(latticeSliderFromSide(gl->flatLatticeSide()));
-    m_latticeSideValue->setText(on ? QString::number(gl->flatLatticeSide(), 'f', 2) : QString());
+    m_latticeSide->setValue(latticeSliderFromSide(side));
+    m_latticeSideValue->setText(on ? QString::number(side, 'f', 2) : QString());
+    m_latticeSideRow->setToolTip(hyper
+        ? QStringLiteral("Lattice size: the edge of the whole hypercube, in scene units, from 0.25 to 25.")
+        : QStringLiteral("Lattice size: the edge of the cubes, in scene units, from 0.25 to 25. Switching from H³ it is "
+                         "set so that the corners of the central cube stay where they were."));
 }
 
 // LO STATO DI UNO SPAZIO CURVO, suo e non della scena: il raggio di
@@ -2604,6 +2637,27 @@ void MainWindow::applyFlatSceneJson(const QJsonObject &flat)
     applySceneLatticeJson(flat, GLWidget::kSceneLatticeThicknessBefore);
     gl->setFlatLatticeSide(flat.value(QStringLiteral("latticeSide"))
                                .toDouble(GLWidget::flatLatticeSideForRadius(GLWidget::kH3DefaultCurvatureRadius)));
+    refreshLatticeControls();
+}
+
+// IL RETICOLO DI UNA SCENA 4D (chiave "r4"), scritto solo acceso come "r3": le
+// chiavi della scena piu' il lato dell'ipercubo e in quante parti si divide.
+QJsonObject MainWindow::hyperSceneJson() const
+{
+    QJsonObject json;
+    writeSceneLattice(json);
+    json["latticeSide"] = ui->glWidget->hyperLatticeSide();
+    json["latticeSubdivisions"] = ui->glWidget->hyperLatticeParts();
+    return json;
+}
+
+void MainWindow::applyHyperSceneJson(const QJsonObject &json)
+{
+    GLWidget *gl = ui->glWidget;
+    if (!gl || m_sceneSpace != SceneSpace::Space4D || json.isEmpty()) return;
+    applySceneLatticeJson(json, GLWidget::kSceneLatticeDefaultThickness);
+    gl->setHyperLatticeSide(json.value(QStringLiteral("latticeSide")).toDouble(GLWidget::kHyperLatticeDefaultSide));
+    gl->setHyperLatticeParts(json.value(QStringLiteral("latticeSubdivisions")).toInt(GLWidget::kHyperLatticeDefaultParts));
     refreshLatticeControls();
 }
 

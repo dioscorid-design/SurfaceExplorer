@@ -594,7 +594,7 @@ void MainWindow::resetMotions(std::optional<CameraPaths::Path> camPath)
     // continua a girare da li'.
     ui->glWidget->resetOrientation(m_startOrientation);
     // E la scena girata con l'ambiente torna con lui.
-    if (ui->glWidget->objectCount() > 1) ui->glWidget->setSceneRotation(m_startSceneRotation);
+    if (sceneStarted()) ui->glWidget->setSceneRotation(m_startSceneRotation);
     // In una scena anche gli oggetti, ciascuno alla sua posa d'apertura, e i
     // loro flussi geodetici da capo (l'ambiente e' il selezionato).
     for (int k = 1; k < ui->glWidget->objectCount() && k < int(m_objectSessions.size()); ++k) {

@@ -408,6 +408,9 @@ private:
     // La gabbia uniforme (scenariotest_lattice.cpp). Da sola:
     // --scenario-only lattice-uniform.
     void runUniformLatticeScenarios();
+    // Il reticolo delle scene 4D, l'ipercubo diviso in celle. Da sola:
+    // --scenario-only lattice-4d.
+    void runHyperLatticeScenarios();
     // La guida libera (scenariotest_drive.cpp).
     void runDriveScenarios();
     void runDriveFlightFileScenarios();

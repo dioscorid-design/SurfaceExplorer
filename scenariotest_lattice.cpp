@@ -226,3 +226,271 @@ void ScenarioTest::runUniformLatticeScenarios()
     check(!gl->sceneLatticeUniform() && m_mw->m_latticeLines->currentIndex() == 0 && !m_mw->m_latticeLinesRow->isEnabled(),
           QStringLiteral("scena nuova: di nuovo in prospettiva, riga spenta col reticolo"));
 }
+
+// IL RETICOLO DELLE SCENE 4D (richiesta dell'utente, 2026-12-23): un ipercubo
+// diviso in celle, nelle tre proiezioni 4D, coi tubi e con la gabbia uniforme.
+void ScenarioTest::runHyperLatticeScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    using Space = MainWindow::SceneSpace;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Il reticolo delle scene 4D: un ipercubo diviso in celle =="));
+
+    const auto grab = [&](const QString &file) {
+        gl->update();
+        wait(200);
+        const QImage img = gl->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+        if (!file.isEmpty()) img.save(m_outDir + QStringLiteral("/lattice-4d-") + file + QStringLiteral(".png"));
+        return img;
+    };
+    const auto choose = [&](int row) {
+        m_mw->m_latticeLines->setCurrentIndex(row);
+        emit m_mw->m_latticeLines->activated(row);
+    };
+    const auto projection = [&](int mode) {
+        gl->setProjectionMode(mode);
+        m_mw->updateProjectionButtonText();
+    };
+    const auto newScene = [&](Space space) {
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(200);
+        m_mw->startScene(space);
+        wait(300);
+        m_discardOnPrompt = false;
+        gl->stopAllTimers();
+    };
+    const auto lit = [](const QImage &on, const QImage &off, int x, int y) {
+        if (!on.rect().contains(x, y)) return false;
+        const QRgb a = on.pixel(x, y), b = off.pixel(x, y);
+        return std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 40;
+    };
+    const auto litCount = [&](const QImage &on, const QImage &off) {
+        int count = 0;
+        for (int y = 0; y < on.height(); y += 2)
+            for (int x = 0; x < on.width(); x += 2) count += lit(on, off, x, y) ? 1 : 0;
+        return count;
+    };
+    // DOVE DEVE STARE UN PUNTO DELL'IPERCUBO sullo schermo: le rotazioni e le
+    // proiezioni delle mesh (surface.vert) riscritte qui, poi la camera. false:
+    // tagliato o sfumato (ingrandito troppo), o fuori dallo schermo.
+    const auto onScreen = [&](QVector4D p, const QSize &size, QPointF *at) {
+        const QVector3D a = gl->m_sceneRotation.angles4D + gl->viewRotation4D();
+        for (int k = 0; k < 3; ++k) {
+            const float c = std::cos(a[k]), s = std::sin(a[k]), x = p[k], w = p[3];
+            p[k] = x * c + w * s;
+            p[3] = -x * s + w * c;
+        }
+        QVector3D q = p.toVector3D();
+        if (gl->projectionMode == GLWidget::Perspective4D) {
+            const float d = gl->m_observerPos.w() - p.w();
+            if (d <= 0.0f || gl->m_observerPos.w() / d > 7.0f) return false;
+            const QVector3D o = gl->m_observerPos.toVector3D();
+            q = o + (q - o) * (gl->m_observerPos.w() / d);
+        } else if (gl->projectionMode == GLWidget::PerspectiveWide4D) {
+            const float r = p.length(), w = p.w() / r;
+            const float rad = std::sqrt((1.0f + w) / std::max(1.0f - w, 1.0e-6f));
+            if (rad > 7.0f || q.length() < 1.0e-4f) return false;
+            q = q.normalized() * (r * rad);
+        }
+        QMatrix4x4 m = gl->m_projection * gl->m_view;
+        m.rotate(gl->m_sceneRotation.rotation);
+        const QVector4D c = m * QVector4D(q, 1.0f);
+        if (c.w() <= 0.05f) return false;
+        *at = QPointF((0.5 + 0.5 * double(c.x() / c.w())) * size.width(), (0.5 - 0.5 * double(c.y() / c.w())) * size.height());
+        return QRectF(4, 4, size.width() - 8, size.height() - 8).contains(*at);
+    };
+    // Lungo ogni spigolo, a un quarto, a meta' e a tre quarti.
+    struct Sample { QPointF at; QPointF along; };
+    const auto samples = [&](const QSize &size) {
+        std::vector<Sample> list;
+        const int n = gl->hyperLatticeParts();
+        const float side = float(gl->hyperLatticeSide()) / n, half = 0.5f * float(gl->hyperLatticeSide());
+        for (int code = 0; code < (n + 1) * (n + 1) * (n + 1) * (n + 1); ++code) {
+            int at[4], rest = code;
+            for (int &v : at) { v = rest % (n + 1); rest /= n + 1; }
+            for (int k = 0; k < 4; ++k) {
+                if (at[k] == n) continue;
+                for (const float s : { 0.25f, 0.5f, 0.75f }) {
+                    QVector4D p, q;
+                    for (int j = 0; j < 4; ++j) p[j] = at[j] * side - half;
+                    q = p;
+                    p[k] += (s - 0.01f) * side;
+                    q[k] += (s + 0.01f) * side;
+                    QPointF a, b;
+                    if (onScreen(p, size, &a) && onScreen(q, size, &b)) list.push_back({ 0.5 * (a + b), b - a });
+                }
+            }
+        }
+        return list;
+    };
+
+    newScene(Space::Space4D);
+    check(!m_mw->m_latticePanel->isHidden() && !gl->sceneLattice() && m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,3,4}")
+              && !m_mw->m_latticeSideRow->isHidden() && !m_mw->m_latticeSideRow->isEnabled() && m_mw->m_latticeCellsRow->isHidden()
+              && gl->hyperLatticeParts() == GLWidget::kHyperLatticeDefaultParts,
+          QStringLiteral("scena 4D nuova: il pannello del reticolo, spento, con Size e senza Cells"));
+    const QColor color(255, 160, 40);
+    gl->setSceneLatticeColor(color);
+    const QImage off = grab(QStringLiteral("off"));
+    m_mw->m_latticeCheck->setChecked(true);
+    const QImage first = grab(QStringLiteral("start"));
+    check(litCount(first, off) > 2000 && gl->m_latticeDrawn == 216 && gl->m_latticeVerticesDrawn == 81,
+          QStringLiteral("acceso: 216 spigoli e 81 vertici, si vede (%1 punti; camera a %2, osservatore a P = %3)")
+              .arg(litCount(first, off)).arg(gl->m_cameraPos.length()).arg(gl->m_observerPos.w()));
+    {
+        QStringList counts;
+        bool good = m_mw->m_latticeDensity->maximum() == GLWidget::kHyperLatticeMaxParts - 1;
+        for (int n = 1; n <= GLWidget::kHyperLatticeMaxParts; ++n) {
+            m_mw->m_latticeDensity->setValue(n - 1);
+            grab(QStringLiteral("parts-%1").arg(n));
+            good = good && gl->m_latticeDrawn == 4 * n * (n + 1) * (n + 1) * (n + 1)
+                   && m_mw->m_latticeDensityValue->text() == QString::number(n);
+            counts << QString::number(gl->m_latticeDrawn);
+        }
+        check(good, QStringLiteral("Density: da 1 a 4 parti, spigoli %1").arg(counts.join(QStringLiteral(", "))));
+    }
+
+    // NELLE TRE PROIEZIONI, scena girata in 4D e in 3D: ogni linea sta dove la
+    // proiezione delle mesh la mette, coi tubi e con la gabbia uniforme, che ha
+    // la stessa larghezza dappertutto.
+    m_mw->m_latticeThickness->setValue(13);
+    const struct { int mode; const char *name; } modes[] = { { GLWidget::Ortho4D, "orthogonal" },
+                                                             { GLWidget::Perspective4D, "perspective" },
+                                                             { GLWidget::PerspectiveWide4D, "stereographic" } };
+    for (const auto &mode : modes) {
+        projection(mode.mode);
+        for (const int n : { 1, 2, 3 }) {
+            const QString name = QStringLiteral("%1-%2").arg(QString::fromLatin1(mode.name)).arg(n);
+            m_mw->m_latticeDensity->setValue(n - 1);
+            gl->setSceneRotation({ QQuaternion::fromEulerAngles(20.0f, 30.0f, 0.0f), QVector3D(0.4f, 0.25f, -0.5f) });
+            m_mw->m_latticeCheck->setChecked(false);
+            const QImage none = grab(QString());
+            m_mw->m_latticeCheck->setChecked(true);
+            choose(0);
+            const QImage tubes = grab(name + QStringLiteral("-tubes"));
+            choose(1);
+            const QImage lines = grab(name + QStringLiteral("-uniform"));
+            const std::vector<Sample> list = samples(lines.size());
+            const double width = 2.0 * gl->uniformLatticePixelRadius(lines.size());
+            int onTubes = 0, onLines = 0, exact = 0, measured = 0;
+            for (const Sample &s : list) {
+                const int x = int(s.at.x()), y = int(s.at.y());
+                const auto near = [&](const QImage &img) {
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            if (lit(img, none, x + dx, y + dy)) return true;
+                    return false;
+                };
+                onTubes += near(tubes) ? 1 : 0;
+                onLines += near(lines) ? 1 : 0;
+                const double length = std::hypot(s.along.x(), s.along.y());
+                if (length < 0.3) continue;   // di punta: non ha una larghezza
+                const QPointF across(-s.along.y() / length, s.along.x() / length);
+                double run = 0.0;
+                for (const double sign : { -1.0, 1.0 })
+                    for (double d = 0.0; d < 40.0; d += 0.25) {
+                        const QPointF p = s.at + sign * d * across;
+                        if (!lit(lines, none, int(p.x()), int(p.y()))) break;
+                        run += 0.25;
+                    }
+                ++measured;
+                exact += std::abs(run - width) <= 2.0 ? 1 : 0;
+            }
+            const int total = int(list.size());
+            check(total >= 40 && onTubes >= 0.97 * total && onLines >= 0.97 * total,
+                  QStringLiteral("%1: le linee stanno dove le mette la proiezione delle mesh (%2 punti, coi tubi %3, uniformi %4)")
+                      .arg(name).arg(total).arg(onTubes).arg(onLines));
+            // Dove due linee si incrociano la misura e' piu' larga: con molte celle succede spesso.
+            check(measured > 0 && exact >= (n == 1 ? 0.75 : 0.4) * measured,
+                  QStringLiteral("%1: la gabbia uniforme e' larga %2 pixel (%3 misure su %4)")
+                      .arg(name).arg(width, 0, 'f', 1).arg(exact).arg(measured));
+        }
+    }
+    choose(0);
+
+    // DOVE LA PROIEZIONE VA ALL'INFINITO le linee si tagliano e sfumano: in
+    // stereografica con le linee che passano per il polo (2 parti, scena
+    // dritta), in prospettiva con l'osservatore dentro l'ipercubo.
+    {
+        gl->setSceneRotation({});
+        m_mw->m_latticeDensity->setValue(1);
+        projection(GLWidget::PerspectiveWide4D);
+        const QImage pole = grab(QStringLiteral("pole-tubes"));
+        // La camera d'avvio sta su una di quelle linee: attorno a lei sfuma, e
+        // non copre lo schermo.
+        const double covered = litCount(pole, off) / (0.25 * pole.width() * pole.height());
+        const int atPole = gl->m_latticeDrawn, atPoleVertices = gl->m_latticeVerticesDrawn;
+        projection(GLWidget::Perspective4D);
+        const float observer = gl->m_observerPos.w();
+        gl->setObserverPos4D(0.6f);
+        const QImage inside = grab(QStringLiteral("observer-inside"));
+        const int insideEdges = gl->m_latticeDrawn;
+        gl->setObserverPos4D(observer);
+        grab(QString());
+        check(atPole == 215 && atPoleVertices == 80 && insideEdges > 100 && insideEdges < 216 && gl->m_latticeDrawn == 216
+                  && litCount(inside, off) > 500 && covered > 0.02 && covered < 0.6,
+              QStringLiteral("al polo manca lo spigolo che ci va (%1 spigoli, %2 vertici), la linea per la camera non copre lo "
+                             "schermo (%3); osservatore dentro: %4 spigoli")
+                  .arg(atPole).arg(atPoleVertices).arg(covered, 0, 'f', 2).arg(insideEdges));
+    }
+
+    // GIRA CON L'AMBIENTE in 4D, come gli oggetti, anche senza oggetti.
+    {
+        const QImage before = grab(QString());
+        m_mw->selectSceneObject(0);
+        gl->rotateSelected4D(0.3f, 0.0f, 0.0f);
+        const QImage after = grab(QStringLiteral("turned"));
+        check(std::abs(gl->sceneRotation().angles4D.x() - 0.3f) < 1.0e-5f && litCount(after, before) > 500,
+              QStringLiteral("una rotazione 4D dell'ambiente gira il reticolo (%1 punti cambiati)").arg(litCount(after, before)));
+    }
+
+    // Size, spessore col suo tetto, Save e riapertura; spento la chiave non c'e'.
+    {
+        m_mw->m_latticeSide->setValue(MainWindow::latticeSliderFromSide(3.0));
+        m_mw->m_latticeDensity->setValue(2);
+        m_mw->m_latticeThickness->setValue(100);
+        choose(1);
+        const QVector3D turned = gl->sceneRotation().angles4D;
+        const double side = gl->hyperLatticeSide();
+        const bool capped = std::abs(gl->hyperLatticeTubeRadius() - 0.2 * side / 3.0) < 1.0e-9;
+        grab(QStringLiteral("size-3-thick"));
+        PresetSerializer::MotionRunState run;
+        const QJsonObject json = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Hypercube Lattice"), run, false);
+        m_mw->m_latticeCheck->setChecked(false);
+        const QJsonObject plain = m_mw->m_presetSerializer->buildSceneJson(QStringLiteral("Hypercube Lattice"), run, false);
+        const QString path = m_outDir + QStringLiteral("/lattice-4d.json");
+        QFile f(path);
+        const bool written = f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(json).toJson()) > 0;
+        f.close();
+        newScene(Space::Space4D);
+        const bool fresh = !gl->sceneLattice() && gl->hyperLatticeParts() == GLWidget::kHyperLatticeDefaultParts
+                           && gl->hyperLatticeSide() == GLWidget::kHyperLatticeDefaultSide
+                           && gl->sceneRotation().angles4D.isNull();
+        m_mw->markWholeSceneClean();
+        const bool loaded = written && m_mw->loadSceneFile(path);
+        wait(500);
+        grab(QStringLiteral("reopened"));
+        check(std::abs(side - 3.0) < 0.05 && capped && fresh && loaded && !plain.contains(QStringLiteral("r4"))
+                  && gl->sceneLattice() && gl->sceneLatticeUniform() && gl->hyperLatticeParts() == 3
+                  && std::abs(gl->hyperLatticeSide() - side) < 1.0e-9 && gl->sceneLatticeColor() == color
+                  && std::abs(gl->sceneLatticeThickness() - 0.5) < 1.0e-9 && gl->m_latticeDrawn == 768 && !m_mw->hasUnsavedWork()
+                  && turned.length() > 0.1f && (gl->sceneRotation().angles4D - turned).length() < 1.0e-5f,
+              QStringLiteral("Size %1, 3 parti, spessore col tetto, rotazione della scena: salvati e riaperti; spento la chiave r4 non c'e'; scena nuova coi default")
+                  .arg(side, 0, 'f', 2));
+    }
+    newScene(Space::Space3D);
+    m_mw->m_latticeCheck->setChecked(true);
+    grab(QString());
+    check(m_mw->m_latticeCheck->text() == QStringLiteral("Lattice {4,3,4}") && gl->m_latticeDrawn == gl->flatLatticeEdgeCount(),
+          QStringLiteral("poi una scena R3: il suo reticolo di cubi"));
+    {
+        const QImage before = grab(QString());
+        m_mw->selectSceneObject(0);
+        gl->addObjectRotation(0.0f, 20.0f, 0.0f);
+        const int changed = litCount(grab(QString()), before);
+        check(changed > 500 && !gl->sceneRotation().rotation.isIdentity(),
+              QStringLiteral("anche in R3 senza oggetti il reticolo gira con l'ambiente (%1 punti cambiati)").arg(changed));
+    }
+    m_mw->m_latticeCheck->setChecked(false);
+}

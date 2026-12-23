@@ -2469,6 +2469,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("lattice-4d")) {
+        runHyperLatticeScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("half-space")) {
         runHalfSpaceScenarios();
         finish();
@@ -4359,6 +4364,7 @@ void ScenarioTest::run()
     runSceneStoppedScenarios();
     runHalfSpaceScenarios();
     runUniformLatticeScenarios();
+    runHyperLatticeScenarios();
     runSceneSwitchScenarios();
     runStatusBarScenarios();
     runDisabledLookScenarios();
@@ -14155,7 +14161,7 @@ void ScenarioTest::runSceneSwitchScenarios()
         wait(300);
         check(gl->sceneLattice() && std::abs(gl->flatLatticeSide() - defaultSide) < 1e-9,
               QStringLiteral("di nuovo 3D: il lato dal raggio di H3 (%1, atteso %2)").arg(gl->flatLatticeSide()).arg(defaultSide));
-        // Una scena nuova riparte spenta; nel 4D il pannello non c'e'.
+        // Una scena nuova riparte spenta, anche in 4D (il suo reticolo: lattice-4d).
         pressNew();
         check(!gl->sceneLattice() && m_mw->m_latticePanel->isHidden() && !gl->sceneLatticeShown(),
               QStringLiteral("NEW: reticolo spento, pannello nascosto"));
@@ -14163,7 +14169,8 @@ void ScenarioTest::runSceneSwitchScenarios()
         m_mw->startScene(Space::Space4D);
         wait(300);
         m_discardOnPrompt = false;
-        check(m_mw->m_latticePanel->isHidden() && !gl->sceneLatticeShown(), QStringLiteral("scena 4D: niente reticolo"));
+        check(!m_mw->m_latticePanel->isHidden() && !gl->sceneLatticeShown(),
+              QStringLiteral("scena 4D nuova: il pannello del suo reticolo, spento"));
     }
 
     // 10. S3 (la scena dal 2026-11-30, il cambio dal 2026-12-01): 3D -> S3 ->

@@ -555,6 +555,8 @@ public:
     bool selectedObjectRigid() const { return rigidObject(*m_obj); }
     // La scena e' 3D, H3 o S3 (MainWindow::setSceneSpace); false fuori dalle scene e nel 4D.
     void setScene3D(bool on) { if (m_scene3D != on) { m_scene3D = on; update(); } }
+    // Una scena 4D (MainWindow::setSceneSpace): la guarda il reticolo.
+    void setScene4D(bool on) { if (m_scene4D != on) { m_scene4D = on; update(); } }
     // P+/P- muovono la quota del taglio: col selezionato in ray marching, o
     // sull'ambiente di una scena 3D (il 4D di una scena 3D sono le Cross Section).
     bool cutsSection() const {
@@ -1667,13 +1669,34 @@ public:
     // disegnati a istanze attorno alla cella che contiene la camera.
     void setSceneLattice(bool on);
     bool sceneLattice() const { return m_sceneLattice; }
-    // Si vede: acceso, in H3, in S3 o in una scena 3D (fuori dalle scene e
-    // nel 4D no). In S3 uno dei quattro reticoli regolari (S3::regularLattice,
+    // Si vede: acceso, in una scena (R3, 4D, H3 o S3). In S3 uno dei quattro reticoli regolari (S3::regularLattice,
     // di default il {4,3,3}, l'ipercubo: otto cubi con angoli diedri di 120
     // gradi, tre attorno a ogni spigolo, lato pi / 3 raggi). E' finito: si
     // disegna tutto, ogni spigolo con le sue due immagini come gli oggetti; la
     // sua densita' ne divide le celle (sphericalLatticeSubdivisions).
-    bool sceneLatticeShown() const { return m_sceneLattice && (m_hyperbolic || m_spherical || m_scene3D); }
+    bool sceneLatticeShown() const { return m_sceneLattice && (m_hyperbolic || m_spherical || m_scene3D || m_scene4D); }
+    // IL RETICOLO DI UNA SCENA 4D (richiesta dell'utente, 2026-12-23): un
+    // IPERCUBO centrato nel centro della scena, diviso in n^4 celle: un pezzo
+    // del {4,3,3,4}, il {4,3,4} con una dimensione in piu'. Non riempie lo
+    // spazio come in R3: proiettato sarebbe un groviglio. Suoi sono il lato
+    // dell'ipercubo intero, in unita' della scena (Size), e le parti n (una
+    // tacca di Density ciascuna; 4 sono 2000 spigoli, di piu' non si legge);
+    // il resto e' della scena. Gira con le rotazioni 4D della scena e del path,
+    // come gli oggetti. Chiavi "latticeSide" e "latticeSubdivisions" del blocco
+    // r4. Il lato di default lo tiene davanti all'osservatore 4D (P = 4)
+    // comunque giri: i vertici distano dal centro quanto il lato.
+    static constexpr int kHyperLatticeMaxParts = 4;
+    static constexpr int kHyperLatticeDefaultParts = 2;
+    static constexpr double kHyperLatticeDefaultSide = 2.0;
+    void setHyperLatticeParts(int parts);
+    int hyperLatticeParts() const { return m_hyperLatticeParts; }
+    void setHyperLatticeSide(double sceneUnits);
+    double hyperLatticeSide() const { return m_hyperLatticeSide; }
+    // Il raggio dei tubi in 4D, prima della proiezione: lo spessore della
+    // scena, al piu' un quinto del lato di una cella (come in S3).
+    double hyperLatticeTubeRadius() const {
+        return std::min(m_sceneLatticeThickness, 0.2 * m_hyperLatticeSide / m_hyperLatticeParts);
+    }
     // IL RETICOLO DI S3 (richiesta dell'utente, 2026-12-01): quale dei
     // quattro regolari (il menu Cells del pannello; chiave "latticeCells" del
     // blocco s3: 8, 24, 120, 600). Ogni scena S3 riparte dal {4,3,3}.
@@ -3130,6 +3153,8 @@ private:
     SphericalLatticePiece m_s3LatticePiece;
     const SphericalLatticePiece &sphericalLatticePiece();
     double m_flatLatticeSide = flatLatticeSideForRadius(kH3DefaultCurvatureRadius);
+    int m_hyperLatticeParts = kHyperLatticeDefaultParts;
+    double m_hyperLatticeSide = kHyperLatticeDefaultSide;
     // Del fotogramma: spigoli disegnati, dove finisce ciascuna delle quattro
     // fasce della vista da fuori (in prospettiva tutte a m_latticeDrawn), e da
     // quale pezzo; le sfere dei vertici, di cui intere, e dove cominciano le
@@ -3190,6 +3215,10 @@ private:
     // riferimento di chi guarda; in prospettiva ogni istanza due volte, le
     // due immagini (la dispari col punto opposto, come le mesh).
     void prepareSphericalLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize);
+    // In 4D (prepareHyperLattice): gli spigoli girati in 4D e tagliati dove la
+    // proiezione va all'infinito; ogni istanza porta i due estremi (x, y, z, P),
+    // e la proiezione, come quella delle mesh (project4D), la fa il vertex shader.
+    void prepareHyperLattice(QRhiResourceUpdateBatch *updates, const QSize &outputSize);
     void drawSceneLattice(QRhiCommandBuffer *cb, const QSize &outputSize);
     bool createLatticePipeline();
     void releaseSceneLattice();
@@ -3372,6 +3401,7 @@ private:
     std::vector<SurfaceObject *> frameChain(const SurfaceObject &o) const;
     // Scena 3D: gli oggetti parametrici sono rigidi (rigidObject, setScene3D).
     bool m_scene3D = false;
+    bool m_scene4D = false;
     // La posa dell'ambiente a T = 0 (o dove le rotazioni sono subentrate), per il cursore T (seekEnvironmentRotations).
     struct EnvironmentRotationBase {
         bool valid = false;
@@ -3441,9 +3471,10 @@ private:
     // Poincare', stereografica), dalla NDC divisa per la scala della proiezione.
     bool panCurvedOutsideView(double sx, double sy);
     // In H3 e in S3 la scena segue l'ambiente anche senza oggetti: la scena
-    // e' il mondo, col reticolo e il cielo (curvedWorldCamera).
+    // e' il mondo, col reticolo e il cielo (curvedWorldCamera). Cosi' anche in
+    // R3 e in 4D col reticolo acceso: prima senza oggetti restava fermo.
     bool sceneFollowsEnvironment(const SurfaceObject &o) const {
-        return (m_objects.size() > 1 || curvedSpace()) && isEnvironment(o);
+        return (m_objects.size() > 1 || curvedSpace() || sceneLatticeShown()) && isEnvironment(o);
     }
     bool isObjectRotating(const SurfaceObject &o) const {
         return o.rotating && rotationTimer && rotationTimer->isActive();

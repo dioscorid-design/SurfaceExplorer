@@ -1009,6 +1009,9 @@ QJsonObject PresetSerializer::buildSceneJson(const QString &name, const MotionRu
     // rimette MainWindow::applyFlatSceneJson.
     if (m_mainWindow->m_sceneSpace == MainWindow::SceneSpace::Space3D && gl->sceneLattice())
         scene["r3"] = m_mainWindow->flatSceneJson();
+    // Lo stesso in una scena 4D (l'ipercubo, MainWindow::hyperSceneJson).
+    if (m_mainWindow->m_sceneSpace == MainWindow::SceneSpace::Space4D && gl->sceneLattice())
+        scene["r4"] = m_mainWindow->hyperSceneJson();
     // LA QUOTA DEL TAGLIO delle Cross Section (P+/P- dell'ambiente, path 4D) e'
     // della scena (2026-11-08): l'ambiente non ha superficie, e il suo record
     // la scrive solo se e' una Cross Section. La legge loadSceneFile.

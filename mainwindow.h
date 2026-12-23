@@ -2330,8 +2330,9 @@ private:
     // condizione che il dock mostra.
     void refreshBackgroundTextureControls();
     bool m_bgTextureDrawableShown = true;
-    // IL PANNELLO DEL RETICOLO DELLA SCENA, visibile in H3 ({4,3,5}), in S3 e
-    // nelle scene 3D ({4,3,4}): la casella (GLWidget::setSceneLattice), in S3
+    // IL PANNELLO DEL RETICOLO DELLA SCENA, visibile in H3 ({4,3,5}), in S3,
+    // nelle scene 3D ({4,3,4}) e nelle 4D (l'ipercubo diviso in celle: densita'
+    // una tacca per parte -> setHyperLatticeParts, lato -> setHyperLatticeSide): la casella (GLWidget::setSceneLattice), in S3
     // le celle, poi una riga ciascuno per densita' (0..100 ->
     // setSceneLatticeDensity; accanto la distanza raggiunta, in raggi in H3, in
     // unita' della scena in R3; in S3 una tacca per livello ->
@@ -2389,6 +2390,9 @@ private:
     // Il blocco "r3" di una scena 3D col reticolo, e il suo inverso.
     QJsonObject flatSceneJson() const;
     void applyFlatSceneJson(const QJsonObject &flat);
+    // Il blocco "r4" di una scena 4D col reticolo, e il suo inverso.
+    QJsonObject hyperSceneJson() const;
+    void applyHyperSceneJson(const QJsonObject &json);
     // LO STATO DI UNO SPAZIO CURVO MESSO DA PARTE uscendo col cambio di
     // spazio (switchSceneSpace, writeCurvedSpaceState; il reticolo no, e'
     // della scena e passa con lei). Rientrando torna; vuoto = il default. Dura
