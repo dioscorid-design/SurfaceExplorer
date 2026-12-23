@@ -1,0 +1,32 @@
+#!/bin/sh
+# rcc che non lascia mai un file a meta'. CMakeLists.txt lo mette al posto di
+# rcc nelle build col generatore Xcode (AUTORCC_EXECUTABLE).
+#
+# rcc scrive resources.qrc in un file C++ di centinaia di MB. Se la build si
+# interrompe mentre scrive, il file restava vuoto ma con la data nuova: le build
+# dopo lo credevano aggiornato, e l'app usciva SENZA risorse e senza alcun errore
+# (all'avvio: "missing part of its built-in data"). Succede quando cambia
+# CMakeLists.txt: la build rigenera il progetto, e Xcode la ferma. Visto il
+# 2026-11-22 e il 2026-12-23. Qui rcc scrive in un file provvisorio, che prende
+# il nome vero solo quando e' completo.
+#
+# Cancellare i file rotti prima della build non basta: Xcode decide che cosa
+# rifare prima che la cancellazione avvenga.
+RCC="@SE_RCC@"
+out=""
+previous=""
+for a in "$@"; do
+    [ "$previous" = "-o" ] && out="$a"
+    previous="$a"
+done
+# Le altre chiamate (--help, --list) passano come sono.
+[ -n "$out" ] || exec "$RCC" "$@"
+n=$#
+while [ "$n" -gt 0 ]; do
+    a="$1"
+    shift
+    [ "$a" = "$out" ] && a="$out.tmp"
+    set -- "$@" "$a"
+    n=$((n - 1))
+done
+"$RCC" "$@" && mv -f "$out.tmp" "$out"

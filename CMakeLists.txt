@@ -229,6 +229,19 @@ qt_add_executable(SurfaceExplorer
 set_source_files_properties(docs/documentation.html PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 set_source_files_properties(icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
+# Col generatore Xcode (iPhone, iPad, Mac App Store) una build interrotta puo'
+# lasciare le risorse vuote, e l'app esce senza: rcc passa da rcc_atomic.sh, che
+# non lascia file a meta'. Ninja non ne ha bisogno: cancella da se' cio' che un
+# comando interrotto ha lasciato.
+if(CMAKE_GENERATOR STREQUAL "Xcode")
+    get_target_property(SE_RCC Qt6::rcc LOCATION)
+    configure_file(rcc_atomic.sh.in "${CMAKE_CURRENT_BINARY_DIR}/rcc_atomic.sh" @ONLY)
+    file(CHMOD "${CMAKE_CURRENT_BINARY_DIR}/rcc_atomic.sh"
+         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    set_target_properties(SurfaceExplorer PROPERTIES
+        AUTORCC_EXECUTABLE "${CMAKE_CURRENT_BINARY_DIR}/rcc_atomic.sh")
+endif()
+
 # 🔹 Collega le librerie Qt
 target_link_libraries(SurfaceExplorer PRIVATE
     Qt6::Core
