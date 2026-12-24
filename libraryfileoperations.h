@@ -30,13 +30,21 @@ public:
     void performPasteTexture(const QString &destDirOverride = QString());
     void deleteSelected();
     void undoDelete();
-    void copyPath(const QString &src, const QString &dst);
+    // Copia un file, o una cartella col suo contenuto. Vero solo se e' stato
+    // copiato TUTTO; altrimenti di `dst` non resta niente. Una destinazione che
+    // esiste gia' non si tocca: e' un fallimento.
+    static bool copyPath(const QString &src, const QString &dst);
+    // Sposta: rinomina o, se il disco non lo permette, copia e poi cancella
+    // l'originale -- che si cancella solo dopo una copia completa.
+    static bool movePath(const QString &src, const QString &dst);
     // `path` e' la cartella `dir` stessa o sta dentro di lei. Per PERCORSO, non
     // per prefisso di stringa: "/records/Paths2" e "/records/Paths_copy1" non
     // stanno dentro "/records/Paths".
     static bool isSameOrInside(const QString &path, const QString &dir);
     void updateJsonTypeForFolder(const QString &filePath);
-    void backupBeforeOverwrite(const QString &filePath);
+    // Falso se la copia nel cestino non e' riuscita: chi sta per cancellare il
+    // file da sovrascrivere si ferma.
+    bool backupBeforeOverwrite(const QString &filePath);
 
     // Chiede all'utente cosa fare quando uno spostamento collide con un file
     // omonimo a destinazione. Se la scelta è KeepBoth, riscrive destPath con un
@@ -45,6 +53,9 @@ public:
     // "Applica a tutti".
     CollisionChoice resolveMoveCollision(const QString &fileName, QString &destPath,
                                          bool multiple, int &applyToAllChoice);
+
+    // Dice quante voci non si sono potute copiare o spostare (0 = niente).
+    void warnNotTransferred(int failed, bool copy, const QString &destDir);
 
 private:
     // Avvisa (solo su mobile) quando un paste non ha prodotto alcuna operazione:

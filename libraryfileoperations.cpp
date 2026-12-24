@@ -217,6 +217,8 @@ void LibraryFileOperations::performPasteExample(const QString &destDirOverride)
         QDir().mkpath(destDir);
 
     int opCount = 0;
+    int failed = 0;
+    const bool copying = m_mainWindow->m_isCopyOperation;
     int applyToAllChoice = -1;
     const bool multiple = m_mainWindow->m_cutFilePaths.size() > 1;
     QStringList pastedPaths;
@@ -255,40 +257,15 @@ void LibraryFileOperations::performPasteExample(const QString &destDirOverride)
             CollisionChoice choice = resolveMoveCollision(fi.fileName(), newFilePath, multiple, applyToAllChoice);
             if (choice == CollisionChoice::Cancel) continue;
             if (choice == CollisionChoice::Overwrite) {
-                backupBeforeOverwrite(newFilePath); // salvabile via undo
+                if (!backupBeforeOverwrite(newFilePath)) { failed++; continue; } // salvabile via undo
                 QFile::remove(newFilePath);
             }
             // KeepBoth: newFilePath e' gia' stato riscritto col suffisso _copyN.
         }
 
-        bool ok = false;
-        if (fi.isDir()) {
-            if (m_mainWindow->m_isCopyOperation) {
-                copyPath(sourcePath, newFilePath);
-                ok = true;
-            } else {
-                if (QDir().rename(sourcePath, newFilePath)) ok = true;
-                else {
-                    copyPath(sourcePath, newFilePath);
-                    QDir(sourcePath).removeRecursively();
-                    ok = true;
-                }
-            }
-        } else {
-            if (m_mainWindow->m_isCopyOperation) {
-                if (QFile::copy(sourcePath, newFilePath)) {
-                    QFile::setPermissions(newFilePath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
-                    ok = true;
-                }
-            } else {
-                if (QFile::rename(sourcePath, newFilePath)) ok = true;
-                else if (QFile::copy(sourcePath, newFilePath)) {
-                    QFile::setPermissions(newFilePath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
-                    QFile::remove(sourcePath);
-                    ok = true;
-                }
-            }
-        }
+        const bool ok = m_mainWindow->m_isCopyOperation ? copyPath(sourcePath, newFilePath)
+                                                   : movePath(sourcePath, newFilePath);
+        if (!ok) failed++;
         if (ok) {
             opCount++;
             pastedPaths << newFilePath;
@@ -305,8 +282,9 @@ void LibraryFileOperations::performPasteExample(const QString &destDirOverride)
         // opCount 0 con lista non vuota = copy/rename falliti (permessi, cartella
         // sparita) oppure destinazione = origine. Prima era silenzio totale ("il
         // paste non fa niente"): su mobile diamo un riscontro esplicito.
-        notifyPasteNoOp(destDir);
+        if (failed == 0) notifyPasteNoOp(destDir);
     }
+    warnNotTransferred(failed, copying, destDir);
     isPasting = false;
 }
 
@@ -339,6 +317,8 @@ void LibraryFileOperations::performPasteTexture(const QString &destDirOverride)
         QDir().mkpath(destDir);
 
     int opCount = 0;
+    int failed = 0;
+    const bool copying = m_mainWindow->m_isCopyOperation;
     int applyToAllChoice = -1;
     const bool multiple = m_mainWindow->m_cutTexturePaths.size() > 1;
     QStringList pastedPaths;
@@ -368,27 +348,16 @@ void LibraryFileOperations::performPasteTexture(const QString &destDirOverride)
                 CollisionChoice choice = resolveMoveCollision(fi.fileName(), newFilePath, multiple, applyToAllChoice);
                 if (choice == CollisionChoice::Cancel) continue;
                 if (choice == CollisionChoice::Overwrite) {
-                    backupBeforeOverwrite(newFilePath);
+                    if (!backupBeforeOverwrite(newFilePath)) { failed++; continue; }
                     QFile::remove(newFilePath);
                 }
                 // KeepBoth: newFilePath gia' riscritto col suffisso _copyN.
             }
         }
 
-        bool ok = false;
-        if (m_mainWindow->m_isCopyOperation) {
-            if (QFile::copy(sourcePath, newFilePath)) {
-                QFile::setPermissions(newFilePath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
-                ok = true;
-            }
-        } else {
-            if (QFile::rename(sourcePath, newFilePath)) ok = true;
-            else if (QFile::copy(sourcePath, newFilePath)) {
-                QFile::setPermissions(newFilePath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
-                QFile::remove(sourcePath);
-                ok = true;
-            }
-        }
+        const bool ok = m_mainWindow->m_isCopyOperation ? copyPath(sourcePath, newFilePath)
+                                                   : movePath(sourcePath, newFilePath);
+        if (!ok) failed++;
         if (ok) {
             opCount++;
             pastedPaths << newFilePath;
@@ -402,8 +371,9 @@ void LibraryFileOperations::performPasteTexture(const QString &destDirOverride)
         if (!m_mainWindow->m_isCopyOperation) m_mainWindow->m_cutTexturePaths.clear();
         m_mainWindow->refreshAndFocusPaths(pastedPaths);
     } else {
-        notifyPasteNoOp(destDir);
+        if (failed == 0) notifyPasteNoOp(destDir);
     }
+    warnNotTransferred(failed, copying, destDir);
 }
 
 void LibraryFileOperations::deleteSelected()
@@ -522,35 +492,95 @@ bool LibraryFileOperations::isSameOrInside(const QString &path, const QString &d
     return p == d || p.startsWith(d + QLatin1Char('/'));
 }
 
-void LibraryFileOperations::copyPath(const QString &src, const QString &dst)
+namespace {
+
+// Un file, scritto direttamente al suo posto. Non QFile::copy: su una cartella
+// condivisa dal Mac, aperta da Windows, scrive un file provvisorio e non riesce a
+// dargli il nome (vedi installFactoryFile in libraryfolders.cpp).
+bool copyOneFile(const QString &src, const QString &dst)
 {
-    QDir dir(src);
-    if (!dir.exists()) return;
+    if (QFileInfo::exists(dst)) return false;
+    QFile in(src);
+    if (!in.open(QIODevice::ReadOnly)) return false;
+    QFile out(dst);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return false;
 
-    if (isSameOrInside(dst, src)) return;   // dentro se stessa: non finirebbe mai
-
-    QDir dirDst(dst);
-    if (!dirDst.exists()) dirDst.mkpath(dst);
-
-    foreach (QString d, dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        QString dst_path = dst + QDir::separator() + d;
-        dirDst.mkpath(dst_path);
-        copyPath(src + QDir::separator() + d, dst_path);
+    bool ok = true;
+    while (ok && !in.atEnd()) {
+        const QByteArray block = in.read(1 << 20);
+        if (block.isEmpty()) break;
+        ok = out.write(block) == block.size();
     }
-
-    foreach (QString f, dir.entryList(QDir::Files)) {
-        QFile::copy(src + QDir::separator() + f, dst + QDir::separator() + f);
-        QFile::setPermissions(dst + QDir::separator() + f, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
+    ok = ok && in.error() == QFileDevice::NoError && out.flush() && out.size() == in.size();
+    out.close();
+    ok = ok && out.error() == QFileDevice::NoError;
+    if (!ok) {
+        QFile::remove(dst);
+        return false;
     }
+    QFile::setPermissions(dst, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
+    return true;
 }
 
-void LibraryFileOperations::backupBeforeOverwrite(const QString &filePath)
+// Una cartella intera, file nascosti compresi: chi sposta cancella poi l'originale.
+bool copyTree(const QString &src, const QString &dst)
+{
+    if (!QDir().mkpath(dst)) return false;
+    const QDir dir(src);
+    if (!dir.isReadable()) return false;
+    const QFileInfoList entries =
+        dir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const QFileInfo &e : entries) {
+        const QString target = dst + QLatin1Char('/') + e.fileName();
+        if (!(e.isDir() ? copyTree(e.filePath(), target) : copyOneFile(e.filePath(), target)))
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool LibraryFileOperations::copyPath(const QString &src, const QString &dst)
+{
+    const QFileInfo fi(src);
+    if (!fi.exists() || QFileInfo::exists(dst)) return false;
+    if (!fi.isDir()) return copyOneFile(src, dst);
+    if (isSameOrInside(dst, src)) return false;   // dentro se stessa: non finirebbe mai
+
+    if (copyTree(src, dst)) return true;
+    QDir(dst).removeRecursively();   // non esisteva: c'e' solo la copia a meta'
+    return false;
+}
+
+bool LibraryFileOperations::movePath(const QString &src, const QString &dst)
+{
+    const QFileInfo fi(src);
+    if (!fi.exists() || QFileInfo::exists(dst)) return false;
+    const bool isDir = fi.isDir();
+    if (isDir ? QDir().rename(src, dst) : QFile::rename(src, dst)) return true;
+
+    if (!copyPath(src, dst)) return false;
+    if (isDir) QDir(src).removeRecursively();
+    else QFile::remove(src);
+    return true;
+}
+
+void LibraryFileOperations::warnNotTransferred(int failed, bool copy, const QString &destDir)
+{
+    if (failed <= 0) return;
+    QMessageBox::warning(m_mainWindow, copy ? "Not Everything Was Copied" : "Not Everything Was Moved",
+                         QString("%1 item(s) could not be %2 to\n%3\n\n"
+                                 "The originals are still in their place. An item with the same name "
+                                 "may already be there, or the folder cannot be written.")
+                             .arg(failed).arg(copy ? "copied" : "moved", destDir));
+}
+
+bool LibraryFileOperations::backupBeforeOverwrite(const QString &filePath)
 {
     // Se il file non esiste, è un nuovo salvataggio, nessun rischio!
-    if (!QFile::exists(filePath)) return;
+    if (!QFile::exists(filePath)) return true;
 
-    QSettings settings;
-    QString trashDir = settings.value("libraryRootPath").toString() + "/.trash";
+    const QString trashDir = LibraryFolders::root() + "/.trash";
     QDir().mkpath(trashDir);
 
     QString fileName = QFileInfo(filePath).fileName();
@@ -558,23 +588,23 @@ void LibraryFileOperations::backupBeforeOverwrite(const QString &filePath)
     QString trashPath = trashDir + "/" + QString::number(QDateTime::currentMSecsSinceEpoch()) + "_backup_" + fileName;
 
     // COPIAMO il file nel cestino PRIMA che venga sovrascritto
-    if (QFile::copy(filePath, trashPath)) {
+    if (!copyPath(filePath, trashPath)) return false;
 
-        DeletionBackup backup;
-        backup.backupPath = trashPath;      // <--- CORRETTO QUI (era trashPath)
-        backup.originalPath = filePath;
-        backup.isValid = true;
+    DeletionBackup backup;
+    backup.backupPath = trashPath;      // <--- CORRETTO QUI (era trashPath)
+    backup.originalPath = filePath;
+    backup.isValid = true;
 
-        // (Opzionale) Se la tua struct richiede di specificare un tipo per evitare crash, decommenta:
-        // backup.data.type = LibraryType::Surface;
+    // (Opzionale) Se la tua struct richiede di specificare un tipo per evitare crash, decommenta:
+    // backup.data.type = LibraryType::Surface;
 
-        // Inseriamo l'operazione nello stack
-        m_mainWindow->m_undoStack.append(backup);
+    // Inseriamo l'operazione nello stack
+    m_mainWindow->m_undoStack.append(backup);
 
-        // Adattiamo dinamicamente il testo del menu!
-        m_mainWindow->ui->actionUndoDelete->setText("Undo Overwrite");
-        m_mainWindow->ui->actionUndoDelete->setEnabled(true);
-    }
+    // Adattiamo dinamicamente il testo del menu!
+    m_mainWindow->ui->actionUndoDelete->setText("Undo Overwrite");
+    m_mainWindow->ui->actionUndoDelete->setEnabled(true);
+    return true;
 }
 
 void LibraryFileOperations::notifyPasteNoOp(const QString &destDir)
