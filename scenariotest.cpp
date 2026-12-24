@@ -9283,6 +9283,55 @@ void ScenarioTest::runLibraryPasteScenarios()
 
 void ScenarioTest::runLibraryFolderScenarios()
 {
+    // Il ripristino di fabbrica non cancella prima di aver scritto (2026-12-24, da
+    // Windows su una cartella condivisa: 102 preset spariti dalla libreria).
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Preset di fabbrica =="));
+    {
+        QTemporaryDir tmp;
+        const QString src = QStringLiteral(":/library/presets/textures");
+        const QString dst = tmp.path() + QStringLiteral("/textures");
+        const auto files = [](const QString &dir) {
+            QStringList l;
+            QDirIterator it(dir, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) l << it.next().mid(dir.size());
+            l.sort();
+            return l;
+        };
+        const auto bytes = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const int failedNew = LibraryFolders::syncResources(src, dst);
+        const QStringList all = files(src);
+        check(failedNew == 0 && !all.isEmpty() && files(dst) == all,
+              QStringLiteral("preset di fabbrica in una cartella vuota: %1 file, nessun residuo (%2 scritti)")
+                  .arg(all.size()).arg(files(dst).size()));
+        const QString one = all.value(0);
+        const auto spoil = [&]() {
+            QFile::setPermissions(dst + one, QFile::ReadOwner | QFile::WriteOwner);
+            QFile f(dst + one);
+            return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write("mio") == 3;
+        };
+        int yesToAll = 1;
+        const bool spoiled = spoil();
+        const int failedBack = LibraryFolders::syncResources(src, dst, true, &yesToAll);
+        check(spoiled && failedBack == 0 && bytes(dst + one) == bytes(src + one) && files(dst) == all,
+              QStringLiteral("ripristino di un preset modificato: torna quello di fabbrica (%1)").arg(one));
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+        // Una cartella dove non si crea ne' si cancella (come la condivisa di
+        // Windows, dove il file provvisorio non prendeva il nome): il vecchio
+        // modo lasciava il file mancante o vecchio, ora si scrive lo stesso.
+        const QString dir = QFileInfo(dst + one).absolutePath();
+        const bool spoiledAgain = spoil();
+        QFile::setPermissions(dir, QFile::ReadOwner | QFile::ExeOwner);
+        const int failedLocked = LibraryFolders::syncResources(src, dst, true, &yesToAll);
+        QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        check(spoiledAgain && failedLocked == 0 && bytes(dst + one) == bytes(src + one) && files(dst) == all,
+              QStringLiteral("e anche dove non si possono creare file accanto (%1 non scritti)").arg(failedLocked));
+#endif
+    }
+
     Ui::MainWindow *ui = m_mw->ui;
     m_lines.append(QString());
     m_lines.append(QStringLiteral("== Library: aprire e chiudere una cartella non sposta il focus =="));

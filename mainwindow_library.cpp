@@ -1108,13 +1108,20 @@ void MainWindow::onSyncPresetsClicked()
     // 5. ESTRAZIONE RICORSIVA
     int overwriteState = 0; // 0 = Chiedi, 1 = Yes to All, 2 = No to All
 
-    LibraryFolders::syncResources(":/library/presets/surfaces", pathSurf, true, &overwriteState, this);
-    LibraryFolders::syncResources(":/library/presets/textures", pathTex, true, &overwriteState, this);
-    LibraryFolders::syncResources(":/library/presets/records", pathRec, true, &overwriteState, this);
-    LibraryFolders::syncResources(":/library/presets/sounds", pathSnd, true, &overwriteState, this);
+    int failed = 0;
+    failed += LibraryFolders::syncResources(":/library/presets/surfaces", pathSurf, true, &overwriteState, this);
+    failed += LibraryFolders::syncResources(":/library/presets/textures", pathTex, true, &overwriteState, this);
+    failed += LibraryFolders::syncResources(":/library/presets/records", pathRec, true, &overwriteState, this);
+    failed += LibraryFolders::syncResources(":/library/presets/sounds", pathSnd, true, &overwriteState, this);
 
     refreshRepositories();
     updateWatcherPaths();
+    if (failed > 0) {
+        QMessageBox::warning(this, "Library Not Fully Restored",
+                             QString("%1 factory presets could not be written to\n%2\n\n"
+                                     "Your own files in the Library were not changed.").arg(failed).arg(rootPath));
+        return;
+    }
     QMessageBox::information(this, "Completed", "Library successfully updated and repaired!");
 }
 

@@ -42,8 +42,9 @@ QString resolveRoot(const QString &pickedDir);
 // forceRestore; con forceRestore un file modificato si sovrascrive solo se
 // l'utente lo conferma (dialogo figlio di dialogParent; overwriteState ricorda
 // "Yes/No to All" fra una chiamata e l'altra).
-void syncResources(const QString &resourcePath, const QString &diskPath,
-                   bool forceRestore = false, int *overwriteState = nullptr,
-                   QWidget *dialogParent = nullptr);
+// Un file che non si riesce a scrivere resta com'era; ritorna quanti sono (sul desktop).
+int syncResources(const QString &resourcePath, const QString &diskPath,
+                  bool forceRestore = false, int *overwriteState = nullptr,
+                  QWidget *dialogParent = nullptr);
 
 }

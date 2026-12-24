@@ -89,6 +89,45 @@ bool fileNeedsCopy(const QString& src, const QString& dst,
 
     return needsCopy;
 }
+
+#if !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
+// Scrive un file di fabbrica al posto di quello su disco. Il vecchio NON si
+// cancella prima: su una cartella condivisa dal Mac, aperta da Windows,
+// QFile::copy scriveva il file provvisorio e non riusciva a dargli il nome, e il
+// Restore Factory Presets lasciava la libreria senza i preset da ripristinare
+// (2026-12-24, 102 file). Si scrive direttamente, e se non riesce torna com'era.
+bool installFactoryFile(const QString &src, const QString &dst)
+{
+    QFile in(src);
+    if (!in.open(QIODevice::ReadOnly)) return false;
+    const QByteArray data = in.readAll();
+
+    const bool existed = QFile::exists(dst);
+    QByteArray previous;
+    if (existed) {
+        QFile::setPermissions(dst, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser);
+        QFile old(dst);
+        if (!old.open(QIODevice::ReadOnly)) return false;
+        previous = old.readAll();
+        if (old.error() != QFileDevice::NoError) return false;
+    }
+
+    const auto write = [&dst](const QByteArray &bytes) {
+        QFile out(dst);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+        const bool ok = out.write(bytes) == bytes.size() && out.flush();
+        out.close();
+        return ok && out.error() == QFileDevice::NoError;
+    };
+    if (write(data)) {
+        QFile::setPermissions(dst, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
+        return true;
+    }
+    if (existed) write(previous);
+    else QFile::remove(dst);
+    return false;
+}
+#endif
 }
 
 QString LibraryFolders::root() {
@@ -298,10 +337,11 @@ QString LibraryFolders::resolveRoot(const QString &pickedDir)
     return clean + QStringLiteral("/presets");
 }
 
-void LibraryFolders::syncResources(const QString &resourcePath, const QString &diskPath,
+int LibraryFolders::syncResources(const QString &resourcePath, const QString &diskPath,
                                    bool forceRestore, int *overwriteState, QWidget *dialogParent)
 {
     QDir diskDir(diskPath);
+    int failed = 0;
 
     if (!diskDir.exists()) {
         diskDir.mkpath(".");
@@ -375,13 +415,9 @@ void LibraryFolders::syncResources(const QString &resourcePath, const QString &d
         if (needsCopy) {
             if (filename.startsWith("._")) continue;
 
-            if (QFile::exists(dst)) {
-                QFile::setPermissions(dst, QFile::WriteOwner | QFile::WriteUser);
-                QFile::remove(dst);
-            }
-
-            if (QFile::copy(src, dst)) {
-                QFile::setPermissions(dst, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
+            if (!installFactoryFile(src, dst)) {
+                qWarning() << "Libreria: preset di fabbrica non scritto" << dst;
+                ++failed;
             }
         }
     }
@@ -391,7 +427,8 @@ void LibraryFolders::syncResources(const QString &resourcePath, const QString &d
         QString subResPath = resourcePath + "/" + dirName;
         QString subDiskPath = diskPath + "/" + dirName;
 
-        syncResources(subResPath, subDiskPath, forceRestore, overwriteState, dialogParent);
+        failed += syncResources(subResPath, subDiskPath, forceRestore, overwriteState, dialogParent);
     }
 #endif
+    return failed;
 }
