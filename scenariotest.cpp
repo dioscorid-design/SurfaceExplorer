@@ -4343,6 +4343,7 @@ void ScenarioTest::run()
     runSceneMotionScenarios();
     runSceneTurnScenarios();
     runSceneDepthScenarios();
+    runSceneTransparencyScenarios();
     runSceneSoundScenarios();
     runSceneGeodesicScenarios();
     runSceneMasterScenarios();
@@ -9594,6 +9595,9 @@ void ScenarioTest::runSceneTransparencyScenarios()
         gl->setObjectScale(0.5f);
         gl->setObjectPosition(QVector3D(0.0f, 0.0f, 0.0f));
         m_mw->selectSceneObject(0);
+        // Luce frontale: la scena prende quella della prima superficie (qui un ray
+        // marching, Side), che lascia in ombra i punti misurati.
+        m_mw->ui->comboLightStyle->setCurrentIndex(0);
         gl->setCameraPos(QVector3D(0.0f, 0.0f, 6.0f));
         wait(500);
         const QImage img = gl->grabFramebuffer();
@@ -9644,7 +9648,8 @@ void ScenarioTest::runSceneTransparencyScenarios()
         const QImage two = gl->grabFramebuffer();
         const int layersWithTwo = gl->m_peelLayers;
         gl->setAlpha(1.0f);
-        wait(500);
+        // Si liberano al fotogramma dopo: a macchina carica puo' tardare.
+        for (int k = 0; k < 30 && (k < 5 || gl->m_peelLayers != 0); ++k) wait(100);
         check(layersWithTwo > 0 && gl->m_peelLayers == 0,
               QStringLiteral("gli strati si liberano quando resta un solo trasparente (%1 strati con due, %2 con uno)")
                   .arg(layersWithTwo).arg(gl->m_peelLayers));
@@ -9790,6 +9795,7 @@ void ScenarioTest::runSceneTransparencyScenarios()
         }
         wait(400);
         m_mw->selectSceneObject(0);
+        m_mw->ui->comboLightStyle->setCurrentIndex(0);   // frontale, come sopra
         gl->setCameraPos(QVector3D(0.0f, 0.0f, 6.0f));
         wait(400);
         PresetSerializer::MotionRunState run;
