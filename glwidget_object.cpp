@@ -983,6 +983,20 @@ bool GLWidget::hasTransparentPart(const SurfaceObject &o) const
     return o.renderMode != 2 && o.alpha < 0.99f;
 }
 
+// I binding di un oggetto di ray marching, per la pipeline appena scelta.
+// In OpenGL (Linux, Windows) gli uniform sono del PROGRAMMA, e Qt non li rimanda
+// quando la pipeline cambia ma i binding sono gli stessi della draw prima: li
+// manda solo la prima volta. Le due passate di un trasparente (fondo, prima
+// faccia) sono due programmi con gli stessi binding, e la seconda restava ferma
+// a camera, alpha e posizione del primo fotogramma. updateResources li da' per
+// cambiati (qui costa solo riordinarne tre). Le mesh non ne hanno bisogno: i
+// loro binding hanno un dynamic offset, e quelli Qt li rimanda sempre.
+static void setImplicitBindings(QRhi *rhi, QRhiCommandBuffer *cb, QRhiShaderResourceBindings *bindings)
+{
+    if (rhi->backend() == QRhi::OpenGLES2) bindings->updateResources();
+    cb->setShaderResources(bindings);
+}
+
 void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &outputSize, DrawPhase phase)
 {
     if (o.engineMode == ModeImplicit) {
@@ -1007,7 +1021,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
                     const QRhiCommandBuffer::VertexInput vbufBinding(m_bgVbo, 0);
                     cb->setGraphicsPipeline(pipeline);
                     cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
-                    cb->setShaderResources(o.bindings);
+                    setImplicitBindings(rhi(), cb, o.bindings);
                     cb->setVertexInput(0, 1, &vbufBinding);
                     cb->draw(6);
                 }
@@ -1020,7 +1034,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
                 const QRhiCommandBuffer::VertexInput vbufBinding(m_bgVbo, 0);
                 cb->setGraphicsPipeline(o.pipelinePeel);
                 cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
-                cb->setShaderResources(o.bindings);
+                setImplicitBindings(rhi(), cb, o.bindings);
                 cb->setVertexInput(0, 1, &vbufBinding);
                 cb->draw(6);
             }
@@ -1038,7 +1052,7 @@ void GLWidget::drawObject(SurfaceObject &o, QRhiCommandBuffer *cb, const QSize &
             auto drawQuad = [&](QRhiGraphicsPipeline *pipeline) {
                 cb->setGraphicsPipeline(pipeline);
                 cb->setViewport(QRhiViewport(0, 0, outputSize.width(), outputSize.height()));
-                cb->setShaderResources(o.bindings);
+                setImplicitBindings(rhi(), cb, o.bindings);
                 cb->setVertexInput(0, 1, &vbufBinding);
                 cb->draw(6);
             };
