@@ -9,6 +9,7 @@
 #include <QString>
 
 class QDir;
+class QSettings;
 class QWidget;
 
 namespace LibraryFolders {
@@ -55,9 +56,14 @@ QString resolveRoot(const QString &pickedDir);
 // Un file cancellato dall'utente (segnaposto ".deleted") non torna, salvo
 // forceRestore; con forceRestore un file modificato si sovrascrive solo se
 // l'utente lo conferma (dialogo figlio di dialogParent; overwriteState ricorda
-// "Yes/No to All" fra una chiamata e l'altra).
-void syncResources(const QString &resourcePath, const QString &diskPath,
-                   bool forceRestore = false, int *overwriteState = nullptr,
-                   QWidget *dialogParent = nullptr);
+// "Yes/No to All" fra una chiamata e l'altra). Un file che non si riesce a
+// scrivere resta com'era; ritorna quanti sono (sul desktop).
+int syncResources(const QString &resourcePath, const QString &diskPath,
+                  bool forceRestore = false, int *overwriteState = nullptr,
+                  QWidget *dialogParent = nullptr);
+// Primo avvio (main.cpp): copia in `mine` le impostazioni di un'altra versione.
+// Con keepLibrary false (dalla 1.x) non la libreria: ne' la sua cartella, ne' i
+// rami, ne' le cartelle che ci stanno dentro.
+void importSettings(QSettings &mine, const QSettings &old, bool keepLibrary);
 
 }

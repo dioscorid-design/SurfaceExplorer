@@ -10,6 +10,7 @@
 #include <QThread>
 #include <algorithm>
 #include "mainwindow.h"
+#include "libraryfolders.h"
 // Test interni: compilati solo nelle build Debug desktop e in build/Tests
 // (SE_SELF_TESTS, vedi CMakeLists.txt e ExC/Mac/Test/build-tests.sh).
 #ifdef SE_SELF_TESTS
@@ -120,10 +121,9 @@ int main(int argc, char *argv[])
         QCoreApplication::setApplicationName(isDmg ? QStringLiteral("SurfaceExplorer%1-dmg").arg(series)
                                                    : QStringLiteral("SurfaceExplorer"));
         // Primo avvio col dominio nuovo: si riparte dalle impostazioni della versione
-        // precedente (cartella della libreria, ultime cartelle dei dialoghi, scelte del
-        // REC) invece di chiedere tutto da capo. Da qui in poi le impostazioni sono
-        // separate: resta in comune solo la cartella della libreria, finche' si sceglie
-        // la stessa. La 2.0 parte dalla 1.x; dalla 2.1 in poi si parte dalla 2.0, o
+        // precedente (ultime cartelle dei dialoghi, scelte del REC) invece di chiedere
+        // tutto da capo. Dalla 1.x NON si prende la libreria: la 2.0 ci installerebbe i
+        // suoi preset (vedi importSettings), e la sua cartella la chiede. La 2.0 parte dalla 1.x; dalla 2.1 in poi si parte dalla 2.0, o
         // dalla 1.x se la 2.0 non e' mai stata installata.
         // Non durante un test: i test hanno un dominio proprio (vedi sotto).
         bool testRun = false;
@@ -153,9 +153,7 @@ int main(int argc, char *argv[])
                     for (const QString &file : sources) {
                         const QSettings old(file, QSettings::NativeFormat);
                         if (!old.contains(QStringLiteral("libraryRootPath"))) continue;
-                        for (const QString &key : old.allKeys())
-                            if (!key.startsWith(QLatin1String("settings")) || !key.endsWith(QLatin1String("ImportDone")))
-                                mine.setValue(key, old.value(key));
+                        LibraryFolders::importSettings(mine, old, file != from1x);
                         break;
                     }
                 }
@@ -171,8 +169,8 @@ int main(int argc, char *argv[])
         // impostazioni (~/.config/Dioscorid/SurfaceExplorer.conf, la stessa
         // chiave nel registro): la cartella della libreria scelta in una
         // diventava quella dell'altra. Come per le app DMG del Mac: al primo
-        // avvio la 2.0 parte dalle impostazioni della 1.x, una volta sola, poi
-        // ognuna ha le sue. (iPhone e Android: un'app sola per dispositivo,
+        // avvio la 2.0 parte dalle impostazioni della 1.x, una volta sola e senza
+        // la cartella della libreria, poi ognuna ha le sue. (iPhone e Android: un'app sola per dispositivo,
         // resta il nome storico.)
         QCoreApplication::setApplicationName(QStringLiteral("SurfaceExplorer2"));
         bool testRun = false;
@@ -185,8 +183,7 @@ int main(int argc, char *argv[])
             if (!mine.contains(QStringLiteral("libraryRootPath"))) {
                 QSettings old(QStringLiteral("Dioscorid"), QStringLiteral("SurfaceExplorer"));
                 old.setFallbacksEnabled(false);   // solo le sue chiavi, non quelle dell'organizzazione
-                for (const QString &key : old.allKeys())
-                    mine.setValue(key, old.value(key));
+                LibraryFolders::importSettings(mine, old, false);
             }
             mine.setValue(QStringLiteral("settings1xImportDone"), true);
             mine.sync();

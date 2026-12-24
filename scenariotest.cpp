@@ -20666,6 +20666,75 @@ void ScenarioTest::runDockTabsScenarios()
 
 void ScenarioTest::runLibraryFolderScenarios()
 {
+    // LA 2.0 NON EREDITA LA LIBRERIA DELLA 1.x, e il ripristino di fabbrica non
+    // cancella prima di aver scritto (2026-12-24, da Windows su una cartella
+    // condivisa: 102 preset spariti dalla libreria della 1.5.1).
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Primo avvio e preset di fabbrica =="));
+    {
+        QTemporaryDir tmp;
+        const QString oldRoot = QStringLiteral("//server/presets_1.5.1/presets");
+        QSettings old(tmp.path() + QStringLiteral("/old.ini"), QSettings::IniFormat);
+        old.setValue(QStringLiteral("libraryRootPath"), oldRoot);
+        old.setValue(QStringLiteral("pathRecords"), QStringLiteral("//server/other/records"));
+        old.setValue(QStringLiteral("lastVideoDir"), QString(oldRoot + QStringLiteral("/renders")));
+        old.setValue(QStringLiteral("lastFolder"), QStringLiteral("//server/presets_1.5.1/presets-old"));
+        old.setValue(QStringLiteral("lastRecFPS"), 30);
+        old.setValue(QStringLiteral("settingsImportDone"), true);
+        QSettings mine(tmp.path() + QStringLiteral("/mine.ini"), QSettings::IniFormat);
+        LibraryFolders::importSettings(mine, old, false);
+        QStringList keys = mine.allKeys();
+        keys.sort();
+        check(keys == QStringList({ QStringLiteral("lastFolder"), QStringLiteral("lastRecFPS") }),
+              QStringLiteral("dalla 1.x le scelte ma non la libreria ne' le cartelle dentro (%1)").arg(keys.join(QStringLiteral(", "))));
+        QSettings same(tmp.path() + QStringLiteral("/same.ini"), QSettings::IniFormat);
+        LibraryFolders::importSettings(same, old, true);
+        check(same.value(QStringLiteral("libraryRootPath")).toString() == oldRoot && same.allKeys().size() == 5,
+              QStringLiteral("dalla 2.0 alla 2.x anche la libreria (%1 chiavi)").arg(same.allKeys().size()));
+
+        const QString src = QStringLiteral(":/library/presets/textures");
+        const QString dst = tmp.path() + QStringLiteral("/textures");
+        const auto files = [](const QString &dir) {
+            QStringList l;
+            QDirIterator it(dir, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) l << it.next().mid(dir.size());
+            l.sort();
+            return l;
+        };
+        const auto bytes = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const int failedNew = LibraryFolders::syncResources(src, dst);
+        const QStringList all = files(src);
+        check(failedNew == 0 && !all.isEmpty() && files(dst) == all,
+              QStringLiteral("preset di fabbrica in una cartella vuota: %1 file, nessun residuo (%2 scritti)")
+                  .arg(all.size()).arg(files(dst).size()));
+        const QString one = all.value(0);
+        const auto spoil = [&]() {
+            QFile::setPermissions(dst + one, QFile::ReadOwner | QFile::WriteOwner);
+            QFile f(dst + one);
+            return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write("mio") == 3;
+        };
+        int yesToAll = 1;
+        const bool spoiled = spoil();
+        const int failedBack = LibraryFolders::syncResources(src, dst, true, &yesToAll);
+        check(spoiled && failedBack == 0 && bytes(dst + one) == bytes(src + one) && files(dst) == all,
+              QStringLiteral("ripristino di un preset modificato: torna quello di fabbrica (%1)").arg(one));
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+        // Una cartella dove non si crea ne' si cancella (come la condivisa di
+        // Windows, dove il file provvisorio non prendeva il nome): il vecchio
+        // modo lasciava il file mancante o vecchio, ora si scrive lo stesso.
+        const QString dir = QFileInfo(dst + one).absolutePath();
+        const bool spoiledAgain = spoil();
+        QFile::setPermissions(dir, QFile::ReadOwner | QFile::ExeOwner);
+        const int failedLocked = LibraryFolders::syncResources(src, dst, true, &yesToAll);
+        QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        check(spoiledAgain && failedLocked == 0 && bytes(dst + one) == bytes(src + one) && files(dst) == all,
+              QStringLiteral("e anche dove non si possono creare file accanto (%1 non scritti)").arg(failedLocked));
+#endif
+    }
+
     Ui::MainWindow *ui = m_mw->ui;
     m_lines.append(QString());
     m_lines.append(QStringLiteral("== Library: aprire e chiudere una cartella non sposta il focus =="));

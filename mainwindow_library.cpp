@@ -1106,16 +1106,23 @@ void MainWindow::onSyncPresetsClicked()
     // 3-5. PER OGNI RAMO (LibraryFolders::branches, scene comprese): percorso
     // assoluto, cartella fisica, estrazione ricorsiva dei preset di fabbrica.
     int overwriteState = 0; // 0 = Chiedi, 1 = Yes to All, 2 = No to All
+    int failed = 0;
     for (const LibraryFolders::BranchInfo &b : LibraryFolders::branches()) {
         const QString dir = rootPath + QLatin1Char('/') + QLatin1String(b.folder);
         settings.setValue(QLatin1String(b.key), dir);
         QDir().mkpath(dir);
-        LibraryFolders::syncResources(QStringLiteral(":/library/presets/") + QLatin1String(b.folder),
-                                      dir, true, &overwriteState, this);
+        failed += LibraryFolders::syncResources(QStringLiteral(":/library/presets/") + QLatin1String(b.folder),
+                                                dir, true, &overwriteState, this);
     }
 
     refreshRepositories();
     updateWatcherPaths();
+    if (failed > 0) {
+        QMessageBox::warning(this, "Library Not Fully Restored",
+                             QString("%1 factory presets could not be written to\n%2\n\n"
+                                     "Your own files in the Library were not changed.").arg(failed).arg(rootPath));
+        return;
+    }
     QMessageBox::information(this, "Completed", "Library successfully updated and repaired!");
 }
 
