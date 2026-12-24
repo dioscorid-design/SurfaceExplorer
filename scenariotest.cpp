@@ -9219,6 +9219,56 @@ void ScenarioTest::runLibraryPasteScenarios()
     check(!QDir(root + QStringLiteral("/Paths/sub/Paths")).exists(),
           QStringLiteral("incollata in una sua sottocartella -> rifiutata"));
 
+    // SPOSTAMENTO di una cartella che non si riesce a fare: l'originale resta
+    // INTERO. Prima si copiava quel che si poteva e poi si cancellava comunque.
+    auto put = [](const QString &path, const QByteArray &text) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly)) f.write(text);
+    };
+    auto text = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("assente");
+    };
+    put(root + QStringLiteral("/Move/Set/a.json"), "nuovo");
+    put(root + QStringLiteral("/Move/Set/only.json"), "solo qui");
+    put(root + QStringLiteral("/Dest/Set/a.json"), "vecchio");
+    m_mw->m_cutFilePaths = { root + QStringLiteral("/Move/Set") };
+    m_mw->m_isCopyOperation = false;
+    m_mw->m_fileOps->performPasteExample(root + QStringLiteral("/Dest"));
+    wait(300);
+    check(text(root + QStringLiteral("/Move/Set/a.json")) == "nuovo"
+              && text(root + QStringLiteral("/Move/Set/only.json")) == "solo qui"
+              && text(root + QStringLiteral("/Dest/Set/a.json")) == "vecchio",
+          QStringLiteral("cartella spostata dove ce n'e' una omonima -> nessuna delle due perde file"));
+
+    // Il disco rifiuta la rinomina (la cartella madre e' di sola lettura) e un
+    // file non si legge: la copia non riesce, e non ne resta un pezzo.
+    const QString locked = root + QStringLiteral("/Move/Set/only.json");
+    const auto noRead = QFile::WriteOwner;
+    const auto rw = QFile::ReadOwner | QFile::WriteOwner;
+    QFile::setPermissions(locked, noRead);
+    QFile::setPermissions(root + QStringLiteral("/Move"), QFile::ReadOwner | QFile::ExeOwner);
+    const bool moved = LibraryFileOperations::movePath(root + QStringLiteral("/Move/Set"),
+                                                       root + QStringLiteral("/Dest/Set2"));
+    QFile::setPermissions(root + QStringLiteral("/Move"), rw | QFile::ExeOwner);
+    QFile::setPermissions(locked, rw);
+    check(!moved && text(root + QStringLiteral("/Move/Set/a.json")) == "nuovo" && text(locked) == "solo qui"
+              && !QFileInfo::exists(root + QStringLiteral("/Dest/Set2")),
+          QStringLiteral("copia incompleta -> originale intatto, niente a meta' a destinazione"));
+
+    // Rinomina rifiutata ma copia riuscita: arriva tutto, file nascosti compresi.
+    put(root + QStringLiteral("/Move/Set/sub/.hidden"), "nascosto");
+    QFile::setPermissions(root + QStringLiteral("/Move"), QFile::ReadOwner | QFile::ExeOwner);
+    const bool moved2 = LibraryFileOperations::movePath(root + QStringLiteral("/Move/Set"),
+                                                        root + QStringLiteral("/Dest/Set2"));
+    QFile::setPermissions(root + QStringLiteral("/Move"), rw | QFile::ExeOwner);
+    check(moved2 && text(root + QStringLiteral("/Dest/Set2/a.json")) == "nuovo"
+              && text(root + QStringLiteral("/Dest/Set2/sub/.hidden")) == "nascosto"
+              && !QFileInfo::exists(locked),
+          QStringLiteral("rinomina rifiutata -> copiata tutta, poi tolta dal vecchio posto"));
+    m_mw->m_cutFilePaths.clear();
+
     // SPOSTAMENTO (Taglia e Incolla) del preset in scena: il percorso ricordato
     // lo segue, o un Save successivo lo riscriverebbe nel posto vecchio.
     const QString savedRecordPath = m_mw->m_currentRecordPath;

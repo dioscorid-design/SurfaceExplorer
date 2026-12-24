@@ -83,6 +83,7 @@ bool LibraryDragDropHandler::eventFilter(QObject *obj, QEvent *event)
             }
 
             bool anyMoved = false;
+            int failed = 0;
             QList<QTreeWidgetItem*> draggedItems = tree->selectedItems();
             int applyToAllChoice = -1;
             const bool multipleDragged = draggedItems.size() > 1;
@@ -120,15 +121,13 @@ bool LibraryDragDropHandler::eventFilter(QObject *obj, QEvent *event)
                         if (isDir) {
                             // Le cartelle omonime restano saltate (no merge): comportamento invariato.
                             if (!QFile::exists(newPath)) {
-                                if (QDir().rename(sourcePath, newPath)) {
+                                if (LibraryFileOperations::movePath(sourcePath, newPath)) {
                                     anyMoved = true;
+                                    m_mainWindow->remapLibraryPaths(sourcePath, newPath, true);
+                                    movedPaths << newPath;
                                 } else {
-                                    m_mainWindow->m_fileOps->copyPath(sourcePath, newPath);
-                                    QDir(sourcePath).removeRecursively();
-                                    anyMoved = true;
+                                    failed++;
                                 }
-                                m_mainWindow->remapLibraryPaths(sourcePath, newPath, true);
-                                movedPaths << newPath;
                             }
                         } else {
                             // File omonimo a destinazione: chiedi (prima era azione nulla).
@@ -140,24 +139,22 @@ bool LibraryDragDropHandler::eventFilter(QObject *obj, QEvent *event)
                                 if (choice == LibraryFileOperations::CollisionChoice::Cancel) {
                                     proceed = false;
                                 } else if (choice == LibraryFileOperations::CollisionChoice::Overwrite) {
-                                    m_mainWindow->m_fileOps->backupBeforeOverwrite(newPath);
-                                    QFile::remove(newPath);
+                                    if (m_mainWindow->m_fileOps->backupBeforeOverwrite(newPath)) {
+                                        QFile::remove(newPath);
+                                    } else {
+                                        proceed = false;
+                                        failed++;
+                                    }
                                 }
                                 // KeepBoth: newPath gia' riscritto col suffisso _copyN.
                             }
                             if (proceed) {
-                                bool moved = false;
-                                if (QFile::rename(sourcePath, newPath)) {
-                                    moved = true;
-                                } else if (QFile::copy(sourcePath, newPath)) {
-                                    QFile::setPermissions(newPath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
-                                    QFile::remove(sourcePath);
-                                    moved = true;
-                                }
-                                if (moved) {
+                                if (LibraryFileOperations::movePath(sourcePath, newPath)) {
                                     anyMoved = true;
                                     m_mainWindow->remapLibraryPaths(sourcePath, newPath, false);
                                     movedPaths << newPath;
+                                } else {
+                                    failed++;
                                 }
                             }
                         }
@@ -168,6 +165,7 @@ bool LibraryDragDropHandler::eventFilter(QObject *obj, QEvent *event)
             dropEvent->setDropAction(Qt::IgnoreAction);
             dropEvent->accept();
             if (anyMoved) m_mainWindow->refreshAndFocusPaths(movedPaths);
+            m_mainWindow->m_fileOps->warnNotTransferred(failed, false, destDir);
 
             return true;
         }
