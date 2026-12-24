@@ -20138,6 +20138,10 @@ void ScenarioTest::runLibraryDeleteScenarios()
     for (QTreeWidgetItem *p = leaf->parent(); p; p = p->parent()) p->setExpanded(true);
     ui->treeTextures->scrollToItem(leaf);
     wait(200);
+    // Durante l'attesa il controllo della cartella puo' rifare l'albero (su Linux
+    // succede): la voce di prima non esiste piu'.
+    leaf = itemOf();
+    if (!leaf) { check(false, QStringLiteral("voce sparita dalla Library")); QFile::remove(path); return; }
     auto chosen = std::make_shared<QString>();
     QTimer::singleShot(300, this, [chosen] {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
@@ -20183,6 +20187,7 @@ void ScenarioTest::runLibraryDeleteScenarios()
         ui->tabWidget->setCurrentWidget(ui->Texture);
         if (active) ui->treeTextures->scrollToItem(active);
         wait(200);
+        active = itemOf();   // l'albero puo' essersi rifatto, come sopra
         auto chosen2 = std::make_shared<QString>();
         QTimer::singleShot(300, this, [chosen2] {
             auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
