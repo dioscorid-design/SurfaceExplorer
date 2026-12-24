@@ -24,7 +24,7 @@ Surface Explorer is built on the Qt RHI architecture and adds two major renderin
 ## 💻 System Requirements
 * **OS**: Linux (Fedora/Ubuntu), Windows 10/11, macOS 14.4 or later (arm64), or iPhone and iPad via the App Store.
 * **Graphics**: GPU with support for **Vulkan 1.0+**, **Metal**, **Direct3D 11+**, or **OpenGL 3.3+**.
-* **Framework**: Built with **Qt 6.12** on macOS and iOS, and **Qt 6.10.2** on Linux and Windows, for maximum stability and High-DPI support.
+* **Framework**: Built with **Qt 6.12** on macOS, iOS and Linux, and **Qt 6.10.2** on Windows, for maximum stability and High-DPI support.
 
 ## 📦 Releases
 You don't need to compile the project to try it! Check out the **[Latest Releases](https://github.com/dioscorid-design/SurfaceExplorer/releases)** for portable, standalone binaries:
