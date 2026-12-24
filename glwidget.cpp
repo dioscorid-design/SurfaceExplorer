@@ -37,6 +37,11 @@
 // Mali, intermittente). Lasciato a 0; rimettere a 1 se ricompare un artefatto.
 #define GEO_DIAG_TRIANGLE 0
 #include <rhi/qrhi.h>
+#ifdef Q_OS_WIN
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#endif
 
 #define STEP_MIN 1
 #define STEP_MAX 50
@@ -73,9 +78,42 @@ QString loadShaderSource(const QString& path) {
     return in.readAll();
 }
 
+#ifdef Q_OS_WIN
+// SU WINDOWS SI DISEGNA CON OPENGL, NON CON DIRECT3D 11 (la scelta di Qt).
+// Direct3D passa ogni shader al compilatore HLSL di Microsoft, che copia ogni
+// funzione dove viene chiamata: sul ray marching (Cross Sections comprese) e sui
+// flussi geodetici restava fermo da mezzo minuto a senza fine. OpenGL, come su
+// Linux, da' lo shader al driver, che lo compila in pochi secondi.
+// Vulkan no: diverse superfici geodetiche escono vuote.
+// Senza un OpenGL 4.3 vero (compute shader; niente driver, desktop remoto) resta
+// Direct3D, e ci si puo' tornare a mano con SE_GRAPHICS=d3d11.
+static bool windowsOpenGLUsable()
+{
+    static const bool usable = [] {
+        if (qgetenv("SE_GRAPHICS").toLower() == "d3d11") return false;
+        QOffscreenSurface surface;
+        surface.create();
+        QOpenGLContext context;
+        if (!surface.isValid() || !context.create() || !context.makeCurrent(&surface)) return false;
+        const QByteArray renderer(reinterpret_cast<const char *>(
+            context.functions()->glGetString(GL_RENDERER)));
+        const bool ok = !context.isOpenGLES()
+                        && context.format().version() >= qMakePair(4, 3)
+                        && !renderer.contains("GDI Generic") && !renderer.contains("llvmpipe");
+        context.doneCurrent();
+        return ok;
+    }();
+    return usable;
+}
+#endif
+
 GLWidget::GLWidget(QWidget *parent)
     : QRhiWidget(parent)
 {
+#ifdef Q_OS_WIN
+    // Prima che la finestra compaia: dopo, l'API non si cambia piu'.
+    if (windowsOpenGLUsable()) setApi(Api::OpenGL);
+#endif
     m_uboData = UboData();
 
     m_uboData.x_min = -10.0f;
@@ -8412,6 +8450,14 @@ QString GLWidget::createVertexShaderSource(const QString &xEq, const QString &yE
     if (engine->isTubeModeActive() && !engine->isScriptModeActive() && !m_isCustomMesh) {
         source.replace("#version 450", "#version 450\n#define IS_TUBE\n");
     }
+
+#ifdef Q_OS_WIN
+    // Lo spareggio di profondita' 4D e' misurato su una profondita' da 0 a 1. In
+    // OpenGL va da -1 a 1: lo stesso numero varrebbe meta', e dove due falde
+    // coincidono (Klein Bottle) se ne vedrebbe un'altra parte.
+    if (rhi() && !rhi()->isClipDepthZeroToOne())
+        source.replace(QStringLiteral("* 0.0005 * "), QStringLiteral("* 0.001 * "));
+#endif
 
     return source;
 }
