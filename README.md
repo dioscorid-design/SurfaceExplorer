@@ -5,7 +5,10 @@ Surface Explorer is built on the Qt RHI architecture and adds two major renderin
 
 ## 🚀 Key Features
 * **Scenes** (new in 2.0): put several surfaces, curves and tubes together in one scene, each with its own placement and motion; objects can be fixed in the scene, and the camera or any object can take another object as its reference frame.
-* **Hyperbolic space H3**: scenes can live in the Poincaré ball, and you can switch between ordinary 3D and H3 while a scene is running, with its objects inside.
+* **Curved spaces H³ and S³** (new in 2.0): scenes can take place inside hyperbolic or spherical space, where light follows the geodesics, or be seen from outside; a scene switches between R³, H³ and S³ while it runs.
+* **Free flight** (new in 2.0): *DRIVE* flies the camera through a scene with keyboard, mouse, touch or game controller, sliding along the surfaces; the flight is recorded and replayed.
+* **Volumes** (new in 2.0): glowing gas, dust and stars fill a scene or the inside of an object.
+* **Panorama** (new in 2.0): the whole sphere of directions around the camera, also as 360° video.
 * **Multi-mesh surfaces**: build a surface from several independent grids, one per branch, each with its own colour, transparency, light, wireframe, line density and procedural texture — what makes the Clifford labyrinths and Hopf families possible. Each strip can carry its own image, or one texture can run across the whole figure; *Meshes* draws several copies of a surface or curve, each with its own appearance.
 * **Solid Curves**: a tube of adjustable thickness around a curve X(u), Y(u), Z(u) — or P(u) in 4D — with several tubes from a single script (knots, links, Hopf fibres, Villarceau circles).
 * **Borders**: a tube along the edges of a parametric surface, with its own thickness, colour and texture.
@@ -26,7 +29,7 @@ Surface Explorer is built on the Qt RHI architecture and adds two major renderin
 ## 💻 System Requirements
 * **OS**: Linux (Fedora/Ubuntu), Windows 10/11, macOS 14.4 or later (arm64), or iPhone and iPad via the App Store.
 * **Graphics**: GPU with support for **Vulkan 1.0+**, **Metal**, **Direct3D 11+**, or **OpenGL 3.3+**.
-* **Framework**: Built with **Qt 6.12** on macOS and iOS, and **Qt 6.10.2** on Linux and Windows, for maximum stability and High-DPI support.
+* **Framework**: Built with **Qt 6.12** on macOS, iOS and Linux, and **Qt 6.10.2** on Windows, for maximum stability and High-DPI support.
 
 ## 📦 Releases
 You don't need to compile the project to try it! Check out the **[Latest Releases](https://github.com/dioscorid-design/SurfaceExplorer/releases)** for portable, standalone binaries:
@@ -36,7 +39,7 @@ You don't need to compile the project to try it! Check out the **[Latest Release
 * **Linux**: Download `SurfaceExplorer-*-linux-x86_64.AppImage` — a self-contained binary that bundles Qt, so it runs on any x86_64 distribution with no installation. Every release page carries the exact commands to make it executable and, with `install-linux.sh`, to add it to your applications menu.
 * **iPhone and iPad**: available on the [App Store](https://apps.apple.com/app/id6787015297).
 
-Version [1.5.1](https://github.com/dioscorid-design/SurfaceExplorer/releases/tag/v1.5.1) is available for macOS, Windows and Linux. The [2.0 beta](https://github.com/dioscorid-design/SurfaceExplorer/releases/tag/v2.0-beta) for macOS and Linux adds scenes with several surfaces together.
+Version [1.5.1](https://github.com/dioscorid-design/SurfaceExplorer/releases/tag/v1.5.1) is available for macOS, Windows and Linux. The [2.0 beta](https://github.com/dioscorid-design/SurfaceExplorer/releases/tag/v2.0-beta), for macOS, Windows and Linux too, adds scenes with several surfaces together.
 
 ## 🛠️ Build from Source
 To compile Surface Explorer manually, ensure you have **Qt 6.10.2** and **CMake** installed:
