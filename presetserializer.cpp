@@ -2091,19 +2091,21 @@ void PresetSerializer::saveSoundAs(const QString &startDir, const QString &sourc
     QSettings settings;
     settings.setValue("lastSoundDir", QFileInfo(savePath).absolutePath());
 
-    if (m_mainWindow->m_fileOps) {
-        m_mainWindow->m_fileOps->backupBeforeOverwrite(savePath);
-    }
+    const bool backedUp = !m_mainWindow->m_fileOps
+                          || m_mainWindow->m_fileOps->backupBeforeOverwrite(savePath);
 
     // --- SALVATAGGIO FISICO ---
     if (isMediaFile) {
         // Copia fisica del file multimediale
         if (savePath != sourceFilePath) {
-            if (QFile::exists(savePath)) QFile::remove(savePath);
-            if (QFile::copy(sourceFilePath, savePath)) {
-                QFile::setPermissions(savePath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup);
+            // Il vecchio si toglie solo se la sua copia e' nel cestino.
+            if (backedUp && QFile::exists(savePath)) QFile::remove(savePath);
+            if (LibraryFileOperations::copyPath(sourceFilePath, savePath)) {
                 m_mainWindow->markSoundSaved();   // su disco: vedi il ramo "da zero"
                 m_mainWindow->m_lastSaveSucceeded = true;
+            } else {
+                QMessageBox::warning(m_mainWindow, "Save Sound",
+                                     QString("The sound could not be written to\n%1").arg(savePath));
             }
         }
     } else if (!sourceFilePath.isEmpty()) {
