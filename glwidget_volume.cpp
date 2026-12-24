@@ -3219,9 +3219,10 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.range[2] = ortho ? 0.0f : std::log(farZ / nearZ);
     u.range[3] = 1.0f / m_vol.scale;
     if (outside) {
-        const float far = std::abs(eyeProj(2, 2)) > 1e-12f ? 1.0f / std::abs(eyeProj(2, 2)) : 1.0f;
-        u.range[0] = stereographic ? -std::atan(far) : halfSpace ? -far : -1.0f;
-        u.range[1] = stereographic ? std::atan(far) : halfSpace ? far : 1.0f;
+        // Non "far": su Windows e' una macro di windows.h, e l'app non si compila.
+        const float farEdge = std::abs(eyeProj(2, 2)) > 1e-12f ? 1.0f / std::abs(eyeProj(2, 2)) : 1.0f;
+        u.range[0] = stereographic ? -std::atan(farEdge) : halfSpace ? -farEdge : -1.0f;
+        u.range[1] = stereographic ? std::atan(farEdge) : halfSpace ? farEdge : 1.0f;
     }
     u.view[0] = float(outputSize.width());
     u.view[1] = float(outputSize.height());
