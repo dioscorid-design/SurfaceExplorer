@@ -557,11 +557,13 @@ bool LibraryFileOperations::movePath(const QString &src, const QString &dst)
     const QFileInfo fi(src);
     if (!fi.exists() || QFileInfo::exists(dst)) return false;
     const bool isDir = fi.isDir();
-    if (isDir ? QDir().rename(src, dst) : QFile::rename(src, dst)) return true;
-
-    if (!copyPath(src, dst)) return false;
-    if (isDir) QDir(src).removeRecursively();
-    else QFile::remove(src);
+    if (!(isDir ? QDir().rename(src, dst) : QFile::rename(src, dst))) {
+        if (!copyPath(src, dst)) return false;
+        if (isDir) QDir(src).removeRecursively();
+        else QFile::remove(src);
+    }
+    LibraryFolders::markRemoved(src);
+    LibraryFolders::clearRemoved(dst);
     return true;
 }
 

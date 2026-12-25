@@ -965,6 +965,8 @@ QString MainWindow::renameLibraryPath(const QString &path, QString newName, QStr
 
     const bool ok = isDir ? QDir().rename(path, newPath) : QFile::rename(path, newPath);
     if (!ok) return fail(QStringLiteral("The item could not be renamed (permissions, or the file is in use)."));
+    LibraryFolders::markRemoved(path);
+    LibraryFolders::clearRemoved(newPath);
 
     remapLibraryPaths(path, newPath, isDir);
 
