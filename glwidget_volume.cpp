@@ -1839,7 +1839,10 @@ const char *kMeshRangeMain =
 // labirinto di corridoi sottili): da dentro tutti i raggi di un'immagine partono dallo
 // stesso punto (la camera, o il suo antipodo), dentro o fuori per tutti. La mappa e'
 // grossolana e in un corridoio sottile sbaglia qualche pixel: kMeshRangeMain conta le
-// risposte sicure, e la lista degli interni prende quella dei piu' (vol_mapStart).
+// risposte sicure, e la lista degli interni prende quella dei piu' (vol_mapStart). Solo
+// per una superficie OPACA, di cui conta il primo tratto: di una trasparente contano
+// tutti, e a partire dalla camera una parete contata male (Spheroid, che si copre due
+// volte) li rovescerebbe fino in fondo; vol_meshStart parte dal tratto piu' lungo.
 // S3: DENTRO O FUORI NON LO DICE LA PARITA'. Lo spazio e' chiuso: un raggio che
 // attraversa la superficie una volta puo' partire da dentro o finirci (all'antipodo
 // della camera), e una colonna vicino all'orlo di una palla puo' stare tutta nella
@@ -1993,23 +1996,11 @@ const char *kMeshMap =
     "    }\n"
     "    if (sure == 2) vol_mapVote = inside ? 1 : -1;\n"
     "#ifdef VOL_MAP_START\n"
-    "    int start = vol_mapStart();\n"
+    "    int start = vol_opaqueObject() ? vol_mapStart() : 0;\n"
     "    if (start != 0 && (sure < 2 || inside != (start > 0))) {\n"
-    // Opaca: conta solo il primo tratto, fino alla parete, e gli attraversamenti di
-    // questo pixel bastano. Trasparente: un vicino che sia d'accordo, se c'e'.
-    "        bool found = false;\n"
-    "        if (!vol_opaqueObject()) {\n"
-    "            const ivec2 near[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),\n"
-    "                                           ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
-    "            for (int k = 0; k < 8 && !found; ++k)\n"
-    "                found = vol_meshStart(xy + near[k], r, span, z, n, inside) == 2 && inside == (start > 0);\n"
-    "            if (!found && sure == 0) return 0;\n"
-    "        }\n"
-    "        if (!found) {\n"
-    "            int total;\n"
-    "            n = vol_readCrossings(xy, z, total);\n"
-    "            inside = start > 0;\n"
-    "        }\n"
+    "        int total;\n"
+    "        n = vol_readCrossings(xy, z, total);\n"
+    "        inside = start > 0;\n"
     "        sure = 2;\n"
     "    }\n"
     "#endif\n"

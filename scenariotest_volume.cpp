@@ -2224,6 +2224,64 @@ void ScenarioTest::curvedThinMeshVolumeChecks()
                       .arg(double(scale)).arg(double(thin)).arg(holes).arg(seen).arg(shots));
         }
     }
+
+    // TRASPARENTE la regola di sopra non vale: contano tutti i tratti. Una superficie che si
+    // copre due volte, da dentro: la luce varia piano, senza fasce che saltano.
+    if (!buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Spheroid.json") })) return;
+    m_mw->selectSceneObject(1);
+    if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+    for (int i = 0; i < 40 && gl->volumeInsideState(*gl->m_objects[1]) == Inside::Unknown; ++i) wait(100);
+    m_mw->switchSceneSpace(MainWindow::SceneSpace::SpaceS3);
+    wait(300);
+    gl->setSceneLattice(false);
+    gl->setSphericalFogDensity(0.0);
+    gl->setObjectPosition(QVector3D());
+    gl->setObjectScale(3.0f * gl->m_objects[1]->scale);
+    gl->setCurvedCameraLookAt(QVector3D(1.0f, 0.4f, 0.3f), QVector3D(0.0f, 0.0f, -2.0f), QVector3D(0.0f, 1.0f, 0.0f), 0.0f);
+    gl->setAlpha(0.02f);
+    gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.05, 0.0, 0.0); }\n"));
+    wait(400);
+    const QImage off = gl->grabFramebuffer();
+    gl->setObjectVolumeEnabled(1, true);
+    wait(600);
+    const QImage on = gl->grabFramebuffer();
+    on.save(m_outDir + QStringLiteral("/thin-s3-spheroid.png"));
+    int jumps = 0, lit = 0;
+    const auto gas = [&](int x, int y) { return qGreen(on.pixel(x, y)) - qGreen(off.pixel(x, y)); };
+    for (int y = 0; y < on.height(); y += 2)
+        for (int x = 2; x < on.width(); x += 2) {
+            if (gas(x, y) > 2) ++lit;
+            if (std::abs(gas(x, y) - gas(x - 2, y)) > 40) ++jumps;
+        }
+    check(lit > 1000 && jumps <= lit / 10000,
+          QStringLiteral("trasparente e coperta due volte (Spheroid), da dentro in S3: la luce del gas varia piano (%1 salti su %2 punti)")
+              .arg(jumps).arg(lit));
+    // Opaca, sull'asse (dentro) e di fianco (fuori): nebbia dappertutto, o da nessuna parte.
+    gl->setAlpha(1.0f);
+    gl->setRotationQuat(QQuaternion());
+    gl->setObjectScale(2.0f);
+    for (const bool within : { true, false }) {
+        gl->setCurvedCameraLookAt(QVector3D(0.02f, within ? 0.7f : -0.9f, 0.02f), QVector3D(0.05f, within ? 0.7f : 0.0f, within ? -3.0f : 0.0f),
+                                  QVector3D(0.0f, 1.0f, 0.0f), 0.0f);
+        gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0); }\n"));
+        wait(500);
+        const QImage clear = gl->grabFramebuffer();
+        gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.0, 400.0, 400.0); }\n"));
+        wait(500);
+        const QImage fog = gl->grabFramebuffer();
+        fog.save(m_outDir + QStringLiteral("/thin-s3-spheroid-opaque-%1.png").arg(within ? QStringLiteral("in") : QStringLiteral("out")));
+        int wrong = 0, seen = 0;
+        for (int y = 0; y < fog.height(); y += 2)
+            for (int x = 0; x < fog.width(); x += 2) {
+                ++seen;
+                const QRgb c = fog.pixel(x, y);
+                const bool full = qBlue(c) > 200 && qRed(c) < 60 && qGreen(c) < 60;
+                if (within ? !full : c != clear.pixel(x, y)) ++wrong;
+            }
+        check(wrong == 0, QStringLiteral("opaca e coperta due volte (Spheroid), in S3, camera %1: nebbia %2 (%3 punti sbagliati su %4)")
+                              .arg(within ? QStringLiteral("dentro") : QStringLiteral("fuori"),
+                                   within ? QStringLiteral("dappertutto") : QStringLiteral("da nessuna parte")).arg(wrong).arg(seen));
+    }
 }
 
 // TUBI, PIU' MESH, NON ORIENTABILI, DA SCRIPT: il gas nelle scene curve, in ogni vista.
