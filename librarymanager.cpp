@@ -1,4 +1,5 @@
 #include "librarymanager.h"
+#include "libraryfolders.h"
 #include <QJsonArray>
 #include <QDirIterator>
 #include <QUrl>
@@ -908,6 +909,7 @@ bool LibraryManager::moveToTrash(const QString &path, bool folder, QString *wher
     // Il Cestino di sistema, da cui l'utente lo ritrova.
     QString inTrash;
     if (QFile::moveToTrash(path, &inTrash)) {
+        LibraryFolders::markRemoved(path);
         if (where) *where = inTrash;
         return true;
     }
@@ -919,6 +921,7 @@ bool LibraryManager::moveToTrash(const QString &path, bool folder, QString *wher
     const QString target = trashDir + "/" + QString::number(QDateTime::currentMSecsSinceEpoch())
                            + (folder ? "_delFolder_" : "_del_") + QFileInfo(path).fileName();
     if (!QDir().rename(path, target)) return false;
+    LibraryFolders::markRemoved(path);
     if (where) *where = target;
     return true;
 }
@@ -934,6 +937,7 @@ bool LibraryManager::restore(const DeletionBackup &backup)
     QFile file(backup.backupPath);
 
     if (file.rename(backup.originalPath)) {
+        LibraryFolders::clearRemoved(backup.originalPath);
         if (backup.data.type == LibraryType::Surface) m_surfaces.append(backup.data);
         else if (backup.data.type == LibraryType::Texture) m_textures.append(backup.data);
         else if (backup.data.type == LibraryType::Motion) m_motions.append(backup.data);

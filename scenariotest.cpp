@@ -9380,6 +9380,65 @@ void ScenarioTest::runLibraryFolderScenarios()
         check(spoiledAgain && failedLocked == 0 && bytes(dst + one) == bytes(src + one) && files(dst) == all,
               QStringLiteral("e anche dove non si possono creare file accanto (%1 non scritti)").arg(failedLocked));
 #endif
+
+        // UN PRESET DI FABBRICA TOLTO NON TORNA ALL'AVVIO (2026-12-25: cancellato
+        // o rinominato, ricompariva alla riapertura). La radice della libreria e'
+        // per un momento la cartella di prova; l'avvio e' syncResources senza ripristino.
+        {
+            QSettings settings;
+            const QString rootKey = QStringLiteral("libraryRootPath");
+            struct RootGuard {
+                QString key; QVariant was;
+                ~RootGuard() { QSettings().setValue(key, was); }
+            } rootGuard{ rootKey, settings.value(rootKey) };
+            settings.setValue(rootKey, tmp.path());
+            const auto markers = [&]() { return files(dst).filter(QRegularExpression(QStringLiteral("\\.deleted$"))); };
+            QString inFolder;   // un preset dentro una sottocartella
+            for (const QString &f : all) if (f.count(QLatin1Char('/')) >= 2) { inFolder = f; break; }
+            const QString folder = inFolder.left(inFolder.indexOf(QLatin1Char('/'), 1));
+
+            // Cestino, e Undo.
+            DeletionBackup backup;
+            backup.originalPath = dst + inFolder;
+            backup.isValid = LibraryManager::moveToTrash(dst + inFolder, false, &backup.backupPath);
+            LibraryFolders::syncResources(src, dst);
+            const bool stays = backup.isValid && !QFile::exists(dst + inFolder);
+            LibraryManager undo;
+            const bool undone = undo.restore(backup);
+            check(stays && undone && files(dst) == all,
+                  QStringLiteral("preset di fabbrica nel Cestino: all'avvio non torna (%1), con Undo si' e senza segnaposto (%2)")
+                      .arg(inFolder, markers().join(QStringLiteral(", "))));
+
+            // Una cartella intera rinominata: ne' ricreata ne' doppia; e ritorno.
+            QString error;
+            const QString renamed = m_mw->renameLibraryPath(dst + folder, QStringLiteral("Mia cartella"), &error);
+            LibraryFolders::syncResources(src, dst);
+            const bool onlyNew = !renamed.isEmpty() && !QFileInfo::exists(dst + folder) && files(dst).size() == all.size() + 1;
+            const QString back = m_mw->renameLibraryPath(renamed, folder.mid(1), &error);
+            check(onlyNew && !back.isEmpty() && files(dst) == all,
+                  QStringLiteral("cartella di fabbrica rinominata: all'avvio la vecchia non torna, nemmeno vuota (%1); "
+                                 "col nome di prima niente segnaposti").arg(folder));
+
+            // Spostato altrove (taglia e incolla, trascinamento). Un file mio non lascia segnaposti.
+            const QString moved = dst + QStringLiteral("/mosso.json");
+            const QString mine2 = dst + QStringLiteral("/mio.json");
+            const bool ok = LibraryFileOperations::movePath(dst + inFolder, moved)
+                            && LibraryFileOperations::movePath(moved, mine2);
+            LibraryFolders::syncResources(src, dst);
+            check(ok && !QFile::exists(dst + inFolder) && markers() == QStringList(inFolder + QStringLiteral(".deleted")),
+                  QStringLiteral("preset di fabbrica spostato: all'avvio non torna; segnaposti: %1").arg(markers().join(QStringLiteral(", "))));
+            QFile::remove(mine2);
+
+            // Restore Factory Presets rimette tutto, anche una cartella tolta.
+            QDir(dst + folder).removeRecursively();
+            LibraryFolders::markRemoved(dst + folder);
+            LibraryFolders::syncResources(src, dst);
+            const bool folderStays = !QFileInfo::exists(dst + folder);
+            const int failedAll = LibraryFolders::syncResources(src, dst, true, &yesToAll);
+            check(folderStays && failedAll == 0 && files(dst) == all,
+                  QStringLiteral("cartella tolta: non torna all'avvio, torna intera col ripristino, senza segnaposti (%1 file su %2)")
+                      .arg(files(dst).size()).arg(all.size()));
+        }
     }
 
     Ui::MainWindow *ui = m_mw->ui;

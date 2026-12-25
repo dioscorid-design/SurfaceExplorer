@@ -46,5 +46,12 @@ QString resolveRoot(const QString &pickedDir);
 int syncResources(const QString &resourcePath, const QString &diskPath,
                   bool forceRestore = false, int *overwriteState = nullptr,
                   QWidget *dialogParent = nullptr);
+// IL SEGNAPOSTO di un preset di fabbrica che l'utente ha tolto dal suo posto
+// (cancellato, spostato, rinominato): "<nome>.deleted" accanto, per un file e
+// per una cartella intera. Senza, syncResources lo rimetteva a ogni avvio. Chi
+// toglie chiama markRemoved a cosa fatta, chi rimette clearRemoved; un percorso
+// che non e' di fabbrica non lascia niente. Li toglie Restore Factory Presets.
+void markRemoved(const QString &path);
+void clearRemoved(const QString &path);
 
 }

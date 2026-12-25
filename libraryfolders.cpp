@@ -90,6 +90,37 @@ bool fileNeedsCopy(const QString& src, const QString& dst,
     return needsCopy;
 }
 
+// Il file di fabbrica `relativePath` (sotto diskDir) e' stato tolto dall'utente:
+// lui o una delle cartelle che lo contengono ha il segnaposto. Col ripristino i
+// segnaposti si tolgono, e niente e' piu' tolto.
+bool removedByUser(const QDir &diskDir, const QString &relativePath, bool forceRestore)
+{
+    for (int end = relativePath.indexOf('/'); ; end = relativePath.indexOf('/', end + 1)) {
+        const QString marker = diskDir.absoluteFilePath(relativePath.left(end)) + ".deleted";   // left(-1): tutto
+        if (QFile::exists(marker)) {
+            if (!forceRestore) return true;
+            QFile::remove(marker);
+        }
+        if (end < 0) return false;
+    }
+}
+
+// Il segnaposto di `path`, vuoto se li' non c'e' un preset (o una cartella) di
+// fabbrica: solo sotto <radice>/<ramo>, dove syncResources li installa.
+QString removedMarker(const QString &path)
+{
+    const QString root = LibraryFolders::root();
+    if (root.isEmpty()) return QString();
+    const QString clean = QDir::cleanPath(path);
+    for (const QString &folder : { QString("surfaces"), QString("textures"), QString("records"), QString("sounds") }) {
+        const QString dir = QDir::cleanPath(root) + '/' + folder + '/';
+        // Maiuscole ignorate, come in branchOf: il ramo puo' chiamarsi "Surfaces".
+        if (!clean.startsWith(dir, Qt::CaseInsensitive)) continue;
+        if (QFile::exists(":/library/presets/" + folder + '/' + clean.mid(dir.size()))) return clean + ".deleted";
+    }
+    return QString();
+}
+
 #if !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
 // Scrive un file di fabbrica al posto di quello su disco. Il vecchio NON si
 // cancella prima: su una cartella condivisa dal Mac, aperta da Windows,
@@ -337,6 +368,23 @@ QString LibraryFolders::resolveRoot(const QString &pickedDir)
     return clean + QStringLiteral("/presets");
 }
 
+void LibraryFolders::markRemoved(const QString &path)
+{
+    // Ancora li': una rinomina che cambia solo le maiuscole, su un disco che non
+    // le distingue.
+    if (QFileInfo::exists(path)) return;
+    const QString marker = removedMarker(path);
+    if (marker.isEmpty()) return;
+    QFile f(marker);
+    if (!f.open(QIODevice::WriteOnly)) qWarning() << "Libreria: segnaposto non scritto" << marker;
+}
+
+void LibraryFolders::clearRemoved(const QString &path)
+{
+    const QString marker = removedMarker(path);
+    if (!marker.isEmpty()) QFile::remove(marker);
+}
+
 int LibraryFolders::syncResources(const QString &resourcePath, const QString &diskPath,
                                    bool forceRestore, int *overwriteState, QWidget *dialogParent)
 {
@@ -359,16 +407,15 @@ int LibraryFolders::syncResources(const QString &resourcePath, const QString &di
         QString relativePath = src.mid(resourcePath.length());
         if (relativePath.startsWith("/")) relativePath = relativePath.mid(1);
 
+        // Prima di mkpath: una cartella tolta non si ricrea, nemmeno vuota.
+        if (removedByUser(diskDir, relativePath, forceRestore)) continue;
+
         QString dst = diskDir.absoluteFilePath(relativePath);
         QString dstDir = QFileInfo(dst).absolutePath();
 
         if (!QDir(dstDir).exists()) QDir().mkpath(dstDir);
 
-        QString deletedPath = dst + ".deleted";
-        if (forceRestore && QFile::exists(deletedPath)) QFile::remove(deletedPath);
-
-        bool isDeleted = QFile::exists(deletedPath);
-        bool needsCopy = fileNeedsCopy(src, dst, forceRestore, isDeleted, overwriteState, dialogParent);
+        bool needsCopy = fileNeedsCopy(src, dst, forceRestore, false, overwriteState, dialogParent);
 
         if (needsCopy) {
             if (QFileInfo(src).fileName().startsWith("._")) continue;
@@ -403,13 +450,7 @@ int LibraryFolders::syncResources(const QString &resourcePath, const QString &di
     for (const QString &filename : resDir.entryList(QDir::Files)) {
         QString src = resourcePath + "/" + filename;
         QString dst = diskDir.absoluteFilePath(filename);
-        QString deletedPath = dst + ".deleted";
-
-        if (forceRestore && QFile::exists(deletedPath)) {
-            QFile::remove(deletedPath);
-        }
-
-        bool isDeleted = QFile::exists(deletedPath);
+        const bool isDeleted = removedByUser(diskDir, filename, forceRestore);
         bool needsCopy = fileNeedsCopy(src, dst, forceRestore, isDeleted, overwriteState, dialogParent);
 
         if (needsCopy) {
@@ -424,6 +465,7 @@ int LibraryFolders::syncResources(const QString &resourcePath, const QString &di
 
     // GESTIONE SOTTOCARTELLE (Nota l'aggiunta di overwriteState)
     for (const QString &dirName : resDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (removedByUser(diskDir, dirName, forceRestore)) continue;   // la cartella intera
         QString subResPath = resourcePath + "/" + dirName;
         QString subDiskPath = diskPath + "/" + dirName;
 
