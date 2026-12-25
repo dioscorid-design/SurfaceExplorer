@@ -2454,6 +2454,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("volume-thin")) {
+        curvedThinMeshVolumeChecks();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("volume-torus")) {
         curvedTorusVolumeChecks();
         finish();

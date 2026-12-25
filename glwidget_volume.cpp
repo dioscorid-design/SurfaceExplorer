@@ -1813,8 +1813,10 @@ const char *kMeshRangeMain =
     "            atomicMin(g_lo, vol_key(lo[0]));\n"
     "            atomicMax(g_hi, vol_key(hi[parts - 1]));\n"
     "        }\n"
-    "        int total = 0;\n"
+    "        int total = vol_mapVote > 0 ? 1 : 0;\n"
+    "        bool voted = vol_mapVote != 0;\n"
     "#else\n"
+    "        const bool voted = true;\n"
     "        float z[VOL_CROSS];\n"
     "        int total;\n"
     "        int n = vol_readCrossings(xy, z, total);\n"
@@ -1823,7 +1825,7 @@ const char *kMeshRangeMain =
     "            atomicMax(g_hi, vol_key(z[n - 1]));\n"
     "        }\n"
     "#endif\n"
-    "        if ((total & 1) == 1) atomicAdd(g_odd, 1u); else atomicAdd(g_even, 1u);\n"
+    "        if (voted) { if ((total & 1) == 1) atomicAdd(g_odd, 1u); else atomicAdd(g_even, 1u); }\n"
     "    }\n"
     "    memoryBarrierShared();\n"
     "    barrier();\n"
@@ -1833,6 +1835,11 @@ const char *kMeshRangeMain =
     "        atomicAdd(rangeBuf.even, g_even);\n"
     "    }\n"
     "}\n";
+// LA CAMERA E' UNA SOLA (segnalato dall'utente, 2026-12-25: triangoli senza gas in un
+// labirinto di corridoi sottili): da dentro tutti i raggi di un'immagine partono dallo
+// stesso punto (la camera, o il suo antipodo), dentro o fuori per tutti. La mappa e'
+// grossolana e in un corridoio sottile sbaglia qualche pixel: kMeshRangeMain conta le
+// risposte sicure, e la lista degli interni prende quella dei piu' (vol_mapStart).
 // S3: DENTRO O FUORI NON LO DICE LA PARITA'. Lo spazio e' chiuso: un raggio che
 // attraversa la superficie una volta puo' partire da dentro o finirci (all'antipodo
 // della camera), e una colonna vicino all'orlo di una palla puo' stare tutta nella
@@ -1957,8 +1964,10 @@ const char *kMeshMap =
     "    if (next <= 0.02 * best) return 2;\n"   // troppo corto per chiedere
     "    return (vol_gapInside(r, nextAt) != ((nextGap & 1) == 1)) == inside ? 2 : 0;\n"
     "}\n"
+    "int vol_mapVote = 0;\n"   // la risposta sicura di questo pixel: 1 dentro, -1 fuori, 0 nessuna
     "int vol_meshParts(ivec2 xy, vec2 uv, float depth, out float lo[VOL_PARTS], out float hi[VOL_PARTS]) {\n"
     "    for (int i = 0; i < VOL_PARTS; ++i) { lo[i] = 0.0; hi[i] = 0.0; }\n"
+    "    vol_mapVote = 0;\n"
     "    vec3 a, dir;\n"
     "    vol_eyeRay(uv, a, dir);\n"
     "    VolObjectRay r = vol_objectRay(a, dir);\n"
@@ -1982,6 +1991,28 @@ const char *kMeshMap =
     "        vol_merge = max(vu.col2.w, 0.0);\n"
     "        sure = vol_meshStart(xy, r, span, z, n, inside);\n"
     "    }\n"
+    "    if (sure == 2) vol_mapVote = inside ? 1 : -1;\n"
+    "#ifdef VOL_MAP_START\n"
+    "    int start = vol_mapStart();\n"
+    "    if (start != 0 && (sure < 2 || inside != (start > 0))) {\n"
+    // Opaca: conta solo il primo tratto, fino alla parete, e gli attraversamenti di
+    // questo pixel bastano. Trasparente: un vicino che sia d'accordo, se c'e'.
+    "        bool found = false;\n"
+    "        if (!vol_opaqueObject()) {\n"
+    "            const ivec2 near[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),\n"
+    "                                           ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
+    "            for (int k = 0; k < 8 && !found; ++k)\n"
+    "                found = vol_meshStart(xy + near[k], r, span, z, n, inside) == 2 && inside == (start > 0);\n"
+    "            if (!found && sure == 0) return 0;\n"
+    "        }\n"
+    "        if (!found) {\n"
+    "            int total;\n"
+    "            n = vol_readCrossings(xy, z, total);\n"
+    "            inside = start > 0;\n"
+    "        }\n"
+    "        sure = 2;\n"
+    "    }\n"
+    "#endif\n"
     "    if (sure < 2) {\n"
     "        const ivec2 near[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),\n"
     "                                       ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1));\n"
@@ -3715,6 +3746,11 @@ QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &
     if (kind == ObjectMedium || kind == ObjectHoles) body = QString::fromLatin1(kObjectRangeRead);
     if (mesh && (kind == ObjectRange || kind == ObjectHoles)) body += QString::fromLatin1(kMeshLists);
     if (mesh && m_spherical && (kind == ObjectRange || kind == ObjectHoles)) {
+        // I voti dei pixel li ha contati la passata prima (kMeshRangeMain).
+        if (kind == ObjectHoles)
+            body += QStringLiteral("#ifndef VOL_OUTSIDE\n#define VOL_MAP_START 1\n"
+                                   "int vol_mapStart() { return rangeBuf.odd > rangeBuf.even ? 1 : rangeBuf.even > 0u ? -1 : 0; }\n"
+                                   "#endif\n");
         body += QString::fromLatin1(kMeshMap);
         body.replace(QStringLiteral("%MAP%"), QString::number(kObjBindMap));
         // Il verso di y fra lo schermo e il buffer della mappa, del backend.

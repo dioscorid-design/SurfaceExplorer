@@ -1973,6 +1973,7 @@ void ScenarioTest::runCurvedObjectVolumeScenarios()
     curvedMeshKindsVolumeChecks();
     curvedTorusVolumeChecks();
     curvedBigMeshVolumeChecks();
+    curvedThinMeshVolumeChecks();
 }
 
 // DENTRO IL TUBO DI UN TORO (segnalato dall'utente, 2026-12-14, in S3: ingrandito e con la
@@ -2171,6 +2172,56 @@ void ScenarioTest::curvedBigMeshVolumeChecks()
                       QStringLiteral("%1: %2, il gas la riempie (%3 punti su %4)")
                           .arg(tag, pairs && pairs->doubled ? QStringLiteral("doppia") : QStringLiteral("semplice")).arg(lit).arg(drawn));
             }
+        }
+    }
+}
+
+// DA DENTRO UN CORRIDOIO SOTTILE DI S3 (segnalato dall'utente, 2026-12-25: triangoli senza
+// gas): la mappa dell'interno (kMeshMap) e' grossolana e qualche pixel la legge a rovescio.
+// Dentro lo e' la camera, per tutti: con una nebbia fitta e uniforme, opaco, ogni pixel e' nebbia.
+void ScenarioTest::curvedThinMeshVolumeChecks()
+{
+    using Inside = SurfaceObject::VolumeInside;
+    GLWidget *gl = m_mw->ui->glWidget;
+    if (!buildScene(false, { QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json") })) return;
+    m_mw->selectSceneObject(1);
+    if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+    for (int i = 0; i < 40 && gl->volumeInsideState(*gl->m_objects[1]) == Inside::Unknown; ++i) wait(100);
+    gl->setRotationQuat(QQuaternion());
+    gl->setObjectPosition(QVector3D());
+    m_mw->switchSceneSpace(MainWindow::SceneSpace::SpaceS3);
+    wait(400);
+    gl->setSceneLattice(false);
+    gl->setSphericalFogDensity(0.0);
+    gl->setAlpha(1.0f);
+    gl->setObjectVolumeEnabled(1, true);
+    gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.0, 400.0, 400.0); }\n"));
+    const float A = float(gl->m_objects[1]->mathParams.x());
+    for (const float scale : { 1.0f, 4.0f, 8.0f }) {
+        gl->setObjectScale(scale);
+        for (const float thin : { 0.03f, 0.01f }) {
+            gl->m_objects[1]->mathParams.setY(thin);   // il raggio del tubo
+            int holes = 0, seen = 0, shots = 0;
+            for (int k = 0; k < 12; ++k) {
+                const float a = 0.37f + float(k) * 0.5236f;
+                const QVector3D eye = QVector3D(std::cos(a), std::sin(a), 0.0f) * (A * scale);
+                const QVector3D ahead(-std::sin(a), std::cos(a), 0.05f * float(k % 3));
+                gl->setCurvedCameraLookAt(eye, eye + ahead, QVector3D(0.0f, 0.0f, 1.0f), 0.0f);
+                wait(k == 0 ? 500 : 120);
+                const QImage on = gl->grabFramebuffer();
+                int missing = 0;
+                for (int y = 0; y < on.height(); y += 2)
+                    for (int x = 0; x < on.width(); x += 2) {
+                        ++seen;
+                        if (qBlue(on.pixel(x, y)) < 200 || qRed(on.pixel(x, y)) > 60 || qGreen(on.pixel(x, y)) > 60) ++missing;
+                    }
+                if (missing > 0 && ++shots == 1)
+                    on.save(m_outDir + QStringLiteral("/thin-s3-%1-%2.png").arg(int(scale)).arg(double(thin), 0, 'f', 2));
+                holes += missing;
+            }
+            check(holes == 0 && gl->objectVolumeShown(1),
+                  QStringLiteral("dentro un tubo sottile di S3, scala %1, raggio %2: nebbia dappertutto (%3 punti senza su %4, in %5 viste su 12)")
+                      .arg(double(scale)).arg(double(thin)).arg(holes).arg(seen).arg(shots));
         }
     }
 }

@@ -27,7 +27,7 @@
 #        renderer-all[:filtro], reset-scene, reset-button, tubes, border, meshes,
 #        animated-load, load-order, steps, shape-background, scene-objects,
 #        scene-timeline, scene-fixed, lighting, pole-normal, ergosphere-inside, panorama, path-frame, object-frame, moving-frame, scene-h3,
-#        scene-h3-depth (anche in coda a scene-h3), scene-s3, s3-section (anche in coda a scene-s3), scene-volume, volume-mesh (anche in coda a scene-volume), volume-curved, volume-torus, volume-big (anche in coda a scene-volume), volume-mesh-audit-s3, volume-mesh-audit, scene-stopped, half-space, lattice-uniform, lattice-4d, scene-switch,
+#        scene-h3-depth (anche in coda a scene-h3), scene-s3, s3-section (anche in coda a scene-s3), scene-volume, volume-mesh (anche in coda a scene-volume), volume-curved, volume-torus, volume-thin, volume-big (anche in coda a scene-volume), volume-mesh-audit-s3, volume-mesh-audit, scene-stopped, half-space, lattice-uniform, lattice-4d, scene-switch,
 #        path-reshape, path-up, object-drag, scene-pan, gamepad, status-bar, border-audit[:filtro])
 #       border-audit: bordo acceso su ogni superficie parametrica, flag dei lati
 #       coperti riletti dalla GPU (~30 min); i dati restano in border-audit/ del

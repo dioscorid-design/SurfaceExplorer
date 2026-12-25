@@ -392,6 +392,7 @@ private:
     void curvedMeshKindsVolumeChecks();
     void curvedTorusVolumeChecks();     // da sola con --scenario-only volume-torus
     void curvedBigMeshVolumeChecks();   // da sola con --scenario-only volume-big
+    void curvedThinMeshVolumeChecks();  // da sola con --scenario-only volume-thin
     void runMeshVolumeAudit(bool spherical = false);   // volume-mesh-audit, volume-mesh-audit-s3
     void volumeZoomChecks();   // il tasto 3D Texture, sul volume del selezionato
     // Cio' che era fermo al Save di una scena resta fermo al load
