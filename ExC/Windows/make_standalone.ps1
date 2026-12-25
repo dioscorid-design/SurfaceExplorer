@@ -112,6 +112,15 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+# SDL3 (il pad): windeployqt copia solo Qt. La build la mette accanto all'exe
+# (CMakeLists.txt, IL PAD); senza SDL3 l'app si compila lo stesso, ma senza pad.
+$sdl = Join-Path (Split-Path -Parent $ExePath) "SDL3.dll"
+if (Test-Path $sdl) {
+    Copy-Item -Path $sdl -Destination $BuildDir -Force
+} else {
+    Write-Warning "SDL3.dll non e' accanto all'eseguibile: lo zip esce SENZA il supporto del pad."
+}
+
 # --- 5. Crea l'archivio .zip pronto per la GitHub Release ----------------
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
 Write-Host "Creazione archivio $ZipPath..." -ForegroundColor Cyan

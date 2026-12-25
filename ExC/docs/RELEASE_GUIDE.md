@@ -183,6 +183,8 @@ Ora c'è uno script che automatizza il bundle; la **pubblicazione resta manuale*
 
 1. **Compila la Release** in Qt Creator (o via CMake), ottenendo `SurfaceExplorer.exe`
    in `build\Desktop_Qt_6_10_2_MinGW_64_bit-Release\`.
+   Per il pad serve SDL3 (vedi `CMakeLists.txt`, sezione IL PAD): la configurazione deve
+   stampare `Pad: SDL3 ...`.
    L'icona dell'exe arriva da `app.rc` → `icon.ico` (vedi nota in fondo).
 
 2. **Genera l'app indipendente** con lo script (dalla cartella `ExC\Windows`):

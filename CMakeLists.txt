@@ -670,8 +670,11 @@ endif()
 
 # --- IL PAD (gamepad.h) ---
 # Su macOS, iPadOS e iOS il backend e' il framework GameController. Altrove il
-# .mm va compilato come C++, come sopra: su Linux usa SDL3 se c'e' (Fedora:
-# sudo dnf install SDL3-devel), altrimenti resta il ripiego senza pad.
+# .mm va compilato come C++, come sopra: su Linux e Windows usa SDL3 se c'e',
+# altrimenti resta il ripiego senza pad. Fedora: sudo dnf install SDL3-devel.
+# Windows: il pacchetto SDL3-devel-*-mingw.zip di libsdl-org/SDL, estratto in
+# %USERPROFILE%\Tools\SDL3-<versione>. Lo si cerca da qui e non con una
+# variabile della cache: Qt Creator rimette la sua e la perde, in silenzio.
 target_sources(SurfaceExplorer PRIVATE
     gamepad_backend.mm
 )
@@ -679,12 +682,25 @@ if(APPLE)
     target_link_libraries(SurfaceExplorer PRIVATE "-framework GameController")
 else()
     set_source_files_properties(gamepad_backend.mm PROPERTIES LANGUAGE CXX)
-    if(UNIX AND NOT ANDROID)
-        find_package(SDL3 CONFIG QUIET)
+    if((UNIX AND NOT ANDROID) OR WIN32)
+        set(_sdl3_hints)
+        if(WIN32)
+            file(TO_CMAKE_PATH "$ENV{USERPROFILE}" _home)
+            file(GLOB _sdl3_hints "${_home}/Tools/SDL3-*/SDL3-*/x86_64-w64-mingw32")
+        endif()
+        find_package(SDL3 CONFIG QUIET HINTS ${_sdl3_hints})
         if(SDL3_FOUND)
             target_link_libraries(SurfaceExplorer PRIVATE SDL3::SDL3)
             target_compile_definitions(SurfaceExplorer PRIVATE SE_GAMEPAD_SDL3)
             message(STATUS "Pad: SDL3 ${SDL3_VERSION}")
+            # Su Windows la DLL sta accanto all'exe: senza, l'app non parte.
+            # Da li' la prende anche make_standalone.ps1 (windeployqt non la vede).
+            if(WIN32 AND TARGET SDL3::SDL3-shared)
+                add_custom_command(TARGET SurfaceExplorer POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        $<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:SurfaceExplorer>
+                    VERBATIM)
+            endif()
         else()
             message(WARNING "SDL3 non trovato: l'app si compila SENZA il supporto del pad")
         endif()

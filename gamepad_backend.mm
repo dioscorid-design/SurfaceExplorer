@@ -1,9 +1,9 @@
 // gamepad_backend.mm - Il backend del pad (vedi gamepad.h). Su macOS, iPadOS e
 // iOS il framework GameController, che riconosce i pad Xbox, PlayStation
-// (DualShock 4, DualSense), Switch Pro e MFi. Su Linux SDL3, se la build lo
+// (DualShock 4, DualSense), Switch Pro e MFi. Su Linux e Windows SDL3, se la build lo
 // trova (SE_GAMEPAD_SDL3, CMakeLists.txt). Altrove, o senza SDL3, nessun pad:
 // il ripiego in fondo. Fuori da Apple il file e' compilato come C++, cosi'
-// Gamepad non ha #ifdef. Windows (SDL3) e Android (Java + JNI) verranno qui.
+// Gamepad non ha #ifdef. Android (Java + JNI) verra' qui.
 #include "gamepad.h"
 
 #if defined(SE_GAMEPAD_SDL3)
