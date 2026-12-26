@@ -2071,6 +2071,14 @@ const char *kMeshParts =
     // tratto fino alla parete.
     "    bool opaqueObject = vol_opaqueObject();\n"
     "    if (opaqueObject && !inside) return 0;\n"
+    "    float zOpaque = vol_opaqueDepth(uv, depth);\n"
+    // Da dentro conta solo il primo tratto, fino alla parete che si vede: la parita' non
+    // serve, e sulle giunture fra due mesh, dove non torna, lasciava pixel senza gas
+    // (segnalato dall'utente, 2026-12-26: labirinto di corridoi in H3).
+    "    if (opaqueObject && !cut && (n > 0 || depth < 1.0)) {\n"
+    "        hi[0] = n > 0 ? min(z[0], zOpaque) : zOpaque;\n"
+    "        return 1;\n"
+    "    }\n"
     "    if (odd != inside) {\n"
     "        bool found = false;\n"
     "        for (int k = 0; k < 3 && vol_doubled(); ++k) {\n"
@@ -2087,7 +2095,6 @@ const char *kMeshParts =
     "    }\n"
     // L'opaco a schermo puo' essere la parete stessa: la sua profondita', a 24
     // bit, lontano sbaglia di qualche centesimo.
-    "    float zOpaque = vol_opaqueDepth(uv, depth);\n"
     "    float wall = depth < 1.0 ? vol_opaqueDepth(uv, max(depth - 3e-7, 0.0)) : zOpaque;\n"
     "    int parts = 0;\n"
     "    float from = 0.0;\n"

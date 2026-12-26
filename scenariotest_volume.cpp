@@ -1974,6 +1974,7 @@ void ScenarioTest::runCurvedObjectVolumeScenarios()
     curvedTorusVolumeChecks();
     curvedBigMeshVolumeChecks();
     curvedThinMeshVolumeChecks();
+    overlappedMeshVolumeChecks();
 }
 
 // DENTRO IL TUBO DI UN TORO (segnalato dall'utente, 2026-12-14, in S3: ingrandito e con la
@@ -2281,6 +2282,68 @@ void ScenarioTest::curvedThinMeshVolumeChecks()
         check(wrong == 0, QStringLiteral("opaca e coperta due volte (Spheroid), in S3, camera %1: nebbia %2 (%3 punti sbagliati su %4)")
                               .arg(within ? QStringLiteral("dentro") : QStringLiteral("fuori"),
                                    within ? QStringLiteral("dappertutto") : QStringLiteral("da nessuna parte")).arg(wrong).arg(seen));
+    }
+}
+
+// LE GIUNTURE FRA DUE MESH (segnalato dall'utente, 2026-12-26: labirinto di corridoi in H3,
+// pixel senza gas agli imbocchi): una palla opaca fatta di due calotte che si accavallano in
+// una fascia, dove il raggio passa due pareti e la parita' dice "fuori". Dal centro, con una
+// nebbia fitta e uniforme, ogni pixel e' nebbia, in ogni spazio.
+void ScenarioTest::overlappedMeshVolumeChecks()
+{
+    using Space = MainWindow::SceneSpace;
+    using Inside = SurfaceObject::VolumeInside;
+    GLWidget *gl = m_mw->ui->glWidget;
+    const QString path = QStringLiteral("overlapped-caps");
+    LibraryManager &lm = m_mw->m_libraryManager;
+    if (!lm.getSurfaceByPath(path)) {
+        const QJsonObject shape{ { QStringLiteral("type"), QStringLiteral("surface") },
+                                 { QStringLiteral("name"), path },
+                                 { QStringLiteral("steps"), 80 },
+                                 { QStringLiteral("scriptCode"), QStringLiteral(
+            "//MESH_BEGIN\nu: 0, 1, 80\nv: 0, 1, 80\n//MESH_END\n"
+            "//MESH_BEGIN\nu: 0, 1, 80\nv: 0, 1, 80\n//MESH_END\n"
+            "float th = mesh < 0.5 ? 1.7 * u : 3.14159265 - 1.7 * u;\n"
+            "float r = mesh < 0.5 ? 1.0 : 0.995;\n"
+            "float a = 6.28318531 * v;\n"
+            "return vec4(r * sin(th) * cos(a), r * sin(th) * sin(a), r * cos(th), 0.0);\n") } };
+        LibraryItem d = lm.parseJsonObject(shape, LibraryType::Surface, path);
+        d.filePath = path;
+        lm.m_surfaces.append(d);
+    }
+    if (!buildScene(false, {})) return;
+    m_mw->addShapeToScene(path);
+    wait(500);
+    if (gl->objectCount() != 2) { check(false, QStringLiteral("le due calotte entrano nella scena")); return; }
+    m_mw->selectSceneObject(1);
+    for (int i = 0; i < 40 && gl->volumeInsideState(*gl->m_objects[1]) == Inside::Unknown; ++i) wait(100);
+    for (const Space space : { Space::Space3D, Space::SpaceH3, Space::SpaceS3 }) {
+        const bool r3 = space == Space::Space3D;
+        if (!r3) m_mw->switchSceneSpace(space);
+        wait(400);
+        gl->setSceneLattice(false);
+        gl->setObjectPosition(QVector3D());
+        gl->setObjectScale(1.0f);
+        gl->setAlpha(1.0f);
+        gl->setObjectVolumeEnabled(1, true);
+        gl->setObjectVolumeCode(1, QStringLiteral("vec4 volume(vec3 p) { return vec4(0.0, 0.0, 400.0, 400.0); }\n"));
+        // Verso la fascia, che attraversa tutta l'immagine.
+        gl->setRotationQuat(r3 ? QQuaternion::fromAxisAndAngle(1.0f, 0.0f, 0.0f, 90.0f) : QQuaternion());
+        if (r3) gl->setCameraPos(QVector3D(0.0f, 0.0f, 0.3f));
+        else gl->setCurvedCameraLookAt(QVector3D(), QVector3D(0.0f, 1.0f, 0.0f), QVector3D(0.0f, 0.0f, 1.0f), 0.0f);
+        wait(700);
+        const QImage on = gl->grabFramebuffer();
+        const QString name = r3 ? QStringLiteral("R3") : space == Space::SpaceH3 ? QStringLiteral("H3") : QStringLiteral("S3");
+        on.save(m_outDir + QStringLiteral("/overlapped-caps-%1.png").arg(name));
+        int holes = 0, seen = 0;
+        for (int y = 0; y < on.height(); y += 2)
+            for (int x = 0; x < on.width(); x += 2) {
+                ++seen;
+                if (qBlue(on.pixel(x, y)) < 200 || qRed(on.pixel(x, y)) > 60 || qGreen(on.pixel(x, y)) > 60) ++holes;
+            }
+        check(holes == 0 && gl->objectVolumeShown(1),
+              QStringLiteral("dentro due calotte che si accavallano, in %1: nebbia dappertutto (%2 punti senza su %3)")
+                  .arg(name).arg(holes).arg(seen));
     }
 }
 

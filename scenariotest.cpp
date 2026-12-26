@@ -2461,6 +2461,7 @@ void ScenarioTest::run()
         return;
     }
     if (m_only == QLatin1String("volume-thin")) {
+        overlappedMeshVolumeChecks();
         curvedThinMeshVolumeChecks();
         finish();
         return;
