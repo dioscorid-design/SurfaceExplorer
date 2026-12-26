@@ -1,4 +1,5 @@
 #include "tubecurvesampler.h"
+#include "glsltranslator.h"
 
 #include <rhi/qrhi.h>
 #include <rhi/qshaderbaker.h>
@@ -64,7 +65,7 @@ bool TubeCurveSampler::bakeStorage(QRhi *rhi, const QString &source, QShader::St
     }
 
     QShaderBaker baker;
-    baker.setSourceString(utf8, stage);
+    baker.setSourceString(GlslTranslator::withExactDivision(utf8), stage);
     baker.setGeneratedShaderVariants({QShader::StandardShader});
     baker.setGeneratedShaders(targetsForBackend(rhi, {
         {QShader::SpirvShader, QShaderVersion(100)},

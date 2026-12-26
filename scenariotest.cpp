@@ -20,6 +20,7 @@
 #include "audiocontroller.h"
 #include "shadercompilelog.h"
 #include "surfaceengine.h"
+#include "tubecurvesampler.h"
 #include "presetroundtrip.h"
 
 #include <algorithm>
@@ -2299,6 +2300,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("shader-mod")) {
+        runShaderModScenario();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("ergosphere-inside")) {
         runErgosphereInsideScenario();
         finish();
@@ -4357,6 +4363,7 @@ void ScenarioTest::run()
     runSceneTimelineScenarios();
     runSceneFixedScenarios();
     runPoleNormalScenario();
+    runShaderModScenario();
     runErgosphereInsideScenario();
     runPanoramaScenarios();
     runPathFrameScenarios();
@@ -12283,6 +12290,38 @@ void ScenarioTest::runPanoramaScenarios()
         wait(300);
         m_discardOnPrompt = false;
     }
+}
+
+void ScenarioTest::runShaderModScenario()
+{
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== mod(x, n) e floor(x / n) negli script: esatti sui numeri interi =="));
+    QVector<QVector4D> samples;   // x, n (come u e mesh della curva)
+    for (int n = 1; n <= 1000; ++n)
+        for (int k = -2; k <= 24; ++k)
+            for (int x : { k * n, k * n + 1 }) samples.append(QVector4D(float(x), float(n), 0.0f, 1.0f));
+    // Mod e quoziente, come numeri e come vettori; l'ultima forma annidata.
+    const QString curve = QStringLiteral(
+        "vec4 tubeCurve(float u, float a, float b) {\n"
+        "    float n = ubuf.u_meshIndex;\n"
+        "    return vec4(mod(u, n), mod(vec2(u), vec2(n)).y, floor(u / n), floor(vec3(floor(u / n) * n) / n).z);\n"
+        "}\n");
+    const float constants[7] = {};
+    QVector<QVector4D> out;
+    QString error;
+    const bool sampled = TubeCurveSampler::sample(m_mw->ui->glWidget->getRhi(), curve, samples, constants, &out, &error);
+    int wrong = 0;
+    QString first;
+    for (int i = 0; sampled && i < samples.size(); ++i) {
+        const int x = int(samples[i].x()), n = int(samples[i].y());
+        const int rest = ((x % n) + n) % n, quotient = (x - rest) / n;
+        for (int c = 0; c < 4; ++c)
+            if (std::abs(out[i][c] - float(c < 2 ? rest : quotient)) > 1e-3f && wrong++ == 0)
+                first = QStringLiteral(": %1 con x %2, n %3 = %4").arg(c < 2 ? QStringLiteral("mod") : QStringLiteral("floor"))
+                            .arg(x).arg(n).arg(double(out[i][c]));
+    }
+    check(sampled && wrong == 0, QStringLiteral("%1 resti e quozienti calcolati dalla GPU, %2 sbagliati%3%4")
+                                     .arg(4 * samples.size()).arg(wrong).arg(first, error));
 }
 
 void ScenarioTest::runPoleNormalScenario()

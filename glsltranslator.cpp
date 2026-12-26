@@ -209,3 +209,67 @@ QString GlslTranslator::convertModuloToModFunction(QString expr)
 
     return expr;
 }
+
+// floor(x / y) -> seFloorDiv(x, y), dove l'argomento e' una divisione sola e nient'altro
+// (floor(x / y + 0.5) resta com'e'). Dall'ultima alla prima, le annidate comprese.
+static bool replaceFloorDivisions(QString &source)
+{
+    static const QRegularExpression reFloor("\\bfloor\\s*\\(");
+    QList<QPair<qsizetype, qsizetype>> calls;   // inizio del nome, primo carattere dell'argomento
+    for (auto it = reFloor.globalMatch(source); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        calls.append({ m.capturedStart(), m.capturedEnd() });
+    }
+    bool replaced = false;
+    for (qsizetype c = calls.size() - 1; c >= 0; --c) {
+        qsizetype slash = -1;
+        int depth = 0;
+        for (qsizetype i = calls[c].second; i < source.size(); ++i) {
+            const QChar ch = source.at(i);
+            if (ch == '\n' || ch == ';') break;
+            if (ch == '(' || ch == '[') { ++depth; continue; }
+            if (ch == ']') { --depth; continue; }
+            if (ch == ')') {
+                if (depth-- > 0) continue;
+                if (slash > 0) {
+                    source[slash] = ',';
+                    source.replace(calls[c].first, calls[c].second - calls[c].first, QStringLiteral("seFloorDiv("));
+                    replaced = true;
+                }
+                break;
+            }
+            if (depth > 0) continue;
+            if (ch == '/' && slash < 0) slash = i;
+            else if (QStringLiteral("/*+-%?:<>=!&|^,").contains(ch)) break;
+        }
+    }
+    return replaced;
+}
+
+QByteArray GlslTranslator::withExactDivision(const QByteArray &source)
+{
+    static const QRegularExpression reMod("\\bmod\\s*\\(");
+    const qsizetype version = source.indexOf("#version");
+    const qsizetype eol = version < 0 ? -1 : source.indexOf('\n', version);
+    if (eol < 0) return source;
+    QString body = QString::fromUtf8(source.mid(eol + 1));
+    const bool divisions = replaceFloorDivisions(body);
+    if (!divisions && !body.contains(reMod)) return source;
+
+    // Il resto ha il segno di y ed e' piu' piccolo: se non lo e', il quoziente era corto di uno.
+    QByteArray code = "float seMod(float x, float y) { float r = mod(x, y); return abs(r) >= abs(y) ? r - y : r; }\n"
+                      "float seFloorDiv(float x, float y) { float q = floor(x / y); return abs(x - q * y) >= abs(y) ? q + 1.0 : q; }\n";
+    for (const char n : { '2', '3', '4' }) {
+        const QByteArray v = QByteArray("vec") + n;
+        code += v + " seMod(" + v + " x, " + v + " y) { " + v + " r = mod(x, y); return r - y * "
+                + v + "(greaterThanEqual(abs(r), abs(y))); }\n"
+                + v + " seMod(" + v + " x, float y) { return seMod(x, " + v + "(y)); }\n"
+                + v + " seFloorDiv(" + v + " x, " + v + " y) { " + v + " q = floor(x / y); return q + "
+                + v + "(greaterThanEqual(abs(x - q * y), abs(y))); }\n"
+                + v + " seFloorDiv(" + v + " x, float y) { return seFloorDiv(x, " + v + "(y)); }\n"
+                + v + " seFloorDiv(float x, " + v + " y) { return seFloorDiv(" + v + "(x), y); }\n";
+    }
+    // La define dopo le funzioni, che usano il mod del GLSL.
+    code += "#define mod seMod\n#line " + QByteArray::number(source.first(eol + 1).count('\n') + 1) + "\n";
+    return source.first(eol + 1) + code + body.toUtf8();
+}

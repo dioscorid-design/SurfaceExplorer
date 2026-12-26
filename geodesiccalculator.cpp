@@ -174,7 +174,7 @@ bool GeodesicCalculator::rebuildPipeline(QRhi* rhi,
 
     // --- 2. Bake su tutti i target ---
     QShaderBaker baker;
-    baker.setSourceString(source.toUtf8(), QShader::ComputeStage);
+    baker.setSourceString(GlslTranslator::withExactDivision(source.toUtf8()), QShader::ComputeStage);
     baker.setGeneratedShaderVariants({QShader::StandardShader});
     baker.setGeneratedShaders({
         {QShader::SpirvShader, QShaderVersion(100)},

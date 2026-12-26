@@ -1,4 +1,5 @@
 #include "synthesizer.h"
+#include "glsltranslator.h"
 #include <QMediaDevices>
 #include <QDebug>
 #include <QFile>
@@ -172,7 +173,7 @@ bool Synthesizer::updateScript(const QString &glslCode, bool isSimpleMath) {
 
     auto bakeShader = [this](const QByteArray &source, QShader::Stage stage) -> QShader {
         QShaderBaker baker;
-        baker.setSourceString(source, stage);
+        baker.setSourceString(GlslTranslator::withExactDivision(source), stage);
         baker.setGeneratedShaderVariants({QShader::StandardShader});
 
         QList<QShaderBaker::GeneratedShader> targets;

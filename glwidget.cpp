@@ -12495,7 +12495,7 @@ QShader GLWidget::bakeShader(const QByteArray &source, QShader::Stage stage)
         return *it;
 
     QShaderBaker baker;
-    baker.setSourceString(source, stage);
+    baker.setSourceString(GlslTranslator::withExactDivision(source), stage);
     baker.setGeneratedShaderVariants({QShader::StandardShader});
 
     QList<QShaderBaker::GeneratedShader> targets;

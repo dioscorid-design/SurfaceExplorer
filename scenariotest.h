@@ -331,6 +331,9 @@ private:
     // Il polo di una sfera: la normale di ripiego sul polo ha il verso dei
     // vicini (surface.vert, calculateFinalNormal). Da sola: --scenario-only pole-normal.
     void runPoleNormalScenario();
+    // Resti e quozienti interi negli script: mod(k * n, n) e' 0 e floor(k * n / n) e' k
+    // (GlslTranslator::withExactDivision). Da sola: --scenario-only shader-mod.
+    void runShaderModScenario();
     void runErgosphereInsideScenario();
     // Il Panorama 360, terzo posto di Projection sulle implicite. Da sola:
     // --scenario-only panorama.
