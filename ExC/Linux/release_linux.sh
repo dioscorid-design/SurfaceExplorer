@@ -30,7 +30,7 @@ trap 'rc=$?; [ "$rc" -eq 0 ] || printf "\n\033[1;31mLo script si e'"'"' interrot
 # ============================ CONFIGURAZIONE ================================
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"       # lo script vive in ExC/Linux/
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"    # root del progetto = due cartelle sopra (ExC/Linux -> root)
-QT_DIR="${QT_DIR:-$HOME/Qt/6.12.0/gcc_64}"      # override: QT_DIR=... ./release_linux.sh
+QT_DIR="${QT_DIR:-$HOME/Qt/6.12.1/gcc_64}"      # override: QT_DIR=... ./release_linux.sh
 REPO="dioscorid-design/SurfaceExplorer"
 APP_BIN="surface-explorer"                       # OUTPUT_NAME Linux (vedi CMakeLists.txt)
 
@@ -87,7 +87,14 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
   [ -n "$NINJA" ] || err "ninja non trovato: installalo (es. 'sudo dnf install ninja-build') oppure verifica ~/Qt/Tools/Ninja/ninja"
 
   msg "1/4 Compilo la release (CMake + Ninja) con Qt in $QT_DIR ...  (ninja: $NINJA)"
-  cmake -S "$PROJECT_DIR" -B "$BUILD_DIR" -G Ninja \
+  # Da capo se la cartella e' di un altro Qt: la cache di CMake terrebbe il
+  # vecchio, e linuxdeploy impacchetterebbe il nuovo.
+  FRESH=""
+  if [ -f "$BUILD_DIR/CMakeCache.txt" ] && ! grep -q "^Qt6_DIR:PATH=$QT_DIR/" "$BUILD_DIR/CMakeCache.txt"; then
+    msg "    $BUILD_DIR era di un altro Qt: configurazione da capo"
+    FRESH="--fresh"
+  fi
+  cmake $FRESH -S "$PROJECT_DIR" -B "$BUILD_DIR" -G Ninja \
         -DCMAKE_MAKE_PROGRAM="$NINJA" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="$QT_DIR"
