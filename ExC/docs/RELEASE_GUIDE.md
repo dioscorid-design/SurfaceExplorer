@@ -81,7 +81,7 @@ Un solo comando fa tutto: compila, crea l'AppImage autonoma e la carica su GitHu
 
 Cosa fa `--upload`, nell'ordine:
 1. Legge la versione da `CMakeLists.txt` → tag `vX.Y`.
-2. Compila la release con CMake+Ninja (Qt in `QT_DIR`, default `~/Qt/6.12.0/gcc_64`).
+2. Compila la release con CMake+Ninja (Qt in `QT_DIR`, default `~/Qt/6.12.1/gcc_64`).
 3. Popola l'`AppDir` con le regole `install()` del `CMakeLists.txt` (binario + `.desktop` + icone).
 4. Costruisce `SurfaceExplorer-vX.Y-linux-x86_64.AppImage` con `linuxdeploy` + plugin Qt
    (scaricati e messi in cache in `build/appimage-tools/`, senza bisogno di FUSE).
@@ -107,7 +107,7 @@ Il token GitHub viene preso da `GH_TOKEN` oppure da `~/.git-credentials`
 ## 🍎 Rilascio macOS (sul Mac)
 
 Sul Mac, dopo aver compilato la Release da Qt Creator col kit Qt 6.12 for macOS
-(`build/Qt_6_12_0_for_macOS_Release`: lo script ricava il nome dalla versione di
+(`build/Qt_6_12_1_for_macOS_Release`: lo script ricava il nome dalla versione di
 Qt scritta in testa, `QT_VERSION`; per un'altra cartella `BUILD_DIR=<cartella>`):
 
 ```sh

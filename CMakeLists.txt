@@ -34,6 +34,16 @@ find_package(Qt6 REQUIRED COMPONENTS
     ShaderTools
     ShaderToolsPrivate
 )
+
+# Mai la 6.12.0 su iOS: con l'accessibilita' attiva (VoiceOver, test automatici)
+# va in crash alla chiusura di ogni finestra di dialogo (qtbase 0142eda401bd,
+# corretto nella 6.12.1). Scelto per sbaglio il kit vecchio, il crash tornava
+# senza che niente lo dicesse.
+if(IOS AND Qt6_VERSION VERSION_EQUAL "6.12.0")
+    message(FATAL_ERROR
+        "Qt 6.12.0 su iOS va in crash chiudendo le finestre con l'accessibilita' "
+        "attiva: usa il kit Qt 6.12.1.")
+endif()
 # 🔹 Includi la cartella sorgente locale
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
