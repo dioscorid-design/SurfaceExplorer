@@ -24448,6 +24448,10 @@ void ScenarioTest::runControlsWindowScenarios()
         check(action && m_mw->ui->menuHelp->actions().contains(action),
               QStringLiteral("%1: voce nel menu Help").arg(ControlsWindow::title(k)));
         if (!action) continue;
+        // iconText() = il testo come lo si legge nel menu, senza i segni dei tasti.
+        check(action->iconText() == ControlsWindow::title(k),
+              QStringLiteral("%1: la voce si legge come il titolo (\"%2\")")
+                  .arg(ControlsWindow::title(k), action->iconText()));
         action->trigger();
         wait(400);
         ControlsWindow *w = ControlsWindow::current(k);

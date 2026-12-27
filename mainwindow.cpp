@@ -1160,7 +1160,9 @@ void MainWindow::setupActionsAndMenus()
 
     // LE FINESTRE DEI COMANDI (richiesta dell'utente, 2026-11-26), accanto
     // alla documentazione: figure al posto della descrizione nella guida.
-    m_actionMouseControls = new QAction(ControlsWindow::title(ControlsWindow::MouseTouch), this);
+    // Nel testo di una voce di menu "&" segna la lettera da tastiera ("Mouse _Touch"): doppia.
+    m_actionMouseControls = new QAction(
+        ControlsWindow::title(ControlsWindow::MouseTouch).replace(QLatin1Char('&'), QLatin1String("&&")), this);
     m_actionMouseControls->setMenuRole(QAction::NoRole);
     ui->menuHelp->insertAction(ui->actionQuit, m_actionMouseControls);
     connect(m_actionMouseControls, &QAction::triggered, this, [this] { openControlsWindow(ControlsWindow::MouseTouch); });
