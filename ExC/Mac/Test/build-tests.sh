@@ -20,11 +20,13 @@ PROJECT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 SRC="${1:-$PROJECT_DIR}"
 BLD="${2:-$PROJECT_DIR/build/Tests}"
 CMAKE="${CMAKE:-$HOME/Qt/Tools/CMake/CMake.app/Contents/bin/cmake}"
-QT_PREFIX="${QT_PREFIX:-$HOME/Qt/6.12.0/macos}"
+QT_PREFIX="${QT_PREFIX:-$HOME/Qt/6.12.1/macos}"
 NINJA="${NINJA:-$HOME/Qt/Tools/Ninja/ninja}"
 
-if [ ! -f "$BLD/build.ninja" ]; then
-    "$CMAKE" -S "$SRC" -B "$BLD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSE_SELF_TESTS=ON \
+# Da capo anche quando la cartella e' di un altro Qt: la cache di CMake tiene il
+# vecchio e i test girerebbero su quello senza dirlo.
+if [ ! -f "$BLD/build.ninja" ] || ! grep -q "^Qt6_DIR:PATH=$QT_PREFIX/" "$BLD/CMakeCache.txt"; then
+    "$CMAKE" --fresh -S "$SRC" -B "$BLD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSE_SELF_TESTS=ON \
         -DCMAKE_PREFIX_PATH="$QT_PREFIX" -DCMAKE_MAKE_PROGRAM="$NINJA" > /dev/null
 fi
 "$CMAKE" --build "$BLD" -j8

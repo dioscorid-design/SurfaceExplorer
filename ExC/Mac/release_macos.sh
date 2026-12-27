@@ -31,14 +31,14 @@ NOTARY_PROFILE="notarytool-profile"
 REPO="dioscorid-design/SurfaceExplorer"
 # Versione di Qt per macOS: l'UNICA riga da cambiare a un aggiornamento di Qt.
 # Ne derivano macdeployqt e la cartella della Release di Qt Creator (BUILD_DIR).
-QT_VERSION="6.12.0"
+QT_VERSION="6.12.1"
 MACDEPLOYQT="$HOME/Qt/$QT_VERSION/macos/bin/macdeployqt"
 
 # Lo script vive in ExC/Mac/ : la root del progetto e' due cartelle sopra
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # ExC/Mac
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"               # root del progetto
 # La cartella che Qt Creator da' alla Release del kit "Qt <versione> for macOS"
-# (6.12.0 -> build/Qt_6_12_0_for_macOS_Release). Era scritta a mano col nome
+# (6.12.1 -> build/Qt_6_12_1_for_macOS_Release). Era scritta a mano col nome
 # dell'era Qt 6.10 (build/Desktop_Qt_6_10-Release) e, passati a 6.12, lo script
 # non trovava piu' l'app. Un'altra cartella: BUILD_DIR=<cartella> ./release_macos.sh
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build/Qt_${QT_VERSION//./_}_for_macOS_Release}"
