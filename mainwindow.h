@@ -2386,6 +2386,11 @@ protected:
     // hasUnsavedWork().
     void closeEvent(QCloseEvent* event) override;
     void changeEvent(QEvent* event) override;
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    bool event(QEvent* event) override;
+    // Il pulsante coi tre puntini, nell'angolo dell'area libera (iOS).
+    void placeMobileMenuButton();
+#endif
     void hideEvent(QHideEvent* event) override;
     void showEvent(QShowEvent* event) override;
 };

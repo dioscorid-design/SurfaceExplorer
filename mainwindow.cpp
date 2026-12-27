@@ -1364,30 +1364,18 @@ void MainWindow::setupActionsAndMenus()
         // Deleghiamo tutta l'estetica a UiStyleManager!
         UiStyleManager::setupDocumentationDialog(docDialog, layout, browser, closeBtn, searchEdit);
 
-        // 1. Trova il bottone PRIMA di aprire il dialog e salva la sua posizione reale
-        QPoint originalPos;
-        QPushButton* menuBtn = this->findChild<QPushButton*>("mobileMenuBtn");
-        if (menuBtn) {
-            originalPos = menuBtn->pos();
-        }
-
-        // 2. Apri la documentazione (il codice si ferma qui finché non chiudi la finestra)
+        // 1. Apri la documentazione (il codice si ferma qui finché non chiudi la finestra)
         docDialog->exec();
 
-        // 3. Ripristina il bottone
+        // 2. Ripristina il bottone
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-        // Passiamo 'originalPos' dentro la lambda per ricordarci dove stava
-        QTimer::singleShot(50, this, [this, originalPos]() {
+        QTimer::singleShot(50, this, [this]() {
             QPushButton* btn = this->findChild<QPushButton*>("mobileMenuBtn");
             if (btn) {
                 btn->raise();
-                // Proviamo a rimetterlo dove era "nativamente"
-                if (!originalPos.isNull()) {
-                    btn->move(originalPos);
-                } else {
-                    // Fallback unificato: ora che la barra è nascosta, 10,10 è perfetto per tutti
-                    btn->move(10, 10);
-                }
+                // Ricalcolata, non ricordata: intanto il telefono puo' essere
+                // stato girato o piegato.
+                placeMobileMenuButton();
                 btn->show();
             }
         });
@@ -1907,7 +1895,7 @@ void MainWindow::finishStartup()
     // Applichiamo tutto il disegno e lo stile tramite il manager!
     UiStyleManager::styleMobileMenuButton(mobileMenuBtn);
 
-    mobileMenuBtn->move(10, 10);
+    placeMobileMenuButton();
 
     QMenu* overflowMenu = new QMenu(this);
     overflowMenu->addAction(ui->actionDocumentation);
@@ -2166,6 +2154,40 @@ void MainWindow::closeEvent(QCloseEvent* event)
 
     QMainWindow::closeEvent(event);
 }
+
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+// L'angolo in alto a sinistra dell'area libera, la stessa in cui Qt dispone la
+// vista e i dock (contentsRect tiene conto dell'area sicura di iOS). A posizione
+// fissa, sull'iPhone Duo chiuso con la fotocamera a sinistra due dei tre puntini
+// restavano sotto la fotocamera. Su Android la posizione di sempre.
+void MainWindow::placeMobileMenuButton()
+{
+    QPushButton* btn = findChild<QPushButton*>("mobileMenuBtn");
+    if (!btn) return;
+    QPoint corner(0, 0);
+#if defined(Q_OS_IOS)
+    corner = contentsRect().topLeft();
+#endif
+    btn->move(corner + QPoint(10, 10));
+}
+
+// L'area libera cambia anche a misura uguale: girando il telefono da un verso
+// orizzontale all'altro passa da un lato all'altro, senza un Resize.
+bool MainWindow::event(QEvent* event)
+{
+    const bool handled = QMainWindow::event(event);
+    switch (event->type()) {
+    case QEvent::Resize:
+    case QEvent::ContentsRectChange:
+    case QEvent::SafeAreaMarginsChange:
+        placeMobileMenuButton();
+        break;
+    default:
+        break;
+    }
+    return handled;
+}
+#endif
 
 void MainWindow::changeEvent(QEvent* event)
 {
