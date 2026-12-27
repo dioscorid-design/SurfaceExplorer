@@ -50,6 +50,13 @@ layout(location = 10) out vec2 v_stereoChord;
 // parte giusta della palla (>= 0) o no; il fragment scarta la meta' di un
 // triangolo che passa nell'altra semisfera. 1 altrove.
 layout(location = 12) out vec2 v_spherical;
+#ifdef SPHERICAL
+// Da dentro, il punto di S3 nel riferimento della camera (tutte e quattro le
+// componenti): e' affine sul triangolo, la distanza lungo il raggio no. Il
+// fragment ne ricava distanza e profondita' esatte (sphericalAlong), e
+// v_spherical.y gli dice l'immagine (1 la diretta, 2 l'altra).
+layout(location = 14) out vec4 v_sphericalPoint;
+#endif
 // PANORAMA 360 (panoramaClip, scene R3): la longitudine del vertice in tre
 // tagli, x in (-pi, pi] (la cucitura dietro la camera), y in [0, 2 pi) (la
 // cucitura davanti) e z in (-pi/2, 3 pi/2] (una cucitura di lato), e w la copia
@@ -203,8 +210,18 @@ layout(std140, binding = 0) uniform SceneUBO {
 // SCENA S3: v_spherical dell'ultimo sphericalClip (nebbia e lato della carta
 // ortogonale; (0, 1) fuori da S3). Ogni ramo che emette un vertice lo copia
 // in v_spherical subito dopo il suo clip: le strisce del wireframe ne
-// chiedono poi un secondo, per l'altro estremo, che non deve contare.
+// chiedono poi un secondo, per l'altro estremo, che non deve contare. Lo copia
+// passSpherical, col punto per la profondita' esatta (v_sphericalPoint).
 vec2 g_spherical = vec2(0.0, 1.0);
+#ifdef SPHERICAL
+vec4 g_sphericalPoint = vec4(0.0, 0.0, 0.0, 1.0);
+#endif
+void passSpherical() {
+    v_spherical = g_spherical;
+#ifdef SPHERICAL
+    v_sphericalPoint = g_sphericalPoint;
+#endif
+}
 
 // LA SCENA CURVA: H3 (HYPERBOLIC) o S3 (SPHERICAL). I punti che i due spazi
 // fanno allo stesso modo (tubi, bordo, spareggio di profondita') chiedono CURVED.
@@ -491,15 +508,11 @@ vec4 sceneViewNormal(vec3 p, vec3 n) {
 // Sullo schermo, dal punto di S3 (x, y, z, w) nel riferimento di chi guarda
 // allo spazio di clip. Prospettiva: x e y dalla direzione (la divisione per -z
 // della proiezione); la profondita' e' la distanza lungo il raggio, da 0 a pi
-// per l'immagine diretta e da pi a 2 pi per l'altra, data alla proiezione
-// come un punto a quella distanza davanti alla camera (near e far di
-// GLWidget::render): il near taglia cio' che e' troppo vicino, come sempre.
+// per l'immagine diretta e da pi a 2 pi per l'altra, e la scrive il fragment
+// (sphericalAlong): qui lo z fa solo il taglio al piano della camera.
 // Da fuori la camera euclidea ortogonale guarda il modello: la stereografica
 // (la divisione la fa la proiezione ortogonale, che lascia w com'e'), o la
 // palla della carta ortogonale di questa istanza, col lato per il fragment.
-// La profondita' da dentro, lineare nella distanza lungo il raggio
-// (GLWidget::sphericalDepthShaderCode: sphericalWindowDepth, sphericalClipZ).
-%S3_DEPTH_CODE%
 vec4 sphericalClip(vec4 P) {
 #ifdef VOLUME_MAP
     // LA MAPPA DELL'INTERNO (glwidget_volume.cpp, kMeshMap): non la vista, il punto
@@ -520,8 +533,15 @@ vec4 sphericalClip(vec4 P) {
     if (!sphericalInside()) return ubuf.u_mvpMatrix * vec4(P.xyz, 1.0 + P.w);
     vec4 clip = ubuf.u_mvpMatrix * vec4(P.xyz, 1.0);
     float along = atan(length(P.xyz), P.w) + 3.14159265 * sphericalImage();
-    g_spherical.x = along;
-    clip.z = sphericalClipZ(along, clip.w);
+    g_spherical = vec2(along, 1.0 + sphericalImage());
+    g_sphericalPoint = P;
+    // LO Z QUI SERVE SOLO AL TAGLIO (2026-12-27): la profondita' la scrive il
+    // fragment (v_sphericalPoint). Resta un piano vicino a 2e-5 raggi dalla
+    // camera, affine sul triangolo. Con la distanza nello z un triangolo che
+    // passa di fianco alla camera, un vertice davanti e uno piu' lontano dietro,
+    // si tagliava molto prima del piano della camera: la parete accanto spariva
+    // e si vedeva fuori (scena dell'utente Hyperspherical Maze).
+    clip.z = 0.5 * (clip.w - 2.0e-5);
     return clip;
 }
 vec4 sceneClip(vec3 p) { return sphericalClip(sphericalPoint(p)); }
@@ -1191,7 +1211,7 @@ void emitTubeVertex() {
     vec4 clip = sceneClip(pos);
     v_panorama = g_panorama;
 #endif
-    v_spherical = g_spherical;
+    passSpherical();
     // Stesso spareggio di profondita' 4D di main().
 #ifdef CURVED
     clip = curvedDepthTieBreak(clip, C4.w);
@@ -1519,7 +1539,7 @@ void emitBorderCorner() {
     v_light4D = 1.0;
     v_spec4D = 0.0;
 #ifdef CURVED
-    v_spherical = g_spherical;
+    passSpherical();
     gl_Position = borderClip(clip, uv);
 #else
     gl_Position = borderClip(pos, uv);
@@ -1632,7 +1652,7 @@ void emitBorderVertex() {
     v_light4D = 1.0;
     v_spec4D = 0.0;
 #ifdef CURVED
-    v_spherical = g_spherical;
+    passSpherical();
     gl_Position = borderClip(clip, uv);
 #else
     gl_Position = borderClip(pos, uv);
@@ -1680,7 +1700,7 @@ void main() {
     v_objPos = vec3(0.0);
     v_objNormal = vec3(0.0, 0.0, 1.0);
     v_stereoChord = vec2(0.0);
-    v_spherical = vec2(0.0, 1.0);
+    passSpherical();   // i valori fuori da S3; ogni ramo ci mette i suoi
     v_panorama = vec4(0.0);
     // --- BYPASS PER FLAT VIEW (TEXTURE PREVIEW) ---
     if (ubuf.u_isFlat != 0) {
@@ -1824,7 +1844,7 @@ void main() {
     v_objNormal = finalNormal3D;
 
     vec4 pos = sceneClip(finalPos3D);
-    v_spherical = g_spherical;
+    passSpherical();
     v_panorama = g_panorama;
 
     // >>> FIX SFARFALLIO (Z-Fighting 4D Tie-Breaker) <<<
@@ -1852,7 +1872,14 @@ void main() {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        if (pos.w < kCameraW) pos = mix(pos, posOther, (kCameraW - pos.w) / (posOther.w - pos.w));
+        if (pos.w < kCameraW) {
+            const float cutAt = (kCameraW - pos.w) / (posOther.w - pos.w);
+            pos = mix(pos, posOther, cutAt);
+#ifdef SPHERICAL
+            // Anche il punto: g_sphericalPoint e' ora quello dell'altro estremo.
+            v_sphericalPoint = mix(v_sphericalPoint, g_sphericalPoint, cutAt);
+#endif
+        }
         else if (posOther.w < kCameraW) posOther = mix(posOther, pos, (kCameraW - posOther.w) / (pos.w - posOther.w));
         const vec2 view = vec2(ubuf.u_wireViewW, ubuf.u_wireViewH);
         const vec2 here2 = pos.xy / pos.w * view * 0.5;

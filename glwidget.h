@@ -1976,10 +1976,10 @@ public:
     // lungo il raggio, da 0 a 2 pi (oltre pi l'altra immagine), LINEARE nella
     // profondita' della finestra, fino a questo fondo (un soffio oltre 2 pi).
     static constexpr double kS3DepthFar = 2.0 * 3.14159265358979323846 * 1.001;
-    // Il GLSL che la scrive (sphericalWindowDepth, sphericalClipZ), con la
-    // convenzione del backend per lo z del clip: per le mesh (surface.vert), il
-    // reticolo e il ray marching; il volume la legge al contrario
-    // (glwidget_volume.cpp, vol_opaqueDistance).
+    // Il GLSL che la scrive, con la convenzione del backend per lo z del clip:
+    // sphericalWindowDepth per le mesh (surface.frag, pixel per pixel) e il ray
+    // marching, sphericalClipZ (dai vertici) solo per il reticolo; il volume la
+    // legge al contrario (glwidget_volume.cpp, vol_opaqueDistance).
     QString sphericalDepthShaderCode() const;
     // Il margine attorno alle due palle intere (5%), e quanto il loro bordo
     // puo' entrare nella finestra quando la carta, ingrandita, scorre

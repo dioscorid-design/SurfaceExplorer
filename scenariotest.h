@@ -368,6 +368,8 @@ private:
     // --scenario-only s3-section, o una parte: s3-section:shape, :files, :light (il selettore della luce), :quota (la quota propria
     // delle Shape nelle scene R3),
     // :library (anche una Shape sola, :library:T3).
+    // La parete accanto alla camera in S3 e in H3 (sezione curved-near-wall, anche dentro scene-s3).
+    void runCurvedNearWallScenario();
     void runS3SectionScenarios(const QString &part = QString());
     // 2.0: il cambio di spazio di una scena avviata, 3D <-> H3 (oggetti,
     // shader, camera, stato di H3, rifiuti, path, Save). Da sola:

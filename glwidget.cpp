@@ -10425,9 +10425,11 @@ const QString &GLWidget::panoramaShaderCode()
 // differivano di 6e-9, sotto il passo del depth buffer a 24 bit (6e-8): si
 // contendevano i pixel a chiazze (scena dell'utente, Hurricane in scala 0.01
 // accanto alla camera, 2026-12-18). Lineare nella distanza il passo e' 4e-7
-// raggi su tutto il giro. Lo spareggio con l'interpolazione e' lo stesso di
-// prima: la distanza lungo il raggio non e' affine sullo schermo ne' com'era ne'
-// cosi'. Senza near: davanti alla camera taglia solo w = 0.
+// raggi su tutto il giro. Non e' affine sullo schermo: interpolata fra i vertici,
+// accanto alla camera sbagliava l'ordine delle pareti (2026-12-27). Le mesh la
+// scrivono pixel per pixel (surface.frag, sphericalAlong), come il ray marching;
+// il reticolo (sphericalClipZ), a tratti corti, la interpola. Il taglio davanti
+// alla camera, per le mesh, e' in sphericalClip (surface.vert).
 QString GLWidget::sphericalDepthShaderCode() const
 {
     const bool zeroToOne = !rhi() || rhi()->isClipDepthZeroToOne();
@@ -11926,8 +11928,6 @@ QString GLWidget::createVertexShaderSource(SurfaceObject &o, const QString &xEq,
     // Il centro delle palle della carta ortogonale di S3 (sphericalChartPoint):
     // dal codice, un valore solo con lo shader del reticolo e il clic.
     source.replace(QStringLiteral("%S3_CHART_BALL_CENTRE%"), QString::number(kS3ChartBallCentre, 'f', 6));
-    // La profondita' di S3 da dentro (sphericalClip).
-    source.replace(QStringLiteral("%S3_DEPTH_CODE%"), sphericalDepthShaderCode());
 
 #ifdef Q_OS_WIN
     // Lo spareggio di profondita' 4D e' misurato su una profondita' da 0 a 1. In
@@ -12462,6 +12462,8 @@ QString GLWidget::createFragmentShaderSource(SurfaceObject &o, const QString &cu
     if (sphericalObject(o)) {
         fullSource.replace("#version 450", "#version 450\n#define SPHERICAL\n");
     }
+    // La profondita' di S3 da dentro, esatta nel pixel (sphericalAlong).
+    fullSource.replace(QStringLiteral("%S3_DEPTH_CODE%"), sphericalDepthShaderCode());
 
     return fullSource;
 }

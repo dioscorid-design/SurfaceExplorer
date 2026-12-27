@@ -2345,6 +2345,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("curved-near-wall")) {
+        runCurvedNearWallScenario();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("scene-s3")) {
         runSceneS3Scenarios();
         finish();
@@ -14531,6 +14536,83 @@ void ScenarioTest::runSceneSwitchS3FarObjectScenario()
     m_discardOnPrompt = false;
 }
 
+// LA PARETE ACCANTO ALLA CAMERA (segnalato dall'utente, 2026-12-27: in
+// Hyperspherical Maze, all'ingresso di un cunicolo, si vedeva l'esterno del
+// labirinto). La camera dentro una sfera rossa a facce larghe, a un soffio
+// dalla parete, con una sfera verde piu' grande attorno: la rossa e' chiusa e
+// la verde non si vede mai. Le facce accanto alla camera arrivano dietro di
+// lei: in S3, con lo z del clip preso dalla distanza, venivano tagliate troppo
+// presto e dal buco si vedeva il resto. In H3, che ha un suo clip, la stessa
+// prova.
+void ScenarioTest::runCurvedNearWallScenario()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    const auto newScene = [this]() {
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_discardOnPrompt = false;
+    };
+    const QString meshSphere = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json"));
+    for (const bool s3 : { true, false }) {
+        const QString space = s3 ? QStringLiteral("S3") : QStringLiteral("H3");
+        newScene();
+        m_mw->startScene(s3 ? MainWindow::SceneSpace::SpaceS3 : MainWindow::SceneSpace::SpaceH3);
+        wait(300);
+        gl->setCurvatureRadius(4.0);
+        if (s3) gl->setSphericalFogDensity(0.0);
+        for (int k = 1; k <= 2; ++k) {
+            m_mw->addShapeToScene(meshSphere);
+            wait(800);
+            m_mw->selectSceneObject(k);
+            gl->setObjectPosition(QVector3D());
+            gl->setObjectScale(k == 1 ? 2.0f : 3.0f);
+            if (k == 1) {
+                m_mw->ui->lineSteps->setText(QStringLiteral("12"));
+                emit m_mw->ui->lineSteps->editingFinished();
+                wait(400);
+            }
+            if (k == 1) gl->setColor(1.0f, 0.0f, 0.0f); else gl->setColor(0.0f, 1.0f, 0.0f);
+        }
+        m_mw->selectSceneObject(0);
+        wait(400);
+        const Curved::Space g = gl->curvedGeometry();
+        qint64 green = 0, red = 0, worst = 0;
+        int worstShot = -1, shot = 0;
+        // Il raggio della rossa e' 0.5 raggi di curvatura; le facce (12 x 12) ne
+        // stanno a 0.47 o piu': a 0.465 la camera e' ancora dentro, a pochi
+        // millesimi dalla faccia accanto, larga un quarto di raggio.
+        for (int around = 0; around < 6; ++around)
+            for (int tilt = 0; tilt < 6; ++tilt, ++shot) {
+                gl->curvedCameraRef() = g.rotation({ 0.0, 0.0, 1.0 }, 0.37 + around * M_PI / 3.0)
+                                        * g.rotation({ 0.0, 1.0, 0.0 }, 0.21 * around)
+                                        * g.translation({ 0.465, 0.0, 0.0 })
+                                        * g.rotation({ 0.0, 1.0, 0.0 }, tilt * M_PI / 3.0);
+                gl->update();
+                const QImage img = gl->grabFramebuffer();
+                qint64 shotGreen = 0;
+                for (int y = 0; y < img.height(); y += 2)
+                    for (int x = 0; x < img.width(); x += 2) {
+                        const QRgb p = img.pixel(x, y);
+                        if (qGreen(p) > qRed(p) + 20) ++shotGreen;
+                        else if (qRed(p) > qGreen(p) + 20) ++red;
+                    }
+                green += shotGreen;
+                if (shotGreen > worst) {
+                    worst = shotGreen;
+                    worstShot = shot;
+                    img.save(m_outDir + QStringLiteral("/near-wall-%1.png").arg(space));
+                }
+            }
+        check(red > 100000 && green * 10000 <= red,
+              QStringLiteral("scena %1, camera dentro una sfera rossa a facce larghe accanto alla parete, una verde "
+                             "attorno: la verde non si vede (%2 inquadrature, pixel verdi %3, rossi %4; la peggiore, "
+                             "la %5, ne ha %6; near-wall-%1.png)")
+                  .arg(space).arg(shot).arg(green).arg(red).arg(worstShot).arg(worst));
+    }
+    newScene();
+}
+
 // LA SCENA IN S3 (richiesta dell'utente, 2026-11-30): come H3 visto da dentro,
 // con la doppia immagine (ogni oggetto si vede nei due versi del cerchio
 // massimo) e lo spazio finito. Le immagini scene-s3-*.png sono da guardare.
@@ -16154,7 +16236,61 @@ void ScenarioTest::runSceneS3Scenarios()
                              "restano fuori%2").arg(paths.size())
                   .arg(bad.isEmpty() ? QString() : QStringLiteral(" -- non vanno: ") + bad.join(QStringLiteral("; "))));
     }
+    // LA PROFONDITA' DELL'ALTRA IMMAGINE (scena dell'utente, 2026-12-18: un
+    // Hurricane in scala 0.01 accanto alla camera, visto dopo il giro, a
+    // chiazze). Due sfere minuscole concentriche accanto alla camera: dentro
+    // rossa, fuori verde, il raggio piu' grande dell'1% (2.5e-5 raggi di
+    // curvatura). Guardando verso di loro e dall'altra parte (la loro immagine
+    // a quasi 2 pi) si vede solo la verde: con la profondita' della prospettiva
+    // le due differivano di 2e-9, sotto il passo del depth buffer, e la rossa
+    // passava a macchie. Anche con la rossa in ray marching.
+    {
+        const QString meshSphere = shapePath(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Sphere.json"));
+        for (int rmInner = 0; rmInner < 2; ++rmInner) {
+            newScene();
+            m_mw->startScene(Space::SpaceS3);
+            wait(300);
+            gl->setSphericalFogDensity(0.0);
+            const QImage empty = gl->grabFramebuffer();
+            m_mw->addShapeToScene(rmInner ? rmPath : meshSphere);
+            wait(800);
+            m_mw->addShapeToScene(meshSphere);
+            wait(800);
+            for (int k = 1; k <= 2; ++k) {
+                m_mw->selectSceneObject(k);
+                gl->setObjectPosition(QVector3D());
+                gl->setObjectScale(k == 1 ? 0.01f : 0.0101f);
+                if (k == 1) gl->setColor(1.0f, 0.0f, 0.0f); else gl->setColor(0.0f, 1.0f, 0.0f);
+            }
+            m_mw->selectSceneObject(0);
+            qint64 red[2] = { 0, 0 }, green[2] = { 0, 0 };
+            for (int side = 0; side < 2; ++side) {
+                gl->m_s3Camera = S3::translation({0.0, 0.0, 0.01}) * S3::rotation({0.0, 1.0, 0.0}, side ? M_PI : 0.0);
+                gl->update();
+                wait(400);
+                const QImage img = gl->grabFramebuffer();
+                img.save(m_outDir + QStringLiteral("/scene-s3-depth-%1-%2.png")
+                                        .arg(rmInner ? QStringLiteral("rm") : QStringLiteral("mesh"), QString::number(side)));
+                for (int y = 0; y < img.height(); ++y)
+                    for (int x = 0; x < img.width(); ++x) {
+                        const QRgb p = img.pixel(x, y);
+                        if (p == empty.pixel(x, y)) continue;
+                        if (qRed(p) > qGreen(p) + 20) ++red[side];
+                        else if (qGreen(p) > qRed(p) + 20) ++green[side];
+                    }
+            }
+            // Sull'orlo le sfaccettature delle due sfere si sfiorano: qualche pixel.
+            check(red[0] * 10000 <= green[0] && red[1] * 10000 <= green[1] && green[0] > 1000 && green[1] > 1000,
+                  QStringLiteral("scena S3, due sfere minuscole concentriche accanto alla camera (dentro rossa%1, fuori "
+                                 "verde): si vede solo la verde, davanti e nell'altra immagine dopo il giro (rossi al piu' 1 su 10000; "
+                                 "pixel rossi "
+                                 "%2 e %3, verdi %4 e %5; scene-s3-depth-*.png)")
+                      .arg(rmInner ? QStringLiteral(" in ray marching") : QString())
+                      .arg(red[0]).arg(red[1]).arg(green[0]).arg(green[1]));
+        }
+    }
     newScene();
+    runCurvedNearWallScenario();
     runS3SectionScenarios();
 }
 

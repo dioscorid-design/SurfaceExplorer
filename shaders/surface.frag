@@ -20,6 +20,11 @@ layout(location = 10) in vec2 v_stereoChord;
 // luce, in raggi di curvatura, per la nebbia (sphericalFog); y, nella carta
 // ortogonale, il lato della palla (< 0: l'altra semisfera, si scarta).
 layout(location = 12) in vec2 v_spherical;
+#ifdef SPHERICAL
+// Da dentro, il punto di S3 nel riferimento della camera (sphericalAlong); con
+// lui v_spherical.y e' l'immagine, 1 la diretta e 2 l'altra.
+layout(location = 14) in vec4 v_sphericalPoint;
+#endif
 // PANORAMA 360 (surface.vert, panoramaClip): la longitudine nei tre tagli e la
 // copia; vedi panoramaWrongCopy (GLWidget::panoramaFragmentShaderCode).
 layout(location = 13) in vec4 v_panorama;
@@ -232,15 +237,27 @@ bool borderFragmentCovered() {
 // fondo al raggio non andava). In S3 non c'e' un infinito: ogni raggio di luce
 // torna alla camera dopo 2 pi, e lo spazio e' pieno di una nebbia uniforme
 // del colore di fondo della scena. La luce che arriva da un punto a distanza
-// d lungo il raggio (v_spherical.x, da 0 a 2 pi in raggi: l'altra immagine sta
+// d lungo il raggio (sphericalAlong, da 0 a 2 pi in raggi: l'altra immagine sta
 // oltre pi) ne passa la frazione exp(-densita' d), il resto e' nebbia: dice
 // quanto e' lontano un oggetto, e vela l'altra immagine piu' della diretta.
 // Un raggio che non incontra niente non finisce mai: e' tutto nebbia, cioe'
 // il colore di fondo (GLWidget::render non dipinge lo sfondo in S3).
-// Fuori da S3 e nelle viste da fuori (v_spherical.x = 0) niente.
+// Fuori da S3 e nelle viste da fuori (sphericalAlong = 0) niente.
+#ifdef SPHERICAL
+%S3_DEPTH_CODE%
+// LA DISTANZA LUNGO IL RAGGIO, ESATTA NEL PIXEL (2026-12-27). Sul triangolo e'
+// affine il punto di S3, non la sua distanza: interpolata fra i vertici
+// (v_spherical.x) su un triangolo lungo che passa accanto alla camera era quella
+// dei vertici lontani, e la parete finiva dietro a cio' che le sta oltre. Zero
+// nelle viste da fuori.
+float sphericalAlong() {
+    if (ubuf.u_projMode != 1) return 0.0;
+    return atan(length(v_sphericalPoint.xyz), v_sphericalPoint.w) + 3.14159265 * floor(v_spherical.y - 0.5);
+}
+#endif
 vec3 sphericalFog(vec3 c) {
 #ifdef SPHERICAL
-    return mix(ubuf.u_fog.rgb, c, exp(-ubuf.u_fog.a * max(v_spherical.x, 0.0)));
+    return mix(ubuf.u_fog.rgb, c, exp(-ubuf.u_fog.a * sphericalAlong()));
 #else
     return c;
 #endif
@@ -270,6 +287,10 @@ float crossingDepth() {
         return 1.0 / (v_pos.y > 0.0 ? (1.0 + v_pos.x * v_pos.x + v_pos.z * v_pos.z) / (w + v_pos.y) : w - v_pos.y);
     return -v_pos.z / (1.0 + w);
 #elif defined(SPHERICAL)
+    // Dai vertici, non sphericalAlong: due copie della stessa parete (Spheroid) viste
+    // di striscio ne danno due valori quasi uguali, e il gas le riconosce; con quella
+    // esatta si scostano di piu'. Davanti a una parete opaca il gas si ferma comunque
+    // alla sua profondita' (gl_FragDepth).
     if (ubuf.u_projMode == 1) return v_spherical.x;
     return -v_pos.z;
 #else
@@ -296,9 +317,16 @@ void main() {
     // triangolo che sta nell'altra semisfera la disegna l'altra palla.
     if (v_spherical.y < 0.0) discard;
 #endif
+    // La profondita' del frammento: quella della rasterizzazione, e in S3 da
+    // dentro quella esatta (sphericalAlong; lo spareggio 4D li' e' sempre zero).
+    float windowDepth = gl_FragCoord.z;
+#if defined(SPHERICAL) && !defined(VOLUME_CROSSINGS)
+    if (ubuf.u_projMode == 1 && ubuf.u_isFlat == 0) windowDepth = sphericalWindowDepth(sphericalAlong());
+    gl_FragDepth = windowDepth;
+#endif
 #ifdef PEEL
     {
-        const float stored = 1.0 - gl_FragCoord.z;
+        const float stored = 1.0 - windowDepth;
         if (stored >= texelFetch(u_peelPrev, ivec2(gl_FragCoord.xy), 0).r) discard;
         PeelDepth = stored;
     }
@@ -468,7 +496,7 @@ void main() {
     // frontale.
     // Le luci Side come in H3: la normale riportata alla camera lungo il
     // raggio. Nel punto a distanza s la tangente del raggio e'
-    // T = (cos s d, -sin s), con s quella vera (v_spherical.x, oltre pi
+    // T = (cos s d, -sin s), con s quella vera (sphericalAlong, oltre pi
     // nell'immagine 1, dove P e N arrivano cambiati di segno: il trasporto
     // resta lo stesso, e la normale si gira tutta, cosa che a due facce non
     // conta).
@@ -481,7 +509,8 @@ void main() {
         nDotL = v_normal.w / lp;
         vec3 d = v_pos / lp;
         float nd = dot(v_normal.xyz, d);
-        float a = nd * cos(v_spherical.x) - v_normal.w * sin(v_spherical.x);
+        float along = sphericalAlong();
+        float a = nd * cos(along) - v_normal.w * sin(along);
         sideN = v_normal.xyz + (a - nd) * d;
         sideV = -d;
     }
