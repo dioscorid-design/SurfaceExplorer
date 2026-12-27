@@ -19,7 +19,7 @@ sostanziale è solo lo script da lanciare e la destinazione dell'archive.
 | Repo sorgente | `/Users/dioscorid/Projects/C/SurfaceExplorer` |
 | Progetto Xcode **iOS** (generato) | `build/ios-appstore/SurfaceExplorer.xcodeproj` |
 | Progetto Xcode **macOS** (generato) | `build/macos-appstore/SurfaceExplorer.xcodeproj` |
-| qt-cmake **iOS** | `/Users/dioscorid/Qt/6.12.0/ios_device/bin/qt-cmake` |
+| qt-cmake **iOS** | `/Users/dioscorid/Qt/6.12.1/ios_device/bin/qt-cmake` |
 | qt-cmake **macOS** | `/Users/dioscorid/Qt/6.12.0/macos/bin/qt-cmake` |
 | Bundle ID (lo stesso per iOS e macOS) | `com.dioscorid.surfaceexplorer` |
 | Team | GAETANO MOSCHETTI (AJ655XKJR8) |
@@ -174,7 +174,7 @@ find ~/Library/Developer/Xcode/DerivedData -maxdepth 1 -name 'SurfaceExplorer-*'
 
 # --- iOS ---
 rm -rf build/ios-appstore
-/Users/dioscorid/Qt/6.12.0/ios_device/bin/qt-cmake -S . -B build/ios-appstore -G Xcode
+/Users/dioscorid/Qt/6.12.1/ios_device/bin/qt-cmake -S . -B build/ios-appstore -G Xcode
 
 # --- macOS ---
 rm -rf build/macos-appstore
@@ -472,7 +472,7 @@ find ~/Library/Developer/Xcode/DerivedData -maxdepth 1 -name 'SurfaceExplorer-*'
 
 # --- iOS ---
 rm -rf build/ios-appstore
-/Users/dioscorid/Qt/6.12.0/ios_device/bin/qt-cmake -S . -B build/ios-appstore -G Xcode
+/Users/dioscorid/Qt/6.12.1/ios_device/bin/qt-cmake -S . -B build/ios-appstore -G Xcode
 open build/ios-appstore/SurfaceExplorer.xcodeproj
 # -> in Xcode: destinazione "Any iOS Device (arm64)", Product > Archive,
 #    poi Distribute App > App Store Connect > Upload
