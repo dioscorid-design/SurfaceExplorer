@@ -179,10 +179,10 @@ Linux. Serve permesso di scrittura sul repo.
 ## 🪟 Rilascio Windows (su Windows)
 
 Ora c'è uno script che automatizza il bundle; la **pubblicazione resta manuale**
-(git/gh non sono sulla macchina Windows). Con il kit **Qt 6.10.2 MinGW**:
+(git/gh non sono sulla macchina Windows). Con il kit **Qt 6.12.1 MinGW** (compilatore MinGW 15.1; nel kit, *CMake generator* = Ninja: con MinGW Makefiles compila un file alla volta):
 
 1. **Compila la Release** in Qt Creator (o via CMake), ottenendo `SurfaceExplorer.exe`
-   in `build\Desktop_Qt_6_10_2_MinGW_64_bit-Release\`.
+   in `build\Desktop_Qt_6_12_1_MinGW_64_bit_Release\`.
    Per il pad serve SDL3 (vedi `CMakeLists.txt`, sezione IL PAD): la configurazione deve
    stampare `Pad: SDL3 ...`.
    L'icona dell'exe arriva da `app.rc` → `icon.ico` (vedi nota in fondo).
@@ -202,7 +202,7 @@ Ora c'è uno script che automatizza il bundle; la **pubblicazione resta manuale*
 
    Opzioni: `-KeepFolder` (mantiene anche la cartella scompattata, per una verifica
    locale), `-QtBin`/`-MinGWBin` (percorsi Qt/MinGW se diversi dai default
-   `C:\Qt\6.10.2\mingw_64\bin` e `C:\Qt\Tools\mingw1310_64\bin`).
+   `C:\Qt\6.12.1\mingw_64\bin` e `C:\Qt\Tools\mingw1510_64\bin`).
 
 3. **Verifica** scompattando lo `.zip` (oppure rilanciando con `-KeepFolder`) e
    avviando `SurfaceExplorer.exe` su una macchina pulita (senza Qt installato):

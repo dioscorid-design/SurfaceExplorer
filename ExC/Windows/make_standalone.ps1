@@ -26,8 +26,8 @@
 param(
     [string]$ExePath,
     [string]$Version,
-    [string]$QtBin    = "C:\Qt\6.10.2\mingw_64\bin",
-    [string]$MinGWBin = "C:\Qt\Tools\mingw1310_64\bin",
+    [string]$QtBin    = "C:\Qt\6.12.1\mingw_64\bin",
+    [string]$MinGWBin = "C:\Qt\Tools\mingw1510_64\bin",
     [switch]$KeepFolder
 )
 
@@ -59,22 +59,26 @@ $ZipPath    = Join-Path $ScriptDir "$AppName-$Version-windows-x64.zip"
 
 # --- 1. Trova l'eseguibile Release --------------------------------------
 if (-not $ExePath) {
+    # Solo le cartelle del Qt di -QtBin (6.12.1 -> Desktop_Qt_6_12_1_...): con due
+    # Qt installati si prendeva l'exe dell'altro, accanto alle DLL di questo.
+    $QtTag = (Split-Path -Leaf (Split-Path -Parent (Split-Path -Parent $QtBin))) -replace '\.', '_'
     $candidates = @(
-        "build\Desktop_Qt_6_10_2_MinGW_64_bit-Release\$AppName.exe",
-        "build\Desktop_Qt_6_10_2-Release\$AppName.exe"
+        "build\Desktop_Qt_${QtTag}_MinGW_64_bit_Release\$AppName.exe",
+        "build\Desktop_Qt_${QtTag}_MinGW_64_bit-Release\$AppName.exe",
+        "build\Desktop_Qt_${QtTag}-Release\$AppName.exe"
     ) | ForEach-Object { Join-Path $ProjectDir $_ }
 
-    # In fallback, cerca qualsiasi Release build MinGW
+    # In fallback, qualsiasi altra Release dello stesso Qt
     $ExePath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $ExePath) {
         $ExePath = Get-ChildItem -Path (Join-Path $ProjectDir "build") -Recurse -Filter "$AppName.exe" -ErrorAction SilentlyContinue |
-                   Where-Object { $_.FullName -match "Release" } |
+                   Where-Object { $_.FullName -match "Release" -and $_.FullName -match $QtTag } |
                    Select-Object -First 1 -ExpandProperty FullName
     }
 }
 
 if (-not $ExePath -or -not (Test-Path $ExePath)) {
-    Write-Error "Eseguibile Release non trovato. Compila la Release oppure passa -ExePath <percorso>."
+    Write-Error "Eseguibile Release per il Qt di $QtBin non trovato. Compila la Release oppure passa -ExePath <percorso>."
     exit 1
 }
 Write-Host "Eseguibile:  $ExePath" -ForegroundColor Cyan
