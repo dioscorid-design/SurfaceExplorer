@@ -467,7 +467,17 @@ void CameraDrive::extendTo(float t, bool piloted)
 void CameraDrive::truncate(std::vector<State> &track, float t) const
 {
     if (track.empty() || t >= track.back().t) return;
-    t = std::max(t, track.front().t);
+    // PRIMA DELL'INIZIO del volo (RESET o il cursore portano T a zero, e il volo
+    // era cominciato piu' tardi, con un path gia' in corsa): la camera sta nella
+    // posa di partenza, e il volo ricomincia da questo T. Prima l'inizio restava
+    // dov'era: i comandi non facevano niente finche' T non ci tornava, anche
+    // minuti (segnalato dall'utente, 2026-12-27).
+    if (t < track.front().t) {
+        State first = track.front();
+        first.t = t;
+        track.assign(1, first);
+        return;
+    }
     const State at = stateAt(t);
     const auto next = std::upper_bound(track.begin(), track.end(), t,
                                        [](float v, const State &s) { return v < s.t; });

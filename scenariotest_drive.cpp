@@ -664,6 +664,47 @@ void ScenarioTest::runDriveScenarios()
             m_mw->stopDrive();
         }
 
+        // --- IL VOLO COMINCIATO A T > 0 E POI IL RESET (segnalato dall'utente,
+        // 2026-12-27: la guida bloccata) --- T torna a zero, prima dell'inizio
+        // del volo: a comandi fermi la camera sta nella posa di partenza, ma il
+        // primo comando la muove subito. Prima non la muoveva niente finche' T
+        // non tornava all'inizio del volo.
+        {
+            const auto matrixGap = [](const S3::Matrix &a, const S3::Matrix &b) {
+                double e = 0.0;
+                for (int i = 0; i < 4; ++i)
+                    for (int j = 0; j < 4; ++j) e = std::max(e, std::abs(a.m[i][j] - b.m[i][j]));
+                return e;
+            };
+            // Una scena nuova: nessun volo gia' registrato.
+            pressNew();
+            m_discardOnPrompt = true;
+            m_mw->startScene(MainWindow::SceneSpace::SpaceS3);
+            wait(300);
+            m_discardOnPrompt = false;
+            gl->setSceneTime(30.0f);
+            m_mw->startDrive();
+            const float tStart = gl->sceneTime();
+            c.throttleUp = true;
+            fly(60);
+            c.throttleUp = false;
+            m_mw->onResetClicked();
+            const float tReset = gl->sceneTime();
+            const S3::Matrix atReset = gl->curvedCamera();
+            if (!m_mw->driveRunning()) m_mw->startDrive();
+            fly(10);
+            const double idle = matrixGap(gl->curvedCamera(), atReset);
+            c.throttleUp = true;
+            fly(60);
+            c.throttleUp = false;
+            const double moved = matrixGap(gl->curvedCamera(), atReset);
+            check(tStart > 29.0f && tReset == 0.0f && idle < 1e-6 && moved > 0.01 && gl->sceneTime() < 2.0f,
+                  QStringLiteral("S3: volo cominciato a T = %1, RESET (T = %2) con la guida accesa: a comandi fermi la "
+                                 "camera resta alla partenza (scarto %3), tutta avanti si muove subito (scarto %4, T %5)")
+                      .arg(double(tStart)).arg(double(tReset)).arg(idle).arg(moved).arg(double(gl->sceneTime())));
+            m_mw->stopDrive();
+        }
+
         // --- LE VISTE ESTERNE DI S3: si vola in prospettiva, poi si torna li' ---
         // La stereografica e la carta ortogonale, come la vista esterna di H3.
         // Con un oggetto: sulla scena vuota la proiezione non cambia (non c'e'
