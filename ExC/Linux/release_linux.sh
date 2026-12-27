@@ -85,7 +85,14 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
   [ -n "$NINJA" ] || err "ninja non trovato: installalo (es. 'sudo dnf install ninja-build') oppure verifica ~/Qt/Tools/Ninja/ninja"
 
   msg "1/4 Compilo la release (CMake + Ninja) con Qt in $QT_DIR ...  (ninja: $NINJA)"
-  cmake -S "$PROJECT_DIR" -B "$BUILD_DIR" -G Ninja \
+  # Da capo se la cartella e' di un altro Qt: la cache di CMake terrebbe il
+  # vecchio, e linuxdeploy impacchetterebbe il nuovo.
+  FRESH=""
+  if [ -f "$BUILD_DIR/CMakeCache.txt" ] && ! grep -q "^Qt6_DIR:PATH=$QT_DIR/" "$BUILD_DIR/CMakeCache.txt"; then
+    msg "    $BUILD_DIR era di un altro Qt: configurazione da capo"
+    FRESH="--fresh"
+  fi
+  cmake $FRESH -S "$PROJECT_DIR" -B "$BUILD_DIR" -G Ninja \
         -DCMAKE_MAKE_PROGRAM="$NINJA" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="$QT_DIR"
