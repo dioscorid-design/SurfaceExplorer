@@ -740,6 +740,7 @@ void ScenarioTest::runDriveScenarios()
     runDriveFlightFileScenarios();
     runDriveTouchScenarios();
     runDrivePadScenarios();
+    runDriveInertiaScenarios();
     runDriveRecordingScenarios();
     runDriveControlsWindowScenarios();
     runDriveCollisionScenarios();
@@ -2267,7 +2268,11 @@ void ScenarioTest::runDriveControlsWindowScenarios()
                   QStringLiteral("Game Controller: R2 / L2 sono la rotella (la velocita', fuori lo zoom), la velocita' "
                                  "resta, W da fuori sembra uno zoom, L3 e' lo stick premuto; ogni comando del volo = "
                                  "il suo gesto del mouse o tasto (%1 segni =)").arg(drive.count(QLatin1Char('='))));
+            check(drive.contains(QStringLiteral("inertia on / off")) && html.contains(QStringLiteral("pict:key-v@")),
+                  QStringLiteral("Game Controller: l'inerzia, con la croce di lato"));
         } else {
+            check(html.contains(QStringLiteral("pict:touch-inertia@")) && html.contains(QStringLiteral("pict:key-v@")),
+                  QStringLiteral("Mouse & Touch: l'inerzia, col tasto V e il suo tastino"));
             check(html.contains(QStringLiteral("pict:key-ws@")) && html.contains(QStringLiteral("pict:thumb-right-h@")),
                   QStringLiteral("Mouse & Touch: tastiera, mouse e dita della guida libera"));
         }
@@ -2311,11 +2316,11 @@ void ScenarioTest::runDriveTouchScenarios()
     // i comandi del pad, che vincono sul tocco (refreshDriveHud): e' voluto.
     const bool padConnected = m_mw->m_gamepad && m_mw->m_gamepad->isConnected();
     const QString legend = padConnected ? QStringLiteral("Left stick") : QStringLiteral("Left thumb");
-    // Tre tastini: la guida seleziona l'ambiente (2026-12-11), che in una scena
-    // 3D non va verso W; i cinque, con W+ e W-, nel 4D (in fondo).
+    // Quattro tastini: la guida seleziona l'ambiente (2026-12-11), che in una scena
+    // 3D non va verso W; i sei, con W+ e W-, nel 4D (in fondo).
     check(m_mw->driveRunning() && gl->driveTouchButtons() == CameraDrive::TouchWPlus && overlay
               && overlay->isVisible() && m_mw->m_driveHud->text().contains(legend),
-          QStringLiteral("DRIVE coi comandi a tocco: stick e tre tastini (urti, +, -; in una scena 3D l'ambiente non "
+          QStringLiteral("DRIVE coi comandi a tocco: stick e quattro tastini (urti, inerzia, +, -; in una scena 3D l'ambiente non "
                          "va verso W) disegnati sulla vista, l'indicatore dice i comandi %1 (guida %2, tastini %3, "
                          "pannello %4)")
               .arg(padConnected ? QStringLiteral("del pad collegato") : QStringLiteral("a tocco"))
@@ -2487,7 +2492,7 @@ void ScenarioTest::runDriveTouchScenarios()
         const int redNone = reddish(shotNone), redBack = reddish(shotBack);
         check(c.collisions && redNone > 20 && redBack == 0
                   && hudNone.contains(QLatin1String("collisions unavailable on this device"))
-                  && !hudNone.contains(QLatin1String("Top button: collisions"))
+                  && !hudNone.contains(QLatin1String("inertia, collisions"))
                   && !m_mw->m_driveHud->text().contains(QLatin1String("unavailable")),
               QStringLiteral("senza compute shader il tastino degli urti e' sbarrato anche a urti accesi (%1 pixel "
                              "rossi, poi %2), l'indicatore dice \"collisions unavailable on this device\" e la "
@@ -2518,10 +2523,232 @@ void ScenarioTest::runDriveTouchScenarios()
         const int buttons = gl->driveTouchButtons();
         m_mw->stopDrive();
         check(buttons == CameraDrive::TouchButtonCount,
-              QStringLiteral("DRIVE a tocco nel 4D: cinque tastini (urti, +, -, W+, W-), l'ambiente va verso W (%1)")
+              QStringLiteral("DRIVE a tocco nel 4D: sei tastini (urti, inerzia, +, -, W+, W-), l'ambiente va verso W (%1)")
                   .arg(buttons));
     }
     m_mw->m_driveTouchUiForced = false;
+}
+
+// L'INERZIA ACCESA E SPENTA (DriveControls::inertia, 2026-12-29). Accesa,
+// lasciato l'acceleratore la crociera resta; spenta, il veicolo si arresta in
+// fretta: con W, S, la rotella, il tastino + e il grilletto, dal vivo, nel
+// passo del REC e col cursore oltre la fine del volo; il volo registrato rifa'
+// l'arresto. La accendono e spengono V, la croce del pad e il tastino a tocco.
+void ScenarioTest::runDriveInertiaScenarios()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    CameraDrive *drive = m_mw->m_drive;
+    DriveControls &c = drive->controls();
+    const float dt = 1.0f / 60.0f;
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Guida libera: l'inerzia accesa e spenta =="));
+    auto fly = [&](int frames) { for (int i = 0; i < frames; ++i) drive->advance(dt); };
+    auto camPos = [&]() { return gl->cameraPlacement().column(3).toVector3D(); };
+    auto tapKey = [&](int key) {
+        QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier), up(QEvent::KeyRelease, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(gl, &down);
+        QCoreApplication::sendEvent(gl, &up);
+    };
+    auto touch = [&](QEvent::Type type, QEventPoint::State state, const QPointF &at) {
+        QEventPoint pt(9, state, at, gl->mapToGlobal(at));
+        QMutableEventPoint::setPosition(pt, at);
+        QTouchEvent e(type, nullptr, Qt::NoModifier, { pt });
+        QCoreApplication::sendEvent(gl, &e);
+    };
+    auto hudSays = [&](const char *text) { return m_mw->m_driveHud && m_mw->m_driveHud->text().contains(QLatin1String(text)); };
+    // Quanta strada fa la camera nei `frames` passi, e se alla fine e' ferma.
+    auto drift = [&](int frames) {
+        const QVector3D p = camPos();
+        fly(frames);
+        return (camPos() - p).length();
+    };
+
+    if (!buildDriveScene(QStringLiteral("surfaces/Parametric/Surfaces/Equations/R3/Torus.json"))) return;
+    m_mw->m_driveTouchUiForced = true;
+    const bool collisions0 = c.collisions;
+    c.collisions = false;
+    auto restore = qScopeGuard([&] {
+        c.inertia = true;
+        c.collisions = collisions0;
+        m_mw->m_driveTouchUiForced = false;
+        if (m_mw->m_gamepad) m_mw->m_gamepad->setTestState(std::nullopt);
+        m_mw->stopDrive();
+    });
+    c.inertia = true;
+    m_mw->m_btnDrive->click();
+
+    // ACCESA, come sempre: lasciato S (davanti c'e' il toro) la crociera resta.
+    c.throttleDown = true;
+    fly(60);
+    c.throttleDown = false;
+    const float cruise = drive->current().cruise;
+    fly(120);
+    const float kept = drift(60);
+    check(cruise < -0.3f && drive->current().cruise == cruise && kept > 0.3f && !hudSays("inertia off"),
+          QStringLiteral("inerzia accesa: lasciato S la crociera resta %1, la camera va avanti (%2 in un secondo)")
+              .arg(double(cruise)).arg(double(kept)));
+
+    // V in corsa, senza acceleratore: si arresta.
+    tapKey(Qt::Key_V);
+    const bool off = !c.inertia && !c.any();
+    fly(1);
+    const bool hudOff = hudSays("inertia off");
+    const float slide = drift(90);
+    const float still = drift(60);
+    check(off && hudOff && drive->current().cruise == 0.0f && slide < 0.2f && still < 1e-3f,
+          QStringLiteral("V in corsa: inerzia spenta (indicatore \"inertia off\": %1), la camera si arresta in %2 e "
+                         "resta ferma (%3)").arg(hudOff ? 1 : 0).arg(double(slide)).arg(double(still)));
+
+    // SPENTA: tenuto S va come prima, lasciato si arresta. La virata non lo tiene in moto.
+    const float tStart = gl->sceneTime();
+    c.throttleDown = true;
+    fly(60);
+    const float same = drive->current().cruise;
+    const float tRelease = gl->sceneTime();
+    c.throttleDown = false;
+    c.yawLeft = true;
+    fly(60);
+    c.yawLeft = false;
+    const float speed = drive->current().speed;
+    fly(60);
+    const float rest = drift(60);
+    const QVector3D stopped = camPos();
+    check(std::abs(same - cruise) < 1e-3f && std::abs(speed) < 0.01f && rest < 1e-3f,
+          QStringLiteral("inerzia spenta: tenuto S la crociera e' quella di prima (%1), lasciato la camera si arresta "
+                         "anche virando (velocita' %2 dopo un secondo, poi %3 di strada)")
+              .arg(double(same)).arg(double(speed)).arg(double(rest)));
+
+    // Il volo registrato rifa' l'arresto, anche riaccesa l'inerzia; e il
+    // cursore oltre la fine lascia la camera ferma.
+    {
+        const float tEnd = gl->sceneTime();
+        tapKey(Qt::Key_V);
+        const bool onAgain = c.inertia;
+        m_mw->seekSceneTime(tRelease + 0.1f);
+        const QVector3D moving = camPos();
+        m_mw->seekSceneTime(tEnd);
+        const float replayErr = (camPos() - stopped).length();
+        tapKey(Qt::Key_V);
+        m_mw->seekSceneTime(tEnd + 2.0f);
+        const float beyond = (camPos() - stopped).length();
+        check(onAgain && (moving - stopped).length() > 0.01f && replayErr < 1e-3f && beyond < 1e-3f && tStart < tRelease,
+              QStringLiteral("il cursore T rifa' l'arresto (scarto %1), e due secondi oltre la fine la camera e' ancora li' "
+                             "(%2)").arg(double(replayErr)).arg(double(beyond)));
+    }
+
+    // Il cursore oltre la fine di un volo lasciato in corsa: nessuno tiene
+    // l'acceleratore, la camera si arresta; con l'inerzia prosegue.
+    {
+        float way[2] = { 0.0f, 0.0f };
+        for (const bool inertia : { false, true }) {
+            c.inertia = inertia;
+            c.throttleDown = true;
+            fly(60);
+            c.throttleDown = false;
+            const QVector3D p = camPos();
+            m_mw->seekSceneTime(gl->sceneTime() + 2.0f);
+            way[inertia ? 1 : 0] = (camPos() - p).length();
+        }
+        c.inertia = false;
+        fly(90);
+        check(way[0] < 0.2f && way[1] > 0.5f,
+              QStringLiteral("cursore due secondi oltre un volo in corsa: %1 di strada senza inerzia, %2 con l'inerzia")
+                  .arg(double(way[0])).arg(double(way[1])));
+    }
+
+    // Il passo del REC a 30 fps: lo stesso arresto.
+    {
+        c.throttleDown = true;
+        for (int i = 0; i < 30; ++i) m_mw->advanceSceneBy(1.0f / 30.0f, false);
+        const float held = drive->current().speed;
+        c.throttleDown = false;
+        for (int i = 0; i < 45; ++i) m_mw->advanceSceneBy(1.0f / 30.0f, false);
+        check(held < -0.1f && std::abs(drive->current().speed) < 0.01f,
+              QStringLiteral("passo del REC: tenuto S va (%1), lasciato si arresta (%2)")
+                  .arg(double(held)).arg(double(drive->current().speed)));
+    }
+
+    // La rotella: girando va, ferma da un po' si arresta.
+    {
+        float turning = 0.0f;
+        for (int i = 0; i < 8; ++i) {
+            c.wheelSteps = -1.0f;
+            fly(6);
+            turning = drive->current().cruise;
+        }
+        fly(90);
+        check(turning < -0.3f && drive->current().cruise == 0.0f && std::abs(drive->current().speed) < 0.01f,
+              QStringLiteral("rotella: otto scatti danno la crociera %1, poi ferma si arresta (%2)")
+                  .arg(double(turning)).arg(double(drive->current().speed)));
+    }
+
+    // Il tocco: il + tenuto e lasciato; il tastino dell'inerzia, accanto agli urti.
+    {
+        const QPointF minus = CameraDrive::touchButtonRect(CameraDrive::TouchSpeedDown, gl->size()).center();
+        touch(QEvent::TouchBegin, QEventPoint::Pressed, minus);
+        fly(60);
+        const float held = drive->current().speed;
+        touch(QEvent::TouchEnd, QEventPoint::Released, minus);
+        fly(90);
+        const float left = drive->current().speed;
+        const QRectF rect = CameraDrive::touchButtonRect(CameraDrive::TouchInertia, gl->size());
+        const QRectF collide = CameraDrive::touchButtonRect(CameraDrive::TouchCollisions, gl->size());
+        const auto shot = [&](const QString &name) {
+            QWidget *overlay = gl->findChild<QWidget *>(QStringLiteral("driveTouchOverlay"));
+            if (!overlay) return;
+            const qreal dpr = overlay->devicePixelRatioF();
+            QImage img(overlay->size() * dpr, QImage::Format_ARGB32_Premultiplied);
+            img.setDevicePixelRatio(dpr);
+            img.fill(QColor(40, 48, 60));
+            overlay->render(&img);
+            img.save(m_outDir + name);
+        };
+        shot(QStringLiteral("/drive_touch_inertia_off.png"));
+        touch(QEvent::TouchBegin, QEventPoint::Pressed, rect.center());
+        const bool on = c.inertia && !c.any() && c.collisions == false;
+        touch(QEvent::TouchEnd, QEventPoint::Released, rect.center());
+        shot(QStringLiteral("/drive_touch_inertia_on.png"));
+        touch(QEvent::TouchBegin, QEventPoint::Pressed, rect.center());
+        touch(QEvent::TouchEnd, QEventPoint::Released, rect.center());
+        check(held < -0.1f && std::abs(left) < 0.01f && on && !c.inertia && rect.top() == collide.top()
+                  && rect.right() < collide.left(),
+              QStringLiteral("a tocco: il - tenuto va (%1), lasciato si arresta (%2); il tastino accanto agli urti accende "
+                             "e spegne l'inerzia").arg(double(held)).arg(double(left)));
+    }
+
+    // Il pad: il grilletto, e la croce di lato.
+    if (Gamepad *pad = m_mw->m_gamepad) {
+        GamepadState s;
+        s.connected = true;
+        s.name = QStringLiteral("Test pad");
+        const GamepadState idle = s;
+        s.leftTrigger = 1.0f;
+        pad->setTestState(s);
+        for (int i = 0; i < 60; ++i) { pad->step(dt); fly(1); }
+        const float held = drive->current().speed;
+        // Lasciato il grilletto, con uno stick ancora in uso: si arresta lo stesso.
+        s.leftTrigger = 0.0f;
+        s.leftStick = QPointF(1.0, 0.0);
+        pad->setTestState(s);
+        for (int i = 0; i < 90; ++i) { pad->step(dt); fly(1); }
+        const float left = drive->current().speed;
+        pad->setTestState(idle);
+        pad->step(dt);
+        m_mw->handleDrivePadButton(GamepadButton::Left);
+        const bool on = c.inertia;
+        m_mw->handleDrivePadButton(GamepadButton::Right);
+        check(held < -0.1f && std::abs(left) < 0.01f && on && !c.inertia,
+              QStringLiteral("pad: L2 tenuto va (%1), lasciato si arresta anche virando (%2); la croce di lato accende e "
+                             "spegne l'inerzia").arg(double(held)).arg(double(left)));
+        pad->setTestState(std::nullopt);
+    }
+
+    // Spenta e riaccesa la guida, la scelta resta (e fra le sessioni: QSettings).
+    m_mw->stopDrive();
+    const bool saved = !QSettings().value(QStringLiteral("drive/inertia"), true).toBool();
+    m_mw->m_btnDrive->click();
+    check(saved && !c.inertia && m_mw->driveRunning(),
+          QStringLiteral("DRIVE spento e riacceso: l'inerzia resta spenta, e la preferenza e' salvata (%1)").arg(saved ? 1 : 0));
 }
 
 // IL VOLO NEL FILE: Save di un record e di una scena H3 col volo, e di nuovo

@@ -33,10 +33,11 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const DriveControls &c = *m_controls;
-        // I tastini: gli urti, la velocita' + e -, e nel 4D W+ e W-. Piu' scuri
+        // I tastini: gli urti, l'inerzia, la velocita' + e -, e nel 4D W+ e W-. Piu' scuri
         // mentre si tengono.
-        static const char *const kLabels[CameraDrive::TouchButtonCount] = { "", "+", "\u2212", "W+", "W\u2212" };
-        const bool held[CameraDrive::TouchButtonCount] = { false, c.throttleUp, c.throttleDown, c.wPlus, c.wMinus };
+        static const char *const kLabels[CameraDrive::TouchButtonCount] = { "", "", "+", "\u2212", "W+", "W\u2212" };
+        const bool held[CameraDrive::TouchButtonCount] = { false, false, c.throttleUp, c.throttleDown,
+                                                           c.wPlus, c.wMinus };
         QFont font = p.font();
         font.setBold(true);
         font.setPixelSize(17);
@@ -49,6 +50,10 @@ protected:
             if (b == CameraDrive::TouchCollisions) {
                 // Sbarrato anche dove gli urti non ci sono (driveCollisionsAvailable).
                 paintCollisionsGlyph(p, r, c.collisions && m_view->driveCollisionsAvailable());
+                continue;
+            }
+            if (b == CameraDrive::TouchInertia) {
+                paintInertiaGlyph(p, r, c.inertia);
                 continue;
             }
             p.setPen(Qt::white);
@@ -89,15 +94,40 @@ private:
         p.setPen(Qt::NoPen);
         p.setBrush(ink);
         p.drawEllipse(o + QPointF(0.46 * s, 0.5 * s), 0.15 * s, 0.15 * s);
-        if (!on) {
-            // La sbarra, sottile e con un bordo scuro per staccarla dalla figura.
-            const QPointF a = o + QPointF(0.25 * s, 0.75 * s), b = o + QPointF(0.75 * s, 0.25 * s);
-            p.setPen(QPen(QColor(0, 0, 0, 190), s * 0.10, Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(a, b);
-            p.setPen(QPen(QColor(255, 110, 90), s * 0.055, Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(a, b);
-        }
+        if (!on) paintOffBar(p, r);
         p.restore();
+    }
+
+    // Il tastino dell'inerzia: la camera (una pallina) che va avanti da sola;
+    // sbarrato quando, lasciato l'acceleratore, si arresta.
+    static void paintInertiaGlyph(QPainter &p, const QRectF &r, bool on)
+    {
+        const qreal s = r.width();
+        const QPointF o = r.topLeft();
+        const QColor ink = on ? QColor(Qt::white) : QColor(255, 255, 255, 150);
+        p.save();
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawEllipse(o + QPointF(0.32 * s, 0.5 * s), 0.13 * s, 0.13 * s);
+        p.setPen(QPen(ink, std::max(2.0, s * 0.06), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        const QPointF tip = o + QPointF(0.8 * s, 0.5 * s);
+        p.drawLine(o + QPointF(0.54 * s, 0.5 * s), tip);
+        p.drawPolyline(QPolygonF({ tip + QPointF(-0.12 * s, -0.12 * s), tip, tip + QPointF(-0.12 * s, 0.12 * s) }));
+        if (!on) paintOffBar(p, r);
+        p.restore();
+    }
+
+    // La sbarra di un interruttore spento, sottile e con un bordo scuro per
+    // staccarla dalla figura.
+    static void paintOffBar(QPainter &p, const QRectF &r)
+    {
+        const qreal s = r.width();
+        const QPointF a = r.topLeft() + QPointF(0.25 * s, 0.75 * s), b = r.topLeft() + QPointF(0.75 * s, 0.25 * s);
+        p.setPen(QPen(QColor(0, 0, 0, 190), s * 0.10, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(a, b);
+        p.setPen(QPen(QColor(255, 110, 90), s * 0.055, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(a, b);
     }
 
     GLWidget *m_view;
@@ -162,8 +192,10 @@ void MainWindow::setupDrive()
     // I comandi arrivano alla guida finche' e' accesa, anche durante il REC: li'
     // il passo e' quello del recorder (advanceSceneBy), e si pilota lo stesso.
     ui->glWidget->setDriveControls(&m_drive->controls(), [this] { return driveRunning(); });
-    // Gli urti (tasto C) come li si e' lasciati l'ultima volta; li salva stopDrive.
+    // Gli urti (tasto C) e l'inerzia (tasto V) come li si e' lasciati l'ultima
+    // volta; li salva stopDrive.
     m_drive->controls().collisions = QSettings().value(QStringLiteral("drive/collisions"), true).toBool();
+    m_drive->controls().inertia = QSettings().value(QStringLiteral("drive/inertia"), true).toBool();
     connect(ui->glWidget, &GLWidget::driveExitRequested, this, [this] {
         if (driveRunning()) stopDrive(/*resumeEnvironmentMotion=*/true);   // Esc
     });
@@ -179,14 +211,16 @@ void MainWindow::setupDrive()
             "R / F: rise / sink; Z / X: toward W (4D: from outside it looks like a zoom). Shift: faster.\n"
             "+ / -: double or halve all the speeds (for large or small scenes).\n"
             "C: collisions on / off (on, the camera slides along the surfaces instead of passing through).\n"
+            "V: inertia on / off (off, the camera stops when you let go of the speed control).\n"
             "Mouse: drag as a stick to steer, right-drag to roll, wheel for speed.\n"
             "Touch: the left thumb rises, sinks and turns, the right thumb pitches and rolls; "
             "double tap to brake; on the right, + and \u2212 change the speed (it stays when you let go), "
-            "W+ and W\u2212 go toward W, the top button turns the collisions on and off.\n"
+            "W+ and W\u2212 go toward W, the two top buttons turn the inertia and the collisions on and off.\n"
             "Game controller: R2 / L2 change the speed (like the wheel; it stays when you let go); "
             "the left stick up / down rises and sinks, sideways it turns; the right stick pitches and rolls; "
             "\u2715 brakes, L1 / R1 go toward W, L3 (pressing the left stick) makes everything faster, "
-            "up / down on the D-pad double or halve the speeds, \u25A1 turns the collisions on and off, "
+            "up / down on the D-pad double or halve the speeds, left / right turn the inertia on and off, "
+            "\u25A1 turns the collisions on and off, "
             "\u25CB stops, \u25B3 turns DRIVE on and off.\n"
             "Esc or DRIVE again: stop; the camera motion that DRIVE had stopped (rotations or path) starts again, "
             "and the flight is dropped. The master STOP stops DRIVE too, keeping the flight; START never restarts it.\n"
@@ -264,6 +298,8 @@ bool MainWindow::handleDrivePadButton(GamepadButton button)
     switch (button) {
     case GamepadButton::Circle: stopDrive(/*resumeEnvironmentMotion=*/true); break;
     case GamepadButton::Square: m_drive->controls().toggleCollisions(); break;   // come il tasto C
+    case GamepadButton::Left:
+    case GamepadButton::Right:  m_drive->controls().toggleInertia(); break;      // come il tasto V
     case GamepadButton::Up:     m_drive->controls().scaleSpeeds(true); break;
     case GamepadButton::Down:   m_drive->controls().scaleSpeeds(false); break;
     default: break;
@@ -276,6 +312,7 @@ void MainWindow::stopDrive(bool resumeEnvironmentMotion)
     if (!driveRunning()) return;
     m_drive->stop();
     QSettings().setValue(QStringLiteral("drive/collisions"), m_drive->controls().collisions);
+    QSettings().setValue(QStringLiteral("drive/inertia"), m_drive->controls().inertia);
     // Di nuovo fuori, nella vista da cui si era partiti (in volo nelle scene
     // curve la proiezione non cambia: driveLocksProjection).
     GLWidget *gl = ui->glWidget;
@@ -367,7 +404,7 @@ void MainWindow::refreshDriveHud()
         gl->setDriveTouchButtons(0);
         return;
     }
-    // I comandi a tocco: tastini degli urti, su e giu', e W dove si va verso W.
+    // I comandi a tocco: tastini degli urti, dell'inerzia, + e -, e W dove si va verso W.
     const bool touch = driveTouchUi();
     gl->setDriveTouchButtons(!touch ? 0 : driveMovesW() ? CameraDrive::TouchButtonCount : CameraDrive::TouchWPlus);
     if (touch) {
@@ -402,24 +439,26 @@ void MainWindow::refreshDriveHud()
     const bool canCollide = gl->driveCollisionsAvailable();
     if (!canCollide) status += QStringLiteral("   collisions unavailable on this device");
     else if (!m_drive->controls().collisions) status += QStringLiteral("   collisions off");
+    if (!m_drive->controls().inertia) status += QStringLiteral("   inertia off");
     if (m_drive->replaying()) status += QStringLiteral("   REPLAY: touch a control to take over");
     QString keys;
     if (m_gamepad && m_gamepad->isConnected()) {
         // Il pad: assi e pulsanti (handleDrivePadButton, DriveControls::setPad).
         keys = QStringLiteral("R2 / L2: speed   Left stick: rise / sink and turn   Right stick: pitch and roll   "
-                              "\u2715 brake   L3 faster   \u2191 \u2193 scale");
+                              "\u2715 brake   L3 faster   \u2191 \u2193 scale   \u2190 \u2192 inertia");
         if (canCollide) keys += QStringLiteral("   \u25A1 collisions");
         keys += QStringLiteral("   \u25CB stop");
         if (driveMovesW()) keys += QStringLiteral("   L1 / R1 toward W");
     } else if (touch) {
         keys = QStringLiteral("Left thumb: rise / sink and turn   Right thumb: pitch and roll   Double tap: brake");
-        if (canCollide) keys += QStringLiteral("   Top button: collisions");
+        keys += canCollide ? QStringLiteral("   Top buttons: inertia, collisions")
+                           : QStringLiteral("   Top left button: inertia");
         keys += QStringLiteral("   + \u2212 speed");
         if (driveMovesW()) keys += QStringLiteral("   W+ W\u2212 toward W");
     } else {
         keys = QStringLiteral("W/S speed  A/D turn  Up/Down pitch  Q/E roll  R/F up/down");
         if (driveMovesW()) keys += QStringLiteral("  Z/X toward W");
-        keys += QStringLiteral("  Space brake  Shift faster  +/- scale");
+        keys += QStringLiteral("  Space brake  Shift faster  +/- scale  V inertia");
         if (canCollide) keys += QStringLiteral("  C collisions");
         keys += QStringLiteral("  Esc stop");
     }

@@ -34,8 +34,8 @@ float stickAxis(qreal pixels, float radius = CameraDrive::kStickRadius)
     return std::clamp(v, -1.0f, 1.0f);
 }
 
-// Il comando tenuto da un tastino a tocco (nessuno per quello degli urti, che
-// non si tiene: lo scatta il tocco, handleDriveTouch).
+// Il comando tenuto da un tastino a tocco (nessuno per quelli degli urti e
+// dell'inerzia, che non si tengono: li scatta il tocco, handleDriveTouch).
 bool *touchButtonControl(DriveControls *c, int button)
 {
     switch (button) {
@@ -486,6 +486,10 @@ bool InputHandler::handleKey(QKeyEvent* event, bool pressed)
     case Qt::Key_C:
         if (pressed && !event->isAutoRepeat()) c->toggleCollisions();
         return true;
+    // V: l'inerzia (DriveControls::inertia).
+    case Qt::Key_V:
+        if (pressed && !event->isAutoRepeat()) c->toggleInertia();
+        return true;
     // + e -: tutte le velocita' per due o a meta' (anche = per il + senza
     // Maiuscole delle tastiere americane, e il tastierino).
     case Qt::Key_Plus:
@@ -538,6 +542,7 @@ void InputHandler::handleDriveTouch(QTouchEvent* event, DriveControls* c)
                 t.role = kDriveButton + button;
                 if (bool* held = touchButtonControl(c, button)) *held = true;
                 if (button == CameraDrive::TouchCollisions) c->toggleCollisions();
+                if (button == CameraDrive::TouchInertia) c->toggleInertia();
             } else if (!taken && pos.x() < view.width() / 2.0) {
                 t.role = kDriveLeft;
                 c->touchLeft = true;

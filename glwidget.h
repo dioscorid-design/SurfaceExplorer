@@ -1585,7 +1585,7 @@ public:
     QVector3D slideDriveCameraCurved(const Space4::Matrix &camera, const QVector3D &step, bool *contact = nullptr);
     float driveSurfaceDistanceCurved();
     // I TASTINI A TOCCO della guida sulla vista (CameraDrive::touchButtonRect):
-    // quanti ce ne sono (0 = nessuno, 2 su e giu', 4 anche W). Li disegna
+    // quanti ce ne sono (0 = nessuno, 4 urti, inerzia, + e -, 6 anche W). Li disegna
     // MainWindow; il tocco li trova qui (InputHandler), perche' su iOS un widget
     // figlio della vista il tocco non lo riceve.
     void setDriveTouchButtons(int count) { m_driveTouchButtons = count; }

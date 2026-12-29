@@ -8,6 +8,7 @@
 #include <QSpinBox>
 #include <QDialogButtonBox>
 #include "mainwindow_p.h"
+#include "cameradrive.h"
 #include "ui_mainwindow.h"
 #include "camerapaths.h"
 #include "glwidget.h"
@@ -2109,6 +2110,16 @@ void ScenarioTest::run()
     Ui::MainWindow *ui = m_mw->ui;
     auto click = [this](QAbstractButton *b) { b->click(); wait(200); };
 
+    // L'inerzia della guida e' una preferenza dell'utente (drive/inertia,
+    // riscritta a ogni stopDrive): gli scenari partono da accesa, e all'uscita
+    // si rimette la sua.
+    const QVariant userInertia = QSettings().value(QStringLiteral("drive/inertia"));
+    auto restoreInertia = qScopeGuard([userInertia] {
+        if (userInertia.isValid()) QSettings().setValue(QStringLiteral("drive/inertia"), userInertia);
+        else QSettings().remove(QStringLiteral("drive/inertia"));
+    });
+    if (m_mw->m_drive) m_mw->m_drive->controls().inertia = true;
+
     // Una sola sezione, per provare in fretta la parte su cui si lavora.
     if (m_only == QLatin1String("script-dock")) {
         runScriptDockScenarios();
@@ -2422,6 +2433,11 @@ void ScenarioTest::run()
     }
     if (m_only == QLatin1String("drive")) {
         runDriveScenarios();
+        finish();
+        return;
+    }
+    if (m_only == QLatin1String("drive-inertia")) {
+        runDriveInertiaScenarios();
         finish();
         return;
     }

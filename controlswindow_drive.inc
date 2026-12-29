@@ -100,6 +100,30 @@ void touchCollideButton(QPainter &p)
     p.restore();
 }
 
+// Il tastino dell'inerzia, accanto a quello degli urti: la camera che va avanti da sola.
+void touchInertiaButton(QPainter &p)
+{
+    p.save();
+    p.setPen(strokePen(kDim, 1.8));
+    p.setBrush(QColor(40, 40, 46));
+    p.drawRoundedRect(QRectF(3, 6, 58, 52), 6, 6);
+    p.setPen(strokePen(kDim, 1.2));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(50, 22), 7.0, 7.0);
+    p.drawEllipse(QPointF(50, 44), 7.0, 7.0);
+    p.setPen(strokePen(QColor(30, 30, 30), 1.2));
+    p.setBrush(kHot);
+    p.drawEllipse(QPointF(28, 22), 12.0, 12.0);
+    p.setPen(strokePen(QColor(30, 30, 30), 2.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawLine(QPointF(28.5, 22), QPointF(36, 22));
+    p.drawPolyline(QPolygonF({ QPointF(33, 19), QPointF(36, 22), QPointF(33, 25) }));
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(30, 30, 30));
+    p.drawEllipse(QPointF(22.5, 22), 3.2, 3.2);
+    p.restore();
+}
+
 // Uno stick del pad con le frecce del gesto, in verticale o di lato.
 void padStick(QPainter &p, const QString &letter, bool vertical)
 {
@@ -191,6 +215,13 @@ const std::map<QString, Painter> &drivePictograms()
               vehicle(p, QPointF(22, 42), 1.4, 35);
               arrow(p, QPointF(42, 46), QPointF(42, 10));
           } },
+        { QStringLiteral("drive-inertia"), [](QPainter &p) {
+              // L'inerzia: il veicolo che prosegue da solo.
+              vehicle(p, QPointF(18, 32), 1.4, 0);
+              p.setPen(strokePen(kAccent, 2.6, Qt::DashLine));
+              p.drawLine(QPointF(32, 32), QPointF(50, 32));
+              arrow(p, QPointF(50, 32), QPointF(61, 32));
+          } },
         { QStringLiteral("drive-stop"), [](QPainter &p) {
               vehicle(p, QPointF(22, 32), 1.5, 0);
               p.setPen(Qt::NoPen);
@@ -219,6 +250,7 @@ const std::map<QString, Painter> &drivePictograms()
         { QStringLiteral("key-shift"), [](QPainter &p) { wideKey(p, QStringLiteral("shift")); } },
         { QStringLiteral("key-esc"), [](QPainter &p) { wideKey(p, QStringLiteral("esc")); } },
         { QStringLiteral("key-c"), [](QPainter &p) { keycap(p, QRectF(19, 18, 26, 28), QStringLiteral("C")); } },
+        { QStringLiteral("key-v"), [](QPainter &p) { keycap(p, QRectF(19, 18, 26, 28), QStringLiteral("V")); } },
         { QStringLiteral("mouse-left-v"), [](QPainter &p) {
               mouse(p, QRectF(14, 12, 26, 40), MouseHot::Left);
               arrow(p, QPointF(52, 8), QPointF(52, 56), kAccent, true);
@@ -230,6 +262,7 @@ const std::map<QString, Painter> &drivePictograms()
         { QStringLiteral("touch-speed"), [](QPainter &p) { touchButtons(p, QStringLiteral("+"), QStringLiteral("−")); } },
         { QStringLiteral("touch-w"), [](QPainter &p) { touchButtons(p, QStringLiteral("W+"), QStringLiteral("W−")); } },
         { QStringLiteral("touch-collide"), [](QPainter &p) { touchCollideButton(p); } },
+        { QStringLiteral("touch-inertia"), [](QPainter &p) { touchInertiaButton(p); } },
         { QStringLiteral("double-tap"), [](QPainter &p) {
               touch(p, QPointF(26, 34));
               QColor ring = kHot;

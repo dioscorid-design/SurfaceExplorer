@@ -84,7 +84,8 @@ struct DriveControls {
     // cloche; l'origine serve a disegnarli. Un doppio tocco frena (brakeTap,
     // consumato al passo). I tastini sulla vista (CameraDrive::touchButtonRect)
     // tengono throttleUp/throttleDown (+ e -, come W e S) e wPlus/wMinus;
-    // quello in cima accende e spegne gli urti (toggleCollisions).
+    // i due in cima accendono e spengono gli urti e l'inerzia (toggleCollisions,
+    // toggleInertia).
     bool touchLeft = false, touchRight = false;
     float touchLeftX = 0.0f, touchLeftY = 0.0f, touchRightX = 0.0f, touchRightY = 0.0f;
     QPointF touchLeftOrigin, touchRightOrigin;
@@ -137,16 +138,32 @@ struct DriveControls {
     // Accesi o spenti: il tasto C, il quadrato del pad (scelta dell'utente,
     // 2026-11-27), il tastino in cima alla colonna a tocco.
     void toggleCollisions() { collisions = !collisions; }
+    // L'INERZIA (scelta dell'utente, 2026-12-29): accesa, lasciato
+    // l'acceleratore il veicolo tiene la crociera; spenta, si arresta, in fretta
+    // come col freno. Vale per ogni acceleratore: W e S, i tastini + e -, i
+    // grilletti; la rotella, che non si lascia, dopo una pausa fra uno scatto e
+    // l'altro (kWheelHold, cameradrive.cpp). Come gli urti non e' un tasto
+    // tenuto, vale anche nei passi senza comandi, e MainWindow la ricorda.
+    bool inertia = true;
+    // Il tasto V, la croce a sinistra e a destra del pad, il tastino accanto a
+    // quello degli urti.
+    void toggleInertia() { inertia = !inertia; }
+    // Un acceleratore in uso in questo passo (la rotella: uno scatto).
+    bool throttling() const
+    {
+        return throttleUp || throttleDown || wheelSteps != 0.0f || (pad && padThrottle != 0.0f);
+    }
 
     // Qualche comando in uso: dentro la traccia, il pilota prende il posto del volo registrato.
     bool any() const;
     void releaseAll()
     {
         const float scale = speedScale;
-        const bool collide = collisions;
+        const bool collide = collisions, keepSpeed = inertia;
         *this = DriveControls();
         speedScale = scale;
         collisions = collide;
+        inertia = keepSpeed;
     }
 };
 
@@ -178,12 +195,16 @@ public:
     static constexpr float kMarcherNear = 0.01f;
     // GLI STICK E I TASTINI A TOCCO: il raggio di uno stick (punti, piu' corto
     // della cloche: e' il pollice) e i tastini in colonna sul bordo destro,
-    // centrati in altezza: in cima gli urti (un interruttore, non si tiene),
-    // poi la velocita' + e -, e nel 4D W+ e W- (tenuti). Le stesse misure per chi li
+    // centrati in altezza: in cima gli urti e, alla loro sinistra (la colonna non
+    // si allunga: in un iPhone in orizzontale e' gia' piena), l'inerzia (due
+    // interruttori, non si tengono), poi la velocita' + e -, e nel 4D W+ e W-
+    // (tenuti). Le stesse misure per chi li
     // disegna (MainWindow) e per chi li tocca (InputHandler). Se ne mostrano i
     // primi `count` (MainWindow::refreshDriveHud): senza W, fino a TouchWPlus.
     static constexpr float kTouchStickRadius = 70.0f;
-    enum TouchButton { TouchCollisions, TouchSpeedUp, TouchSpeedDown, TouchWPlus, TouchWMinus, TouchButtonCount };
+    enum TouchButton {
+        TouchCollisions, TouchInertia, TouchSpeedUp, TouchSpeedDown, TouchWPlus, TouchWMinus, TouchButtonCount
+    };
     static QRectF touchButtonRect(int button, const QSizeF &view);
     // Il tastino sotto il punto, fra i primi `count`; -1 se nessuno.
     static int touchButtonAt(const QPointF &pos, const QSizeF &view, int count);
@@ -336,6 +357,9 @@ private:
     // La scala delle velocita' dell'ultimo passo coi comandi: cambiandola la
     // crociera cambia con lei.
     float m_appliedScale = 1.0f;
+    // Quanto manca (s) perche' la rotella ferma valga come acceleratore
+    // lasciato (DriveControls::inertia).
+    float m_wheelHeld = 0.0f;
     // Il volo letto da un file, e se il pilota l'ha cambiato da allora (un
     // comando, un taglio): non cambiato, toJson lo rida' com'era.
     QJsonObject m_loadedFlight;

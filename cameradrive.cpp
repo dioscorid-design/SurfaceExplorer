@@ -23,6 +23,7 @@ namespace {
 constexpr float kMaxCruise = 1.2f;      // la crociera piu' alta, avanti o indietro
 constexpr float kThrottleRate = 0.4f;   // quanto cambia la crociera tenendo W o S, al secondo
 constexpr float kWheelStep = 0.05f;     // uno scatto di rotella
+constexpr float kWheelHold = 0.25f;     // senza inerzia, la rotella ferma da tanto e' un acceleratore lasciato
 constexpr float kBoost = 3.0f;          // Maiuscole: velocita' (non le virate) per tre
 constexpr float kSpeedTau = 0.6f;
 constexpr float kBrakeTau = 0.2f;       // Spazio: si ferma in fretta
@@ -124,11 +125,15 @@ QRectF CameraDrive::touchButtonRect(int button, const QSizeF &view)
     // Sempre tutti i posti: i tastini di W, quando ci sono, non spostano gli
     // altri. In una vista bassa (un iPhone in orizzontale) si rimpiccioliscono
     // per starci, fino a kMinSize.
-    const qreal fit = (view.height() - 2.0 * kMargin - (TouchButtonCount - 1) * kGap) / TouchButtonCount;
+    // L'inerzia sta nella riga degli urti, alla loro sinistra: un posto in meno.
+    constexpr int kRows = TouchButtonCount - 1;
+    const int row = button > TouchCollisions ? button - 1 : button;
+    const qreal fit = (view.height() - 2.0 * kMargin - (kRows - 1) * kGap) / kRows;
     const qreal size = std::clamp(fit, kMinSize, kMaxSize);
-    const qreal column = TouchButtonCount * size + (TouchButtonCount - 1) * kGap;
+    const qreal column = kRows * size + (kRows - 1) * kGap;
     const qreal top = std::max(kMargin, (view.height() - column) / 2.0);
-    return QRectF(view.width() - kMargin - size, top + button * (size + kGap), size, size);
+    const qreal left = view.width() - kMargin - size - (button == TouchInertia ? size + kGap : 0.0);
+    return QRectF(left, top + row * (size + kGap), size, size);
 }
 
 int CameraDrive::touchButtonAt(const QPointF &pos, const QSizeF &view, int count)
@@ -191,6 +196,7 @@ void CameraDrive::start()
     // Dentro il volo: lo si rifa' da T (applyAt qui sotto).
     m_owns = true;
     m_controls.releaseAll();
+    m_wheelHeld = 0.0f;
     m_droveSinceStart = false;
     m_view->setDriveCamera(true);
     m_view->resetDriveCarry();   // nessuna posa di prima: le superfici veloci (driveCarry)
@@ -360,8 +366,13 @@ void CameraDrive::appendStep(const DriveControls &c)
     const float throttle = axis(c.throttleUp, c.throttleDown) + (c.pad ? c.padThrottle : 0.0f);
     s.cruise = std::clamp(s.cruise + (c.wheelSteps * kWheelStep + throttle * kThrottleRate * h) * scale,
                           -kMaxCruise * scale, kMaxCruise * scale);
-    if (brake || c.brakeTap) s.cruise = 0.0f;
-    s.speed = approach(s.speed, s.cruise * boost, brake ? kBrakeTau : kSpeedTau, h);
+    // SENZA INERZIA (DriveControls::inertia) l'acceleratore lasciato arresta il
+    // veicolo; nei passi senza comandi (il cursore) nessuno lo tiene.
+    const bool piloted = &c == &m_controls;
+    if (piloted) m_wheelHeld = c.wheelSteps != 0.0f ? kWheelHold : std::max(0.0f, m_wheelHeld - h);
+    const bool released = !m_controls.inertia && !c.throttling() && !(piloted && m_wheelHeld > 0.0f);
+    if (brake || c.brakeTap || released) s.cruise = 0.0f;
+    s.speed = approach(s.speed, s.cruise * boost, brake || released ? kBrakeTau : kSpeedTau, h);
     // La cloche: il mouse verso l'alto (y negativo a schermo) alza il muso,
     // verso destra vira a destra (rotazione negativa attorno all'alto).
     // Gli stick a tocco con gli stessi versi: il sinistro vira, il destro
