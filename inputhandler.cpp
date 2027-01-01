@@ -207,8 +207,12 @@ bool InputHandler::dragView(bool left, bool right, float dx, float dy, bool towa
     if (right && m_glWidget->sceneDragActive())
         return (dx != 0 || dy != 0) && m_glWidget->dragSceneOnScreen(dx, dy);
     // Mentre un path anima la telecamera (MOUSE: SCENE) la rotazione manuale
-    // 3D/4D e' bloccata (la vista 2D sopra resta invece libera).
-    if (m_glWidget->isPathAnimating() || !left) return false;
+    // 3D/4D della superficie sola e dell'ambiente e' bloccata: girano cio' che
+    // la camera inquadra (la vista 2D sopra resta invece libera). L'OGGETTO
+    // SELEZIONATO di una scena gira anche allora: la camera si muove rispetto
+    // allo sfondo, lui su se stesso (richiesta dell'utente, 2027-01-01). Alle
+    // condizioni del destro: non un oggetto fisso, non durante il REC.
+    if (!left || (m_glWidget->isPathAnimating() && !m_glWidget->objectDragActive())) return false;
     // TASTO SINISTRO: Precession + Nutation
     const float sensitivity = 0.3f;
     if (m_glWidget->dragOrbitsCurvedCamera()) {

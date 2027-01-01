@@ -1451,7 +1451,7 @@ void MainWindow::updateViewButtonsEnabled()
     // click dei dock 3D/4D sono disabilitati. Chiamato ovunque si avvii/fermi un
     // path (in coppia con setPathAnimating), quindi resta sempre sincronizzato.
     // I comandi mouse 3D (rotazione/zoom) sono bloccati a parte in InputHandler
-    // via GLWidget::isPathAnimating().
+    // via GLWidget::isPathAnimating(), salvo sull'oggetto selezionato di una scena.
     setNavControlsEnabled(!(path4D || path3D || driveRunning()));
     // Il RESET della traiettoria modellata col mouse, nella riga del Departure.
     refreshPathReshapeButtons();

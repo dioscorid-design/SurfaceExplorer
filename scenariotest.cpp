@@ -24041,6 +24041,98 @@ void ScenarioTest::runObjectDragScenarios()
         wait(200);
     }
 
+    // --------------------------------- IL SINISTRO A PATH DELLA CAMERA IN CORSA
+    // (segnalazione dell'utente, 2027-01-01). La camera guarda dall'alto e di
+    // lato: gli assi dello schermo non sono quelli del mondo. Il punto
+    // dell'oggetto rivolto alla camera deve andare dove va il puntatore.
+    for (const MainWindow::SceneSpace space : { MainWindow::SceneSpace::Space3D, MainWindow::SceneSpace::SpaceH3,
+                                                MainWindow::SceneSpace::SpaceS3 }) {
+        const QString name = space == MainWindow::SceneSpace::Space3D ? QStringLiteral("3D")
+                           : space == MainWindow::SceneSpace::SpaceH3 ? QStringLiteral("H3") : QStringLiteral("S3");
+        m_discardOnPrompt = true;
+        m_mw->onNewSceneClicked();
+        wait(300);
+        m_mw->startScene(space);
+        wait(300);
+        m_mw->addShapeToScene(shapePath(kSphere));
+        wait(500);
+        m_discardOnPrompt = false;
+        if (gl->objectCount() != 2) {
+            check(false, name + QStringLiteral(": la sfera non entra nella scena"));
+            continue;
+        }
+        m_mw->selectSceneObject(0);
+        gl->setProjectionMode(1);
+        m_mw->setPathViewModes(ModeTangential, ModeCentered);
+        ui->lineX_P3D->setText(QStringLiteral("2+0*t"));
+        ui->lineY_P3D->setText(QStringLiteral("2.5+0*t"));
+        ui->lineZ_P3D->setText(QStringLiteral("1+0.01*t"));   // in corsa, ma quasi ferma: si misura il gesto
+        wait(100);
+        m_mw->onDeparture3DClicked();
+        wait(400);
+
+        // Con l'ambiente il sinistro resta del path.
+        const QQuaternion env0 = gl->orientation().rotation;
+        const GLWidget::SceneRotation scene0 = gl->sceneRotation();
+        drag(Qt::LeftButton, QPoint(gl->width() / 2, gl->height() / 2), QPoint(24, 0));
+        check(gl->isPathAnimating() && gl->orientation().rotation == env0
+                  && gl->sceneRotation().rotation == scene0.rotation,
+              name + QStringLiteral(": a path in corsa, con l'ambiente selezionato, il sinistro non gira la scena"));
+
+        m_mw->selectSceneObject(1);
+        gl->setObjectScale(0.4f);
+        gl->setObjectPosition(QVector3D(0.5f, 0.3f, -0.4f));
+        // La scena gia' girata: la rotazione propria sta dentro la sua.
+        GLWidget::SceneRotation turned = scene0;
+        turned.rotation = QQuaternion::fromAxisAndAngle(0.3f, 0.2f, 1.0f, 70.0f);
+        gl->setSceneRotation(turned);
+        wait(200);
+        const bool curved = gl->curvedSpace();
+        // Il punto del corpo verso la camera, nelle coordinate dell'oggetto, e dove si vede.
+        const auto facing = [&]() -> QVector3D {
+            if (!curved) return (gl->objectPlacement(1).inverted() * gl->m_view.inverted()).map(QVector3D()).normalized() * 0.3f;
+            const Curved::Space s = gl->curvedGeometry();
+            const H3::Vec3 v = s.logAtOrigin(s.inverse(gl->curvedObjectPlacement(1))
+                                             * (gl->curvedCamera() * Curved::Space::origin()));
+            return QVector3D(float(v.x), float(v.y), float(v.z)).normalized() * 0.1f;
+        };
+        const auto seenFromCentre = [&](const QVector3D &b) {
+            QPointF p, c = screenOf(1);
+            if (!curved) {
+                const QVector3D v = gl->m_view.map(gl->objectPlacement(1).map(b));
+                gl->viewPointOnScreen({ double(v.x()), double(v.y()), double(v.z()), 1.0 }, &p);
+            } else {
+                const Curved::Space s = gl->curvedGeometry();
+                gl->viewPointOnScreen(s.inverse(gl->curvedViewer(gl->curvedCamera())) * gl->curvedObjectPlacement(1)
+                                          * (s.translation({ b.x(), b.y(), b.z() }) * Curved::Space::origin()), &p);
+            }
+            return p - c;
+        };
+        for (const QPoint &delta : { QPoint(36, 0), QPoint(0, 36) }) {
+            const QVector3D b = facing();
+            const QPointF a0 = seenFromCentre(b);
+            const QVector3D pos = gl->objectPosition();
+            drag(Qt::LeftButton, screenOf(1).toPoint(), delta);
+            const QPointF moved = seenFromCentre(b) - a0;
+            const double along = (moved.x() * delta.x() + moved.y() * delta.y()) / 36.0;
+            const double across = std::abs(moved.x() * delta.y() - moved.y() * delta.x()) / 36.0;
+            check(gl->isPathAnimating() && gl->objectPosition() == pos && along > 2.0 && across < 0.15 * along,
+                  name + QStringLiteral(": a path in corsa il sinistro %1 gira l'oggetto selezionato: il lato verso la "
+                                        "camera va col puntatore (%2 px, di traverso %3)")
+                             .arg(delta.x() ? QStringLiteral("a destra") : QStringLiteral("in giu'"))
+                             .arg(along, 0, 'f', 2).arg(across, 0, 'f', 2));
+        }
+        // Durante il REC niente gesto, come col destro.
+        const QQuaternion own = gl->orientation().rotation;
+        gl->m_isRecording = true;
+        drag(Qt::LeftButton, screenOf(1).toPoint(), QPoint(24, 0));
+        gl->m_isRecording = false;
+        check(gl->orientation().rotation == own, name + QStringLiteral(": durante il REC il sinistro non lo gira"));
+        gl->setSceneRotation(scene0);
+        if (m_mw->isAnythingMoving()) m_mw->performMasterStop();
+        wait(200);
+    }
+
     // ---------------------------------------------------------------- 4D
     if (!buildScene(true, { kClifford })) return;
     m_mw->selectSceneObject(1);

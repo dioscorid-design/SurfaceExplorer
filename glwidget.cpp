@@ -6264,6 +6264,33 @@ QMatrix4x4 GLWidget::curvedCameraRotation() const
     return curvedRotationPart(curvedGeometry(), curvedCamera());
 }
 
+QMatrix4x4 GLWidget::screenAxesFor(SurfaceObject &o)
+{
+    // L'ambiente: gli assi del mondo, nelle scene curve quelli della camera
+    // trasportati nel centro. Cosi' anche la carta ortogonale di S3, dove una
+    // palla e' specchiata.
+    if (isEnvironment(o) || sphericalChartView())
+        return curvedSpace() ? curvedCameraRotation() : QMatrix4x4();
+    // Un oggetto: dove lo si vede. Un path porta la camera da ogni lato, e la
+    // rotazione propria sta dentro quella della scena e dei riferimenti
+    // (placementRotation): con gli assi del mondo girerebbe storto.
+    QMatrix4x4 axes;
+    if (!curvedSpace()) {
+        const QQuaternion q = placementRotation(o).conjugated();
+        for (int c = 0; c < 3; ++c)
+            axes.setColumn(c, QVector4D(q.rotatedVector(m_view.row(c).toVector3D()), 0.0f));
+        return axes;
+    }
+    // Nelle scene curve l'orientamento che si vede e' quello portato fino alla
+    // camera lungo la geodetica che la unisce all'oggetto (non dal centro della
+    // scena): la parte di rotazione della posa nella vista, e qui la trasposta.
+    const Curved::Space space = curvedGeometry();
+    const QVector3D c = effectivePosition(o) * float(curvedK());
+    const Space4::Matrix pose = space.inverse(curvedViewer(curvedCamera())) * curvedPlacementPrefix(o)
+                                * space.translation({ c.x(), c.y(), c.z() });
+    return curvedRotationPart(space, pose).transposed();
+}
+
 float GLWidget::curvedOrthoHalfHeight() const
 {
     // Come in euclideo, cio' che la prospettiva vede alla distanza D del centro:

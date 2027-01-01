@@ -2167,17 +2167,17 @@ public:
     // sceneRotation) e sono il moto della camera come in 1.x: esclusive coi
     // path ma selezionabili, GO ferma il path e Departure ferma il GO
     // (utente, 2026-10-24; dal 10-21 al 10-23 non ruotava mai, poi solo a
-    // path fermo). Durante un path il trascinamento e gli scatti 4D restano
-    // spenti come con una superficie sola (InputHandler, setNavControlsEnabled).
-    // In H3 gli assi dello schermo sono quelli della camera trasportati nel
-    // centro della scena: dopo un giro attorno al centro non sono piu' quelli
-    // del mondo, e il trascinamento girerebbe l'oggetto su assi che non si vedono.
+    // path fermo). Durante un path il trascinamento dell'ambiente e gli scatti
+    // 4D restano spenti come con una superficie sola (InputHandler,
+    // setNavControlsEnabled); quello di un oggetto selezionato no.
+    // Gli assi del trascinamento sono quelli dello SCHERMO: vedi
+    // screenAxesFor.
     // IL BERSAGLIO DEI GESTI: il selezionato, o l'ambiente se il selezionato e'
     // un oggetto fisso (trascinarlo gira il mondo, non lui).
     SurfaceObject &gestureTarget() { return m_obj->fixed ? *m_objects.front() : *m_obj; }
     void addObjectRotation(float dPrecession, float dNutation, float dSpin) {
-        addObjectRotation(gestureTarget(), dPrecession, dNutation, dSpin,
-                          curvedSpace() ? curvedCameraRotation() : QMatrix4x4());
+        SurfaceObject &o = gestureTarget();
+        addObjectRotation(o, dPrecession, dNutation, dSpin, screenAxesFor(o));
     }
     // `screenAxes`: le colonne sono gli assi x, y, z dello schermo nel mondo
     // (identita' = quelli del mondo, la scena euclidea e il timer delle rotazioni).
@@ -3230,6 +3230,9 @@ private:
     // L'orientamento della camera trasportato nell'origine (la matrice che
     // resta togliendo la traslazione).
     QMatrix4x4 curvedCameraRotation() const;
+    // GLI ASSI DELLO SCHERMO (colonne x, y, z) nel riferimento in cui sta la
+    // rotazione propria di o: quelli su cui il trascinamento la gira.
+    QMatrix4x4 screenAxesFor(SurfaceObject &o);
     // IL MONDO GIRATO DALL'AMBIENTE: le rotazioni dell'ambiente (GO)
     // girano tutta la scena attorno al centro (m_sceneRotation): in H3 anche il
     // reticolo e il cielo, che e' il bordo del mondo. Per loro la camera e' quella
