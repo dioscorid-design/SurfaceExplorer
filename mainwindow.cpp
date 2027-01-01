@@ -1055,14 +1055,13 @@ void MainWindow::setupDockLayout()
     if (ui->dock3D) UiStyleManager::addScrollToDock(ui->dock3D, m_dockTabs);
     if (ui->dock4D) UiStyleManager::addScrollToDock(ui->dock4D, m_dockTabs);
     if (ui->dockScripts) UiStyleManager::addScrollToDock(ui->dockScripts, m_dockTabs);
-#if defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
-    // Objects su mobile: elenco, campi, riferimenti, T e reticolo vanno oltre
-    // l'altezza del telefono (prima anche i campi uno per riga coi tasti
-    // freccia, setupObjectsDock). Il suo contenuto non ha il
+    // Objects: elenco, campi, riferimenti e reticolo vanno oltre l'altezza del
+    // telefono, e anche di una finestra desktop bassa: senza scorrimento, su
+    // desktop, il dock finiva sopra la barra di stato, in S3 (Fog, Cells) di
+    // piu' (segnalato dall'utente, 2027-01-01). Il suo contenuto non ha il
     // minimo di 400 degli altri (non passa da setupDockScroll): segue la vista,
     // quindi niente margine per la barra.
     UiStyleManager::addScrollToDock(m_dockObjects, true);
-#endif
 
     // --- BLOCCO SPOSTAMENTO DOCK ---
     auto lockDock = [](QDockWidget* dock) {

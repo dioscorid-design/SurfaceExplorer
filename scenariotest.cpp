@@ -2386,6 +2386,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("objects-dock-height")) {
+        runObjectsDockHeightScenarios();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("disabled-look")) {
         runDisabledLookScenarios();
         finish();
@@ -4407,6 +4412,7 @@ void ScenarioTest::run()
     runHyperLatticeScenarios();
     runSceneSwitchScenarios();
     runStatusBarScenarios();
+    runObjectsDockHeightScenarios();
     runDisabledLookScenarios();
     runScenePathScenarios();
     runSceneSeekScenarios();
@@ -13432,6 +13438,64 @@ void ScenarioTest::runStatusBarScenarios()
     m_mw->ui->statusbar->grab().save(m_outDir + QStringLiteral("/statusbar-narrow.png"));
 }
 
+// IL DOCK OBJECTS STA NELLA FINESTRA (segnalato dall'utente, 2027-01-01): in S3
+// le righe in piu' (Fog, Cells) lo allungavano fin sopra la barra di stato. In
+// ogni spazio, a finestra bassa: la finestra non cresce, il dock finisce sopra
+// la barra, e l'ultima riga (i tasti Add, Duplicate, Remove) si raggiunge
+// scorrendo. Da guardare: objects-dock-*.png.
+void ScenarioTest::runObjectsDockHeightScenarios()
+{
+    m_lines.append(QString());
+    m_lines.append(QStringLiteral("== Dock Objects: resta nella finestra in ogni spazio =="));
+    const bool wasMaximized = m_mw->isMaximized(), wasFullScreen = m_mw->isFullScreen();
+    const QRect oldGeometry = m_mw->geometry();
+    if (const QScreen *screen = m_mw->screen())
+        m_lines.append(QStringLiteral("         finestra d'apertura %1 x %2, schermo %3 (%4 x %5 liberi), barra di stato %6")
+                           .arg(m_mw->width()).arg(m_mw->height()).arg(screen->name())
+                           .arg(screen->availableGeometry().width()).arg(screen->availableGeometry().height())
+                           .arg(m_mw->statusBarFullWidth()));
+    auto restore = qScopeGuard([&]() {
+        m_mw->m_dockObjects->close();
+        pressNew();
+        if (wasFullScreen) m_mw->showFullScreen();
+        else if (wasMaximized) m_mw->showMaximized();
+        else m_mw->setGeometry(oldGeometry);
+        wait(500);
+    });
+    using Space = MainWindow::SceneSpace;
+    const struct { const char *name; Space space; } spaces[] = {
+        { "R3", Space::Space3D }, { "4D", Space::Space4D }, { "H3", Space::SpaceH3 }, { "S3", Space::SpaceS3 },
+    };
+    for (const auto &sp : spaces) {
+        const QString name = QLatin1String(sp.name);
+        pressNew();
+        m_mw->m_dockObjects->close();
+        m_mw->showNormal();
+        wait(300);
+        m_mw->startScene(sp.space);
+        constexpr int kHeight = 640;
+        m_mw->resize(1280, kHeight);
+        wait(300);
+        m_mw->m_dockObjects->show();
+        wait(500);
+        const auto bottom = [](QWidget *w) { return w->mapToGlobal(QPoint(0, w->height())).y(); };
+        const int dockEnd = bottom(m_mw->m_dockObjects);
+        const int barTop = m_mw->ui->statusbar->mapToGlobal(QPoint(0, 0)).y();
+        check(m_mw->m_sceneSpace == sp.space && m_mw->height() == kHeight && dockEnd <= barTop,
+              QStringLiteral("%1: finestra alta %2 (chiesta %3), il dock finisce a %4, la barra di stato comincia a %5")
+                  .arg(name).arg(m_mw->height()).arg(kHeight).arg(dockEnd).arg(barTop));
+        m_mw->grab().save(m_outDir + QStringLiteral("/objects-dock-%1.png").arg(name));
+        auto *area = qobject_cast<QScrollArea *>(m_mw->m_dockObjects->widget());
+        if (area) area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+        wait(100);
+        check(bottom(m_mw->m_btnObjectAdd) <= dockEnd && bottom(m_mw->m_btnObjectAdd) <= barTop
+                  && (!area || area->horizontalScrollBar()->maximum() == 0),
+              QStringLiteral("%1: i tasti in fondo al dock si raggiungono (finiscono a %2), niente barra orizzontale")
+                  .arg(name).arg(bottom(m_mw->m_btnObjectAdd)));
+        m_mw->grab().save(m_outDir + QStringLiteral("/objects-dock-%1-end.png").arg(name));
+    }
+}
+
 // I CONTROLLI SPENTI SI VEDONO SPENTI (richiesta dell'utente, 2026-11-15): lo
 // stile globale dava a etichette e testi lo stesso bianco da accesi e da spenti,
 // e agli slider lo stesso cursore. Ogni tipo di controllo, fotografato spento e
@@ -18718,9 +18782,11 @@ void ScenarioTest::runScenePathScenarios()
     // cambiasse, e il solo totale non diceva quale riga sforava.
     {
         QWidget *content = m_mw->m_dockObjects->widget();
+        if (auto *area = qobject_cast<QScrollArea *>(content)) content = area->widget();
+        constexpr int kRoom = 400 - 14;   // accanto alla barra di scorrimento (uistylemanager.cpp)
         const int need = content->minimumSizeHint().width();
         QStringList rows;
-        if (need > 400 && content->layout()) {
+        if (need > kRoom && content->layout()) {
             QLayout *lay = content->layout();
             const QMargins m = lay->contentsMargins();
             rows << QStringLiteral("margini %1+%2").arg(m.left()).arg(m.right());
@@ -18743,9 +18809,9 @@ void ScenarioTest::runScenePathScenarios()
             }
         }
         check(m_mw->m_dockObjects->minimumWidth() == 400 && m_mw->m_dockObjects->maximumWidth() == 400
-                  && need <= 400,
-              QStringLiteral("dock Objects largo 400 come gli altri (contenuto: minimo %1%2)")
-                  .arg(need)
+                  && need <= kRoom,
+              QStringLiteral("dock Objects largo 400 come gli altri (contenuto: minimo %1 su %2%3)")
+                  .arg(need).arg(kRoom)
                   .arg(rows.isEmpty() ? QString() : QStringLiteral("; ") + rows.join(QStringLiteral("; "))));
     }
     // Le icone del foglio di stile (frecce degli spinbox, spunta delle

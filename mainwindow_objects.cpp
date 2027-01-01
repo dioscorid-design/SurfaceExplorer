@@ -1778,6 +1778,14 @@ void MainWindow::setupObjectsDock()
     m_dockObjects->setMaximumWidth(400);
     auto *w = new QWidget(m_dockObjects);
     auto *lay = new QVBoxLayout(w);
+#if !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
+    // A finestra bassa compare la barra di scorrimento (14px su desktop): il
+    // contenuto, 390px al minimo, deve stare nei 386 che restano, se no compare
+    // anche quella orizzontale.
+    QMargins margins = lay->contentsMargins();
+    margins.setRight(std::min(margins.right(), 4));
+    lay->setContentsMargins(margins);
+#endif
 
     auto *help = new QLabel(QStringLiteral("Press NEW, then Scene in the status bar, and choose R³, 4D, H³ or S³: "
                                            "the scene starts empty, with the camera, the background and the "
@@ -1789,7 +1797,18 @@ void MainWindow::setupObjectsDock()
     help->setWordWrap(true);
     lay->addWidget(help);
 
-    m_objectList = new QListWidget(w);
+    // Dentro la barra di scorrimento del dock (addScrollToDock) la lista conta
+    // per la sua altezza preferita, ~190px di suo: cinque righe, e la barra
+    // compare solo quando serve. Lo spazio che avanza lo prende comunque lei.
+    class ObjectList : public QListWidget {
+    public:
+        using QListWidget::QListWidget;
+        QSize sizeHint() const override
+        {
+            return QSize(QListWidget::sizeHint().width(), fontMetrics().lineSpacing() * 5 + 2 * frameWidth());
+        }
+    };
+    m_objectList = new ObjectList(w);
     lay->addWidget(m_objectList, 1);
 
     // I campi numerici: X Y Z in una riga e In Out nell'altra, anche su
@@ -2180,11 +2199,10 @@ void MainWindow::setupObjectsDock()
     btnRow->addWidget(m_btnObjectRemove);
     lay->addLayout(btnRow);
     if (m_dockTabs) {
-        // Dentro la barra di scorrimento (addScrollToDock su mobile) la lista
-        // prende la sua altezza preferita, ~190px, e i campi finivano sotto il
-        // bordo del telefono: bastano cinque righe, poi scorre lei. Su tablet e
-        // desktop resta libera e prende lo spazio che avanza (con un tetto
-        // anche li', l'avanzo finiva fra le righe: T isolata in mezzo al dock).
+        // Sul telefono la lista resta di cinque righe, poi scorre lei. Su
+        // tablet e desktop e' libera e prende lo spazio che avanza (con un
+        // tetto anche li', l'avanzo finiva fra le righe: T isolata in mezzo
+        // al dock).
         m_objectList->setMaximumHeight(m_objectList->fontMetrics().lineSpacing() * 5
                                        + 2 * m_objectList->frameWidth());
     }

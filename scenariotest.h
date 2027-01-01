@@ -377,6 +377,7 @@ private:
     void runSceneSwitchScenarios();
     void runSceneSwitchS3FarObjectScenario();   // un oggetto lontano in S3, poi 3D (in coda a scene-switch)
     void runStatusBarScenarios();
+    void runObjectsDockHeightScenarios();
     void runDisabledLookScenarios();
     void runScenePathScenarios();
     void runSceneSeekScenarios();
