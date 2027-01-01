@@ -115,7 +115,8 @@ unset(_pos)
 # CONFIGURE_DEPENDS la cartella si riguarda a ogni build, quindi anche un file
 # aggiunto o tolto senza toccare il .qrc rifa' il controllo. Le cartelle sono
 # quelle di update_resources.py (RESOURCE_GROUPS, "/library"), che come lui
-# salta i file nascosti (.DS_Store): tenerle allineate.
+# salta i file nascosti (.DS_Store) e i segnaposti .deleted dei preset tolti
+# nell'app: tenerle allineate.
 # 2.0: anche le scene (update_resources.py le elenca, Restore Factory le copia).
 set(_preset_dirs surfaces textures records sounds scenes)
 set(_presets_on_disk)
@@ -124,7 +125,7 @@ foreach(_dir IN LISTS _preset_dirs)
          RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/presets/${_dir}/*")
     foreach(_f IN LISTS _found)
         get_filename_component(_name "${_f}" NAME)
-        if(NOT _name MATCHES "^\\.")
+        if(NOT _name MATCHES "^\\." AND NOT _name MATCHES "\\.deleted$")
             list(APPEND _presets_on_disk "${_f}")
         endif()
     endforeach()
