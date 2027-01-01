@@ -400,6 +400,7 @@ private:
     void curvedThinMeshVolumeChecks();  // da sola con --scenario-only volume-thin
     void overlappedMeshVolumeChecks();  // idem, dopo volume-thin
     void runMeshVolumeAudit(bool spherical = false);   // volume-mesh-audit, volume-mesh-audit-s3
+    void runVolumeSolidChecks();   // i corpi solidi di un volume: volume-solid, e in coda a scene-volume
     void volumeZoomChecks();   // il tasto 3D Texture, sul volume del selezionato
     // Cio' che era fermo al Save di una scena resta fermo al load
     // (scenariotest_drive.cpp): --scenario-only scene-stopped.

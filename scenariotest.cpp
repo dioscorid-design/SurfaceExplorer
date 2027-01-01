@@ -2476,6 +2476,11 @@ void ScenarioTest::run()
         finish();
         return;
     }
+    if (m_only == QLatin1String("volume-solid")) {
+        runVolumeSolidChecks();
+        finish();
+        return;
+    }
     if (m_only == QLatin1String("volume-big")) {
         curvedBigMeshVolumeChecks();
         finish();

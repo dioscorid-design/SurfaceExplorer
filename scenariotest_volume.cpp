@@ -745,6 +745,7 @@ void ScenarioTest::runSceneVolumeScenarios()
     runObjectVolumeOpenScenarios();
     runMeshVolumeScenarios();
     runCurvedObjectVolumeScenarios();
+    runVolumeSolidChecks();
 
     // NEW: il volume se ne va.
     newScene();
@@ -2818,4 +2819,142 @@ void ScenarioTest::curvedSphereVolumeChecks(bool mesh)
     check(gl->objectVolumeShown(1), QStringLiteral("di nuovo in R3 il volume della sfera c'e' ancora"));
     gl->setObjectVolumeEnabled(1, false);
     gl->setAlpha(1.0f);
+}
+
+// I CORPI SOLIDI DI UN VOLUME (la funzione solid, 2027-01-01): una palla rossa
+// nell'origine, larga piu' celle, nei tre spazi. Il suo disco e' quello vero della
+// geometria (asin in R3, seni iperbolici in H3, seni in S3), senza buchi fra una
+// cella e l'altra; copre la stella e l'oggetto dietro, un oggetto davanti la copre,
+// il gas davanti le si somma, a Density 0 non c'e'. E dentro un oggetto.
+void ScenarioTest::runVolumeSolidChecks()
+{
+    GLWidget *gl = m_mw->ui->glWidget;
+    using Space = MainWindow::SceneSpace;
+    m_lines.append(QStringLiteral("-- i corpi solidi di un volume --"));
+    if (!buildScene(false, { QStringLiteral("surfaces/Implicit/3D/Sphere.json") })) return;
+    if (gl->isObjectRotating(1)) m_mw->onStopClicked();
+    m_mw->selectSceneObject(1);
+    // Il raggio della palla in p, e il gas davanti (blu, che solo splende).
+    const auto code = [](double radius, double gas) {
+        return QStringLiteral(
+            "vec4 volume(vec3 p) { return vec4(0.0, 0.0, %2, 0.0); }\n"
+            "float star(vec3 cell, out vec3 pos, out vec3 color) { pos = vec3(0.3); color = vec3(1.0);"
+            " return cell == vec3(0.0, 0.0, -4.0) ? 3.0 : 0.0; }\n"
+            "float solid(vec3 cell, vec3 ro, vec3 rd, float t0, float t1, out vec4 color) {\n"
+            "    color = vec4(0.0);\n"
+            "    float b = dot(ro, rd), d = b * b - dot(ro, ro) + %1 * %1;\n"
+            "    if (d < 0.0) return 0.0;\n"
+            "    float s = -b - sqrt(d);\n"
+            "    if (s < t0 || s > t1) return 0.0;\n"
+            "    color = vec4(1.0, 0.0, 0.0, 1.0);\n"
+            "    return s;\n"
+            "}\n").arg(radius, 0, 'f', 4).arg(gas, 0, 'f', 4);
+    };
+    const auto shot = [&](const QString &file) {
+        wait(300);
+        const QImage img = gl->grabFramebuffer();
+        img.save(m_outDir + QLatin1Char('/') + file);
+        return img;
+    };
+    const auto isRed = [](const QColor &c) { return c.red() > 200 && c.green() < 60 && c.blue() < 60; };
+    // I punti del disco (raggio in pixel) che non sono rossi, e i rossi di fuori.
+    struct Disc {
+        int holes = 0;
+        int outside = 0;
+        int inside = 0;
+    };
+    const auto disc = [&](const QImage &img, double r) {
+        Disc n;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x) {
+                const double d = std::hypot(x + 0.5 - img.width() * 0.5, y + 0.5 - img.height() * 0.5);
+                const bool red = isRed(img.pixelColor(x, y));
+                if (d < r - 2.5) { ++n.inside; if (!red) ++n.holes; }
+                else if (d > r + 2.5 && red) ++n.outside;
+            }
+        return n;
+    };
+    const float scaleWas = gl->volumeScale();
+    for (const Space space : { Space::Space3D, Space::SpaceH3, Space::SpaceS3 }) {
+        const bool curved = space != Space::Space3D, s3 = space == Space::SpaceS3;
+        const QString sp = s3 ? QStringLiteral("S3") : curved ? QStringLiteral("H3") : QStringLiteral("R3");
+        m_mw->switchSceneSpace(space);
+        wait(400);
+        gl->setSceneLattice(false);
+        if (s3) gl->setSphericalFogDensity(0.0);
+        // Le misure in U: il raggio di curvatura, o 5 in R3. Cinque p per U.
+        const double u = curved ? double(gl->curvatureRadius()) : 5.0;
+        const QVector3D eye(0.0f, 0.0f, float(1.2 * u));
+        if (curved) {
+            gl->setCurvedCameraLookAt(eye, QVector3D(), QVector3D(0.0f, 1.0f, 0.0f), 0.0f);
+        } else {
+            gl->setCameraPos(eye);
+            gl->setCameraYaw(0.0f);
+            gl->setCameraPitch(0.0f);
+            gl->setCameraRoll(0.0f);
+        }
+        const auto place = [&](double z) {
+            gl->setObjectScale(float(0.1 * u));
+            gl->setObjectPosition(QVector3D(0.0f, 0.0f, float(z * u)));
+        };
+        gl->setAlpha(1.0f);
+        place(-0.6);
+        gl->setVolumeScale(float(u / 5.0));
+        gl->setVolumeCode(code(1.7, 0.0));
+        gl->setVolumeEnabled(true);
+        const double density = gl->volumeDensity();
+        const QImage ball = shot(QStringLiteral("volume-solid-%1.png").arg(sp));
+        const double r = 1.7 / 5.0, d = 1.2;
+        const double sine = s3 ? std::sin(r) / std::sin(d) : curved ? std::sinh(r) / std::sinh(d) : r / d;
+        const double pixels = ball.height() * 0.5 * std::tan(std::asin(sine)) * double(gl->m_projection(1, 1));
+        const Disc n = disc(ball, pixels);
+        check(n.inside > 1000 && n.holes == 0 && n.outside == 0,
+              QStringLiteral("%1: la palla solida e' il disco vero (raggio %2 pixel, %3 punti), senza buchi (%4) ne' "
+                             "resti fuori (%5); copre la stella e l'oggetto dietro")
+                  .arg(sp).arg(pixels, 0, 'f', 1).arg(n.inside).arg(n.holes).arg(n.outside));
+        place(0.6);
+        const QImage front = shot(QStringLiteral("volume-solid-%1-behind.png").arg(sp));
+        const QPoint mid(front.width() / 2, front.height() / 2);
+        check(!isRed(front.pixelColor(mid)) && isRed(front.pixelColor(mid.x() + int(0.9 * pixels), mid.y())),
+              QStringLiteral("%1: un oggetto davanti copre la palla, attorno la si vede").arg(sp));
+        place(-0.6);
+        gl->setVolumeDensity(0.0f);
+        const Disc none = disc(shot(QStringLiteral("volume-solid-%1-none.png").arg(sp)), pixels);
+        check(none.holes == none.inside && none.outside == 0, QStringLiteral("%1: a Density 0 la palla non c'e'").arg(sp));
+        gl->setVolumeDensity(float(density));
+        // 0.05 di blu per unita' di p, su (1.2 - 0.34) * 5 = 4.3 unita'.
+        gl->setVolumeCode(code(1.7, 0.05 / density));
+        const QColor c = shot(QStringLiteral("volume-solid-%1-gas.png").arg(sp)).pixelColor(mid);
+        check(c.red() > 250 && c.green() < 5 && std::abs(c.blue() - 255.0 * 0.05 * 4.3) < 6.0,
+              QStringLiteral("%1: il gas davanti alla palla le si somma, quello dietro no (blu %2, atteso %3)")
+                  .arg(sp).arg(c.blue()).arg(255.0 * 0.05 * 4.3, 0, 'f', 1));
+        gl->setVolumeEnabled(false);
+
+        // DENTRO L'OGGETTO, trasparente: dieci p per raggio, la palla ne occupa meta'.
+        gl->setObjectPosition(QVector3D());
+        gl->setObjectScale(float(0.3 * u));
+        gl->setAlpha(0.01f);
+        gl->setObjectVolumeCode(1, code(5.0, 0.0));
+        gl->setObjectVolumeEnabled(1, true);
+        wait(600);
+        const QImage in = shot(QStringLiteral("volume-solid-%1-object.png").arg(sp));
+        int reds = 0, far = 0;
+        for (int y = 0; y < in.height(); ++y)
+            for (int x = 0; x < in.width(); ++x)
+                if (isRed(in.pixelColor(x, y))) {
+                    ++reds;
+                    if (std::hypot(x - mid.x(), y - mid.y()) > 0.62 * pixels) ++far;
+                }
+        // 0.15 U contro 0.34: il disco e' di 0.44 - 0.45 volte.
+        const double want = M_PI * std::pow(pixels * (0.15 / 0.34), 2);
+        check(gl->objectVolumeShown(1) && far == 0 && std::abs(reds / want - 1.0) < 0.12,
+              QStringLiteral("%1: la palla nel volume della sfera (%2 punti rossi, attesi circa %3; %4 lontani)")
+                  .arg(sp).arg(reds).arg(want, 0, 'f', 0).arg(far));
+        gl->setObjectVolumeEnabled(1, false);
+        gl->setObjectVolumeCode(1, QString());
+    }
+    m_mw->switchSceneSpace(Space::Space3D);
+    gl->setVolumeScale(scaleWas);
+    gl->setVolumeCode(QString());
+    wait(300);
 }

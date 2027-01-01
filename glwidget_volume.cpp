@@ -489,6 +489,20 @@ const char *kPrelude =
     "        a *= 0.5;\n"
     "    }\n"
     "    return s / max(w, 1e-6);\n"
+    "}\n"
+    // Fin dove vale il raggio dato a solid (kSolidWalk): nelle scene curve e' dritto
+    // solo per un tratto.
+    "float vol_rayEnd = 0.0;\n"
+    // La carta di S3 di cui si cercano i corpi solidi (kSolidWalk), -1 = una sola.
+    "int vol_chart = -1;\n"
+    "bool vol_owns(vec3 centre) {\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    if (vol_chart < 0) return true;\n"
+    "    bool closer = vol_radius(vol_chartToWorld(centre, vol_chart)) < 0.5 * VOL_PI;\n"
+    "    return closer == (vol_chart == 0);\n"
+    "#else\n"
+    "    return true;\n"
+    "#endif\n"
     "}\n";
 
 // IL VOLUME DI PROVA, finche' la libreria non ne da' uno: nuvole colorate.
@@ -499,6 +513,80 @@ const char *kTestVolume =
     "    vec3 col = mix(u_col2, u_col1, vol_fbm(p * 0.2 + 7.0, 3));\n"
     "    return vec4(col * dens * 0.5, dens * 0.35);\n"
     "}\n";
+
+// I CORPI SOLIDI (la funzione solid, facoltativa; 2027-01-01, per lo sciame di
+// asteroidi). Il gas sta in una griglia di colonne larghe e 64 fette: una roccia
+// li' e' una macchia, e le stelle sono solo luce, non coprono niente. Come le
+// stelle, i corpi si chiedono al codice pixel per pixel, una cella di p (lato 1)
+// dopo l'altra lungo il raggio:
+//   float solid(vec3 cell, vec3 ro, vec3 rd, float t0, float t1, out vec4 color)
+// il raggio ro + rd * d, e il suo tratto [t0, t1] nella cella; torna la d del
+// punto toccato, color.rgb la luce che il corpo manda e color.a quanto copre (0 =
+// niente; fra 0 e 1 sui bordi, che cosi' sono lisci). footprint e' li' la
+// grandezza di un pixel, in p. Un corpo puo' essere piu' grande di una cella: ogni
+// cella mostra solo il suo tratto, e chi lo scrive cerca in tutte quelle che occupa
+// (o lo segue una volta fino a vol_rayEnd, dove il raggio finisce o piega).
+// Chi viene prima copre chi viene dopo: il gas, le stelle e la scena dietro. I
+// trasparenti e le linee si disegnano dopo il volume, e un corpo non li copre (come
+// non li vela il gas).
+// IN S3 le due carte hanno ciascuna i suoi corpi: vol_owns(centro) dice se un corpo
+// e' della carta che si sta guardando (fuori da S3 sempre), cosi' si disegna intero
+// e una volta sola.
+const char *kSolidWalk =
+    "#ifdef HAS_SOLIDS\n"
+    "struct VolWalk {\n"
+    "    vec3 ro;\n"
+    "    vec3 rd;\n"
+    "    vec3 cell;\n"
+    "    vec3 st;\n"
+    "    vec3 tDelta;\n"
+    "    vec3 tMax;\n"
+    "    float from;\n"
+    "    float to;\n"
+    "    float pixel0;\n"
+    "    float pixel1;\n"
+    "};\n"
+    "int vol_solidBudget = 0;\n"
+    "VolWalk vol_walk(vec3 ro, vec3 rd, float from, float to, float pixel0, float pixel1) {\n"
+    "    VolWalk w;\n"
+    "    w.ro = ro;\n"
+    "    w.rd = rd;\n"
+    "    w.cell = floor(ro + rd * from);\n"
+    "    w.st = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);\n"
+    "    w.tDelta = 1.0 / max(abs(rd), vec3(1e-6));\n"
+    "    w.tMax = (w.st * (w.cell - ro) + w.st * 0.5 + 0.5) * w.tDelta;\n"
+    "    w.from = from;\n"
+    "    w.to = to;\n"
+    "    w.pixel0 = pixel0;\n"
+    "    w.pixel1 = pixel1;\n"
+    "    vol_rayEnd = to;\n"
+    "    return w;\n"
+    "}\n"
+    // Il prossimo corpo lungo il tratto; falso se non ce ne sono piu'.
+    "bool vol_nextSolid(inout VolWalk w, out float at, out vec4 color) {\n"
+    "    at = 0.0;\n"
+    "    color = vec4(0.0);\n"
+    "    for (int i = 0; i < 320; ++i) {\n"
+    "        if (w.from >= w.to || vol_solidBudget <= 0) return false;\n"
+    "        --vol_solidBudget;\n"
+    "        vec3 cell = w.cell;\n"
+    "        float t0 = w.from;\n"
+    "        float leave = min(w.tMax.x, min(w.tMax.y, w.tMax.z));\n"
+    "        float t1 = min(leave, w.to);\n"
+    "        if (w.tMax.x < w.tMax.y && w.tMax.x < w.tMax.z) { w.tMax.x += w.tDelta.x; w.cell.x += w.st.x; }\n"
+    "        else if (w.tMax.y < w.tMax.z) { w.tMax.y += w.tDelta.y; w.cell.y += w.st.y; }\n"
+    "        else { w.tMax.z += w.tDelta.z; w.cell.z += w.st.z; }\n"
+    "        w.from = max(leave, t0);\n"
+    "        if (t1 <= t0) continue;\n"
+    "        footprint = max(w.pixel0 + w.pixel1 * t0, 1e-9);\n"
+    "        color = vec4(0.0);\n"
+    "        at = clamp(solid(cell, w.ro, w.rd, t0, t1, color), t0, t1);\n"
+    "        color = vec4(max(color.rgb, vec3(0.0)), clamp(color.a, 0.0, 1.0));\n"
+    "        if (color.a > 0.0) return true;\n"
+    "    }\n"
+    "    return false;\n"
+    "}\n"
+    "#endif\n";
 
 // IL COMPUTE DELLA GRIGLIA: una colonna per invocazione, dalla camera al fondo.
 // La fetta k va da z_k a z_k+1 (profondita' dell'occhio, a passo esponenziale);
@@ -1162,6 +1250,186 @@ const char *kCompositeMain =
     "}\n"
     "#endif\n"
     "#endif\n"
+    "#ifdef HAS_SOLIDS\n"
+    // I CORPI SOLIDI DELLA SCENA, dal piu' vicino: la luce raccolta (col gas davanti a
+    // ciascuno), quanto del raggio e' ancora libero, quanto del fondo passa per la
+    // nebbia di S3 davanti a un corpo (il fondo di S3 e' il suo colore), e dove il
+    // raggio si chiude, per le stelle.
+    "vec3 vol_solidLight = vec3(0.0);\n"
+    "float vol_solidFree = 1.0;\n"
+    "float vol_solidBack = 0.0;\n"
+    "float vol_solidZ = 1e30;\n"
+    "void vol_addSolid(vec2 uv, float z, vec4 c, float clear) {\n"
+    "#ifdef VOL_HOLED\n"
+    "    c.a *= vol_outsideHoles(z, 1e-4);\n"
+    "    if (c.a <= 0.0) return;\n"
+    "    vol_envTo(uv, z);\n"
+    "    vec4 gas = vec4(vol_envS, vol_envT);\n"
+    "#else\n"
+    "    vec4 gas = vol_gasTo(uv, z);\n"
+    "#endif\n"
+    "    float k = vol_solidFree * c.a;\n"
+    "    vol_solidLight += k * (gas.rgb + gas.a * clear * c.rgb);\n"
+    "    vol_solidBack += k * gas.a * (1.0 - clear);\n"
+    "    vol_solidFree *= 1.0 - c.a;\n"
+    "    if (vol_solidFree < 0.5) vol_solidZ = min(vol_solidZ, z);\n"
+    "}\n"
+    "#ifndef VOL_CURVED\n"
+    "void vol_solids(vec2 uv, vec3 a, vec3 dir, float zMax) {\n"
+    "    float pPerDepth = vol_alongRay(dir) * vu.range.w;\n"
+    "    float zNear = vol_ortho() ? vu.range.x : -a.z;\n"
+    "    vec3 ro = (vu.sceneFromEye * vec4(vol_rayPoint(a, dir, zNear), 1.0)).xyz;\n"
+    "    vec3 rd = normalize(mat3(vu.sceneFromEye) * dir);\n"
+    "    float reach = vol_ortho() ? min((vu.range.y - vu.range.x) * vu.range.w, 150.0)\n"
+    "                              : min(vu.range.y * vu.range.w, 100.0);\n"
+    "    float sMax = min((min(zMax, 1e20) - zNear) * pPerDepth, reach);\n"
+    "    float pix = vu.extra.y;\n"
+    "    vol_solidBudget = 180;\n"
+    "    VolWalk w = vol_walk(ro, rd, 0.0, sMax, vol_ortho() ? pix * vu.range.w : 0.0, vol_ortho() ? 0.0 : pix);\n"
+    "    float at;\n"
+    "    vec4 c;\n"
+    "    for (int i = 0; i < 64; ++i) {\n"
+    "        if (!vol_nextSolid(w, at, c)) break;\n"
+    "        float z = zNear + at / pPerDepth;\n"
+    "        c.a *= vol_ortho() ? 1.0 - smoothstep(0.7 * vu.range.y, vu.range.y, abs(z))\n"
+    "                           : 1.0 - smoothstep(0.6 * reach, reach, at);\n"
+    "        vol_addSolid(uv, z, c, 1.0);\n"
+    "        if (vol_solidFree < 0.004) break;\n"
+    "    }\n"
+    "}\n"
+    "#else\n"
+    // Nella scena curva a corde, come le stelle, lunghe la meta': la corda resta entro
+    // un centesimo di p dall'arco, e la forma di una roccia non si spezza. Un estremo
+    // di corda nelle carte (la seconda solo in S3), e la sua distanza dall'origine.
+    "struct VolEnd {\n"
+    "    vec3 p0;\n"
+    "    vec3 p1;\n"
+    "    float r;\n"
+    "};\n"
+    "VolEnd vol_end(vec4 X) {\n"
+    "    VolEnd e;\n"
+    "    float n = max(length(X.xyz), 1.0e-30);\n"
+    "    e.r = vol_radius(X);\n"
+    "    e.p0 = X.xyz * (e.r / n * vu.curved.x);\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    e.p1 = VOL_SHIFT - X.xyz * ((VOL_PI - e.r) / n * vu.curved.x);\n"
+    "#else\n"
+    "    e.p1 = e.p0;\n"
+    "#endif\n"
+    "    return e;\n"
+    "}\n"
+    // ds: la lunghezza vera della corda (raggi); pixel: un pixel li', in p dove la carta
+    // non stira. La carta stira (di traverso il logaritmo di H3 accorcia, r / sinh r,
+    // quello di S3 allunga), e un pixel diventa la radice dell'area del suo fascio:
+    // il volume si scala di quel rapporto al quadrato, e diviso per quanto si scala la
+    // corda e' l'area.
+    "void vol_chordSolids(vec2 uv, VolEnd a, VolEnd b, float ds, float z0, float z1, float pixel,\n"
+    "                     float reach, float clear, vec2 q) {\n"
+    "    for (int chart = 0; chart < 2; ++chart) {\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "        if (chart == 0 ? min(a.r, b.r) > 0.5 * VOL_PI + VOL_BAND : max(a.r, b.r) < 0.5 * VOL_PI - VOL_BAND) continue;\n"
+    "        vol_chart = chart;\n"
+    "#else\n"
+    "        if (chart == 1) break;\n"
+    "#endif\n"
+    "        vec3 pa = chart == 0 ? a.p0 : a.p1;\n"
+    "        vec3 d = (chart == 0 ? b.p0 : b.p1) - pa;\n"
+    "        float len = length(d);\n"
+    "        if (len < 1e-9) continue;\n"
+    "        float r = max(0.5 * (a.r + b.r), 1e-3);\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "        if (chart == 1) r = max(VOL_PI - r, 1e-3);\n"
+    "        float g = r / max(sin(r), 1e-3);\n"
+    "#else\n"
+    "        float g = r / sinh(min(r, 40.0));\n"
+    "#endif\n"
+    "        VolWalk w = vol_walk(pa, d / len, 0.0, len, pixel * g * sqrt(ds * vu.curved.x / len), 0.0);\n"
+    "        float at;\n"
+    "        vec4 c;\n"
+    "        for (int i = 0; i < 16; ++i) {\n"
+    "            if (!vol_nextSolid(w, at, c)) break;\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "            float z = -vol_columnZ(q, mix(z0, z1, at / len));\n"
+    "#else\n"
+    "            float z = mix(z0, z1, at / len);\n"
+    "            if (reach > 0.0) c.a *= 1.0 - smoothstep(0.6 * reach, reach, z * vu.range.w);\n"
+    "#endif\n"
+    "            vol_addSolid(uv, z, c, clear);\n"
+    "            if (vol_solidFree < 0.004) return;\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+    "#ifndef VOL_OUTSIDE\n"
+    "void vol_solidsCurved(vec2 uv, vec3 u, float zMax) {\n"
+    "    float reach = min(vu.range.y * vu.range.w, 100.0);\n"
+    "    bool fadeEnd = !(vu.extra.w > 0.5 && vu.range.y * vu.range.w <= 100.0);\n"
+    "    float perRadius = 1.0 / vu.curved.z;\n"
+    "    float sEnd = min(zMax, reach / vu.range.w);\n"
+    "    float s0 = vu.range.x;\n"
+    "    float chord = max(0.5 * vu.curved.w, (sEnd - s0) / 400.0);\n"
+    "    VolEnd a = vol_end(vol_geodesic(u, s0 * perRadius));\n"
+    "    vol_solidBudget = 640;\n"
+    "    for (int j = 0; j < 402; ++j) {\n"
+    "        if (s0 >= sEnd || vol_solidBudget <= 0 || vol_solidFree < 0.004) break;\n"
+    "        float s1 = min(s0 + chord, sEnd);\n"
+    "        VolEnd b = vol_end(vol_geodesic(u, s1 * perRadius));\n"
+    "        float sm = 0.5 * (s0 + s1) * perRadius;\n"
+    "        vol_chordSolids(uv, a, b, (s1 - s0) * perRadius, s0, s1, vu.extra.y * vol_spread(sm) * vu.curved.x,\n"
+    "                        fadeEnd ? reach : 0.0, exp(-vu.curved.y * sm), vec2(0.0));\n"
+    "        s0 = s1;\n"
+    "        a = b;\n"
+    "    }\n"
+    "}\n"
+    "#else\n"
+    // Da fuori lungo la colonna q, come vol_starsOutside; dove una cella e' piu'
+    // piccola di un pixel i corpi non si distinguono piu'.
+    "void vol_solidsOutside(vec2 uv, vec2 q, float zOpaque) {\n"
+    "#ifdef VOL_HALFSPACE\n"
+    "    float hsA = vol_hsA(q), hsS = vol_hsSin();\n"
+    "    float zBottom = (max(vu.curved.x * vu.extra.y, 1.0e-6) - hsA) / hsS;\n"
+    "    float zv = (1.6e5 - hsA) / hsS;\n"
+    "    float zFar = max(zBottom, -zOpaque);\n"
+    "#else\n"
+    "    float h = vol_halfChord(q);\n"
+    "    if (h <= 0.0) return;\n"
+    "#ifdef VOL_SPHERICAL\n"
+    "    float zv = h;\n"
+    "#else\n"
+    "    float rho = vol_columnRho(q);\n"
+    "    float hv2 = 1.0 - 2.0 * vu.curved.x * vu.extra.y - rho * rho;\n"
+    "    if (hv2 <= 0.0) return;\n"
+    "    float zv = min(sqrt(hv2), h);\n"
+    "#endif\n"
+    "    float zFar = -min(zv, zOpaque);\n"
+    "#endif\n"
+    "    if (zv <= zFar) return;\n"
+    "    float s0 = vol_columnS(q, zv);\n"
+    "    float sEnd = vol_columnS(q, zFar);\n"
+    "    float chord = min(sqrt(0.1 / (vol_columnBend(q) * vu.curved.x)), 8.0 / vu.curved.x);\n"
+    "    chord = max(chord, (s0 - sEnd) / 400.0);\n"
+    "    VolEnd a = vol_end(vu.worldFromEye * vol_fromModel(vec3(q, vol_columnZ(q, s0))));\n"
+    "    vol_solidBudget = 640;\n"
+    "    for (int j = 0; j < 402; ++j) {\n"
+    "        if (s0 <= sEnd || vol_solidBudget <= 0 || vol_solidFree < 0.004) break;\n"
+    "        float s1 = max(s0 - chord, sEnd);\n"
+    "        VolEnd b = vol_end(vu.worldFromEye * vol_fromModel(vec3(q, vol_columnZ(q, s1))));\n"
+    "#ifdef VOL_TWO_BALLS\n"
+    // Le due palle stirano lo spazio solo verso il bordo: conta l'area, il volume
+    // vero (1 / |w| di quello del modello) diviso per la corda vera.
+    "        float thick = abs(vol_columnZ(q, s0) - vol_columnZ(q, s1));\n"
+    "        float w = max(abs(vol_fromModel(vec3(q, vol_columnZ(q, 0.5 * (s0 + s1)))).w), 1.0e-3);\n"
+    "        float pixel = vu.extra.y * sqrt(thick / (w * (s0 - s1))) * vu.curved.x;\n"
+    "#else\n"
+    "        float pixel = vu.extra.y * vol_stretch(vec3(q, vol_columnZ(q, 0.5 * (s0 + s1)))) * vu.curved.x;\n"
+    "#endif\n"
+    "        if (pixel < 1.0) vol_chordSolids(uv, a, b, s0 - s1, s0, s1, pixel, 0.0, 1.0, q);\n"
+    "        s0 = s1;\n"
+    "        a = b;\n"
+    "    }\n"
+    "}\n"
+    "#endif\n"
+    "#endif\n"
+    "#endif\n"
     "void main() {\n"
     "    vec2 uv = gl_FragCoord.xy / vu.view.xy;\n"
     // Nel Panorama, oltre i poli o il giro, non c'e' direzione: niente gas.
@@ -1182,20 +1450,40 @@ const char *kCompositeMain =
     "        z = -e.z / e.w;\n"
     "    }\n"
     "#endif\n"
+    "#if defined(HAS_STARS) || defined(HAS_SOLIDS)\n"
+    "    vol_setGlobals();\n"
+    "    vec3 a, dir;\n"
+    "    vol_eyeRay(uv, a, dir);\n"
+    "#endif\n"
     "#ifdef VOL_HOLED\n"
     "    vol_readHoles(ivec2(gl_FragCoord.xy), z);\n"
     "    vol_envStart();\n"
+    "#endif\n"
+    "#ifdef HAS_SOLIDS\n"
+    // Density a 0: niente, nemmeno i corpi e le stelle.
+    "    if (vu.extra.x > 0.0) {\n"
+    "#if defined(VOL_OUTSIDE)\n"
+    "        vol_solidsOutside(uv, a.xy, z);\n"
+    "#elif defined(VOL_CURVED)\n"
+    "        vol_solidsCurved(uv, normalize(dir), z);\n"
+    "#else\n"
+    "        vol_solids(uv, a, dir, z);\n"
+    "#endif\n"
+    "    }\n"
+    "#endif\n"
+    "#ifdef VOL_HOLED\n"
     "    vol_envTo(uv, z);\n"
     "    vec4 gas = vec4(vol_envS, vol_envT);\n"
     "#else\n"
     "    vec4 gas = vol_gasTo(uv, z);\n"
     "#endif\n"
+    "#ifdef HAS_SOLIDS\n"
+    "    gas = vec4(vol_solidLight + vol_solidFree * gas.rgb, vol_solidBack + vol_solidFree * gas.a);\n"
+    "    z = min(z, vol_solidZ);\n"
+    "#endif\n"
     "    vec3 col = gas.rgb;\n"
     "#ifdef HAS_STARS\n"
-    "    vol_setGlobals();\n"
-    "    vec3 a, dir;\n"
-    "    vol_eyeRay(uv, a, dir);\n"
-    "    if (vu.extra.x > 0.0) {\n"   // Density a 0: niente, nemmeno le stelle
+    "    if (vu.extra.x > 0.0) {\n"
     "#if defined(VOL_OUTSIDE)\n"
     "        col += vol_starsOutside(uv, a.xy, z);\n"
     "#elif defined(VOL_CURVED)\n"
@@ -2386,7 +2674,8 @@ const char *kObjectComposeMain =
     "    vol_envStart();\n"
     "    vec3 light = vec3(0.0);\n"
     "    float T = 1.0;\n"
-    "#if defined(HAS_STARS) && defined(VOL_CURVED)\n"
+    "    float back = 0.0;\n"
+    "#if (defined(HAS_STARS) || defined(HAS_SOLIDS)) && defined(VOL_CURVED)\n"
     // Le celle lungo il raggio curvo, a corde come nella scena (vol_starsOutside,
     // curved.w), al piu' 64 per tratto.
     "    vol_setGlobals();\n"
@@ -2402,7 +2691,7 @@ const char *kObjectComposeMain =
     "#endif\n"
     "    float chord = min(sqrt(0.4 / (bend * vu.curved.x)), 8.0 / vu.curved.x) / ray.sigma;\n"
     "    int cells = vu.extra.x > 0.0 && ray.known ? 160 : 0;\n"
-    "#elif defined(HAS_STARS)\n"
+    "#elif defined(HAS_STARS) || defined(HAS_SOLIDS)\n"
     "    vol_setGlobals();\n"
     "    vec3 ro = (vu.sceneFromEye * vec4(vol_rayPoint(a, dir, 0.0), 1.0)).xyz;\n"
     "    vec3 rd = normalize(mat3(vu.sceneFromEye) * dir);\n"
@@ -2422,6 +2711,61 @@ const char *kObjectComposeMain =
     "    for (int i = 0; i < parts; ++i) {\n"
     "        if (sceneGas) vol_envTo(uv, lo[i]);\n"
     "        vec4 env = vec4(vol_envS, vol_envT);\n"
+    "#ifdef HAS_SOLIDS\n"
+    // I CORPI SOLIDI (kSolidWalk) del tratto, col gas fra l'uno e l'altro; prima delle
+    // stelle, che si fermano dove il raggio si chiude. La somma entra in fondo.
+    "        vec3 solidLight = vec3(0.0);\n"
+    "        float solidT = T;\n"
+    "        float zFrom = lo[i];\n"
+    "        float zTop = hi[i];\n"
+    "#ifdef VOL_CURVED\n"
+    "        float wa = vol_wOf(ray, lo[i]);\n"
+    "        float wb = vol_wOf(ray, hi[i]);\n"
+    "        int pieces = vu.extra.x > 0.0 && ray.known ? int(clamp(ceil((wb - wa) / (0.5 * chord)), 1.0, 128.0)) : 0;\n"
+    "#else\n"
+    "        int pieces = vu.extra.x > 0.0 ? 1 : 0;\n"
+    "#endif\n"
+    "        vol_solidBudget = 320;\n"
+    "        for (int j = 0; j < pieces && solidT > 0.004; ++j) {\n"
+    "#ifdef VOL_CURVED\n"
+    "            float w0 = mix(wa, wb, float(j) / float(pieces));\n"
+    "            float w1 = mix(wa, wb, float(j + 1) / float(pieces));\n"
+    "            vec3 from = vol_rayAt(ray, w0) * pPerObject;\n"
+    "            vec3 d = vol_rayAt(ray, w1) * pPerObject - from;\n"
+    "            float len = length(d);\n"
+    "            if (len < 1e-9) continue;\n"
+    "            float zMid = vol_zOf(ray, 0.5 * (w0 + w1));\n"
+    "#ifdef VOL_OUTSIDE\n"
+    "            float pixel = vu.extra.y * vol_stretch(vec3(a.xy, -zMid)) * vu.curved.x;\n"
+    "#else\n"
+    "            float pixel = vu.extra.y * vol_spread(zMid / vu.curved.z) * vu.curved.x;\n"
+    "#endif\n"
+    "            VolWalk walk = vol_walk(from, d / len, 0.0, len, pixel, 0.0);\n"
+    "#else\n"
+    "            float pix = vu.extra.y;\n"
+    "            VolWalk walk = vol_walk(ro, rd, lo[i] * pPerDepth, zTop * pPerDepth,\n"
+    "                                    vol_ortho() ? pix * vu.range.w : 0.0, vol_ortho() ? 0.0 : pix);\n"
+    "#endif\n"
+    "            float at;\n"
+    "            vec4 c;\n"
+    "            for (int n = 0; n < 64; ++n) {\n"
+    "                if (!vol_nextSolid(walk, at, c)) break;\n"
+    "#ifdef VOL_CURVED\n"
+    "                float z = clamp(vol_zOf(ray, mix(w0, w1, at / len)), zFrom, zTop);\n"
+    "#else\n"
+    "                float z = clamp(at / pPerDepth, zFrom, zTop);\n"
+    "#endif\n"
+    "                vol_integrate(uv, rng, path, zFrom, z, env, solidLight, solidT);\n"
+    "                float clear = vol_fogTo(z);\n"
+    "                solidLight += solidT * c.a * clear * (env.rgb + env.a * c.rgb);\n"
+    "                back += solidT * c.a * (1.0 - clear);\n"
+    "                solidT *= 1.0 - c.a;\n"
+    "                zFrom = z;\n"
+    "                if (solidT < 0.5 * T) hi[i] = min(hi[i], z);\n"
+    "                if (solidT < 0.004) break;\n"
+    "            }\n"
+    "        }\n"
+    "#endif\n"
     "#if defined(HAS_STARS) && defined(VOL_CURVED)\n"
     "        float w0 = vol_wOf(ray, lo[i]);\n"
     "        float w1 = vol_wOf(ray, hi[i]);\n"
@@ -2504,9 +2848,15 @@ const char *kObjectComposeMain =
     "            else { tMax.z += tDelta.z; cell.z += st.z; }\n"
     "        }\n"
     "#endif\n"
+    "#ifdef HAS_SOLIDS\n"
+    "        vol_integrate(uv, rng, path, zFrom, zTop, env, solidLight, solidT);\n"
+    "        light += solidLight;\n"
+    "        T = solidT;\n"
+    "#else\n"
     "        vol_integrate(uv, rng, path, lo[i], hi[i], env, light, T);\n"
+    "#endif\n"
     "    }\n"
-    "    fragColor = vec4(light, T);\n"
+    "    fragColor = vec4(light, T + back);\n"
     "}\n";
 
 // UN'IMPLICITA APERTA O CHIUSA (segnalato dall'utente, 2026-12-12): il gas sta
@@ -2810,6 +3160,18 @@ QString GLWidget::volumeRayCode() const
     return src;
 }
 
+// LE FUNZIONI FACOLTATIVE del codice, chieste cella per cella a ogni pixel: le
+// stelle (star) e i corpi solidi (solid). Vuoto se non c'e' ne' l'una ne' l'altra.
+static QString volumeCellDefines(const QString &code)
+{
+    static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
+    static const QRegularExpression solidRe(QStringLiteral("\\bfloat\\s+solid\\s*\\("));
+    QString out;
+    if (code.contains(starRe)) out += QStringLiteral("#define HAS_STARS 1\n");
+    if (code.contains(solidRe)) out += QStringLiteral("#define HAS_SOLIDS 1\n");
+    return out;
+}
+
 // IL SORGENTE DI UN PROGRAMMA DEL VOLUME: il blocco, il raggio, cio' che il
 // codice trova, il codice (quello della libreria o la prova), il main. Nella
 // scena curva (lo spazio e la vista di adesso: i programmi si rifanno
@@ -2839,12 +3201,14 @@ QString GLWidget::volumeSource(bool compute, const QString &userCode, bool holed
         src += QString::fromLatin1(!curved ? kComputeMain : outside ? kOutsideComputeMain : kCurvedComputeMain);
     } else {
         // Le stelle, se il codice le da' (float star(vec3 cell, out vec3 pos,
-        // out vec3 color)): la composizione ha anche il codice.
-        static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
-        if (code.contains(starRe)) {
-            src += QStringLiteral("#define HAS_STARS 1\n");
+        // out vec3 color)), e i corpi solidi (solid, kSolidWalk): la composizione
+        // ha anche il codice.
+        const QString cells = volumeCellDefines(code);
+        if (!cells.isEmpty()) {
+            src += cells;
             src += QString::fromLatin1(kPrelude);
             src += QStringLiteral("// ---- il codice del volume ----\n") + code + QStringLiteral("\n// ----\n");
+            src += QString::fromLatin1(kSolidWalk);
         }
         src += QString::fromLatin1(kCompositeMain)
                    .replace(QStringLiteral("%HOLES_FUNC%"), holesFunc(kEnvBindHoles, kEnvBindRangeTex));
@@ -3722,12 +4086,11 @@ QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &
     if (lib.isEmpty()) return QString();
     const QString userCode = code.trimmed().isEmpty() ? QString::fromLatin1(kTestVolume) : code;
     const bool draw = kind == ObjectCompose;
-    static const QRegularExpression starRe(QStringLiteral("\\bfloat\\s+star\\s*\\("));
-    const bool stars = draw && userCode.contains(starRe);
+    const QString cells = draw ? volumeCellDefines(userCode) : QString();
     QString src = lib + QLatin1Char('\n');
     const bool inverted = o.volumeInside && o.volumeInside->state == SurfaceObject::VolumeInside::ClosedInverted;
     src += inverted ? QStringLiteral("#define VOL_SIGN -1.0\n") : QStringLiteral("#define VOL_SIGN 1.0\n");
-    if (stars) src += QStringLiteral("#define HAS_STARS 1\n");
+    src += cells;
     src += volumeSpaceDefines();
     if (!draw) src += QStringLiteral("layout(local_size_x = %1, local_size_y = %1, local_size_z = 1) in;\n").arg(kGroup);
     src += uboBlockAt(kObjBindUbo);
@@ -3736,9 +4099,10 @@ QString GLWidget::objectVolumeSource(SurfaceObject &o, int kind, const QString &
     src += QString::fromLatin1(kObjectInside).replace(QStringLiteral("%BUDGET%"), QString::number(kObjectVolumeBudget));
     if (draw || mesh || kind == ObjectHoles)
         src += QString::fromLatin1(kObjectPartsFunc).replace(QStringLiteral("%PARTS%"), QString::number(kObjectParts));
-    if (kind == ObjectMedium || stars) {
+    if (kind == ObjectMedium || !cells.isEmpty()) {
         src += QString::fromLatin1(kPrelude);
         src += QStringLiteral("// ---- il codice del volume ----\n") + userCode + QStringLiteral("\n// ----\n");
+        src += QString::fromLatin1(kSolidWalk);
     }
     QString body;
     if (kind == ObjectMedium || kind == ObjectHoles) body = QString::fromLatin1(kObjectRangeRead);
