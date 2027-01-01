@@ -2928,6 +2928,32 @@ void ScenarioTest::runVolumeSolidChecks()
         check(c.red() > 250 && c.green() < 5 && std::abs(c.blue() - 255.0 * 0.05 * 4.3) < 6.0,
               QStringLiteral("%1: il gas davanti alla palla le si somma, quello dietro no (blu %2, atteso %3)")
                   .arg(sp).arg(c.blue()).arg(255.0 * 0.05 * 4.3, 0, 'f', 1));
+        // LA NEBBIA DI S3 (segnalato dall'utente, 2027-01-01): la palla prende il
+        // colore della nebbia, e cio' che sta dietro resta coperto. Il fondo
+        // passava al suo posto, e con una superficie dietro si vedeva lei.
+        // Uguale con l'oggetto dietro e senza, e del colore atteso.
+        const double fogDensity = 0.5;
+        const QVector3D fogColor = gl->m_bgColor;
+        const auto fogged = [&](double distance) {
+            const double clear = std::exp(-fogDensity * distance);
+            return QColor::fromRgbF(float(clear + (1.0 - clear) * fogColor.x()), float((1.0 - clear) * fogColor.y()),
+                                    float((1.0 - clear) * fogColor.z()));
+        };
+        const auto apart = [](const QColor &a, const QColor &b) {
+            return std::max({ std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue()) });
+        };
+        if (s3) {
+            gl->setSphericalFogDensity(fogDensity);
+            gl->setVolumeCode(code(1.7, 0.0));
+            const QColor over = shot(QStringLiteral("volume-solid-S3-fog.png")).pixelColor(mid);
+            gl->setObjectScale(0.001f);
+            const QColor alone = shot(QStringLiteral("volume-solid-S3-fog-alone.png")).pixelColor(mid);
+            const QColor want = fogged(d - r);
+            check(apart(over, want) <= 4 && apart(over, alone) <= 1,
+                  QStringLiteral("S3 con la nebbia: la palla copre l'oggetto dietro (%1; senza oggetto %2; attesa %3)")
+                      .arg(over.name(), alone.name(), want.name()));
+            gl->setSphericalFogDensity(0.0);
+        }
         gl->setVolumeEnabled(false);
 
         // DENTRO L'OGGETTO, trasparente: dieci p per raggio, la palla ne occupa meta'.
@@ -2950,6 +2976,27 @@ void ScenarioTest::runVolumeSolidChecks()
         check(gl->objectVolumeShown(1) && far == 0 && std::abs(reds / want - 1.0) < 0.12,
               QStringLiteral("%1: la palla nel volume della sfera (%2 punti rossi, attesi circa %3; %4 lontani)")
                   .arg(sp).arg(reds).arg(want, 0, 'f', 0).arg(far));
+        if (s3) {
+            // Lo stesso con la nebbia, e un altro oggetto dietro: la palla e' a
+            // 1.2 - 0.15 raggi.
+            gl->setSphericalFogDensity(fogDensity);
+            const int count = gl->objectCount();
+            m_mw->duplicateSceneObject(1);
+            wait(300);
+            const int behind = gl->objectCount() - 1;
+            m_mw->selectSceneObject(behind);
+            gl->setObjectVolumeEnabled(behind, false);
+            gl->setAlpha(1.0f);
+            place(-0.6);
+            const QColor c = shot(QStringLiteral("volume-solid-S3-object-fog.png")).pixelColor(mid);
+            const QColor expected = fogged(1.2 - 0.15);
+            check(behind == count && apart(c, expected) <= 6,
+                  QStringLiteral("S3 con la nebbia: la palla dentro la sfera copre l'oggetto dietro (%1, attesa %2)")
+                      .arg(c.name(), expected.name()));
+            m_mw->removeSceneObject(behind);
+            m_mw->selectSceneObject(1);
+            gl->setSphericalFogDensity(0.0);
+        }
         gl->setObjectVolumeEnabled(1, false);
         gl->setObjectVolumeCode(1, QString());
     }

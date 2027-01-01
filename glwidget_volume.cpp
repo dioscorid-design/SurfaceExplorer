@@ -87,8 +87,9 @@ struct VolumeUbo {
     float holes[4];           // L'INTERNO DEGLI OGGETTI (kHolesFunc): il posto di questo oggetto (texel di
                               // rangeTex), quanti oggetti hanno la lista, il primo strato di questo
                               // (-1 = senza lista) e quanti strati
+    float fog[4];             // il colore della nebbia di S3 (il fondo, come UboData::u_fog), per i corpi solidi
 };
-static_assert(sizeof(VolumeUbo) == 416, "VolumeUbo: blocco std140 di 416 byte");
+static_assert(sizeof(VolumeUbo) == 432, "VolumeUbo: blocco std140 di 432 byte");
 
 const char *kUboBlock =
     "layout(std140, binding = 0) uniform VolumeUBO {\n"
@@ -106,6 +107,7 @@ const char *kUboBlock =
     "    mat4 eyeFromWorld;\n"
     "    vec4 curved;\n"
     "    vec4 holes;\n"
+    "    vec4 fog;\n"
     "} vu;\n";
 
 // IL RAGGIO DI UN PUNTO DELLO SCHERMO (uv in 0..1, nel verso del framebuffer):
@@ -1252,12 +1254,13 @@ const char *kCompositeMain =
     "#endif\n"
     "#ifdef HAS_SOLIDS\n"
     // I CORPI SOLIDI DELLA SCENA, dal piu' vicino: la luce raccolta (col gas davanti a
-    // ciascuno), quanto del raggio e' ancora libero, quanto del fondo passa per la
-    // nebbia di S3 davanti a un corpo (il fondo di S3 e' il suo colore), e dove il
-    // raggio si chiude, per le stelle.
+    // ciascuno), quanto del raggio e' ancora libero, e dove il raggio si chiude, per
+    // le stelle. La nebbia di S3 davanti a un corpo (clear = quanto ne passa) gli da'
+    // il suo colore, come alle superfici (surface.frag, sphericalFog), e il corpo copre
+    // lo stesso: far passare il fondo al suo posto mostrava cio' che sta dietro, una
+    // superficie attraverso le rocce (segnalato dall'utente, 2027-01-01).
     "vec3 vol_solidLight = vec3(0.0);\n"
     "float vol_solidFree = 1.0;\n"
-    "float vol_solidBack = 0.0;\n"
     "float vol_solidZ = 1e30;\n"
     "void vol_addSolid(vec2 uv, float z, vec4 c, float clear) {\n"
     "#ifdef VOL_HOLED\n"
@@ -1269,8 +1272,7 @@ const char *kCompositeMain =
     "    vec4 gas = vol_gasTo(uv, z);\n"
     "#endif\n"
     "    float k = vol_solidFree * c.a;\n"
-    "    vol_solidLight += k * (gas.rgb + gas.a * clear * c.rgb);\n"
-    "    vol_solidBack += k * gas.a * (1.0 - clear);\n"
+    "    vol_solidLight += k * (gas.rgb + gas.a * mix(vu.fog.rgb, c.rgb, clear));\n"
     "    vol_solidFree *= 1.0 - c.a;\n"
     "    if (vol_solidFree < 0.5) vol_solidZ = min(vol_solidZ, z);\n"
     "}\n"
@@ -1478,7 +1480,7 @@ const char *kCompositeMain =
     "    vec4 gas = vol_gasTo(uv, z);\n"
     "#endif\n"
     "#ifdef HAS_SOLIDS\n"
-    "    gas = vec4(vol_solidLight + vol_solidFree * gas.rgb, vol_solidBack + vol_solidFree * gas.a);\n"
+    "    gas = vec4(vol_solidLight + vol_solidFree * gas.rgb, vol_solidFree * gas.a);\n"
     "    z = min(z, vol_solidZ);\n"
     "#endif\n"
     "    vec3 col = gas.rgb;\n"
@@ -2674,7 +2676,6 @@ const char *kObjectComposeMain =
     "    vol_envStart();\n"
     "    vec3 light = vec3(0.0);\n"
     "    float T = 1.0;\n"
-    "    float back = 0.0;\n"
     "#if (defined(HAS_STARS) || defined(HAS_SOLIDS)) && defined(VOL_CURVED)\n"
     // Le celle lungo il raggio curvo, a corde come nella scena (vol_starsOutside,
     // curved.w), al piu' 64 per tratto.
@@ -2756,9 +2757,7 @@ const char *kObjectComposeMain =
     "                float z = clamp(at / pPerDepth, zFrom, zTop);\n"
     "#endif\n"
     "                vol_integrate(uv, rng, path, zFrom, z, env, solidLight, solidT);\n"
-    "                float clear = vol_fogTo(z);\n"
-    "                solidLight += solidT * c.a * clear * (env.rgb + env.a * c.rgb);\n"
-    "                back += solidT * c.a * (1.0 - clear);\n"
+    "                solidLight += solidT * c.a * (env.rgb + env.a * mix(vu.fog.rgb, c.rgb, vol_fogTo(z)));\n"
     "                solidT *= 1.0 - c.a;\n"
     "                zFrom = z;\n"
     "                if (solidT < 0.5 * T) hi[i] = min(hi[i], z);\n"
@@ -2856,7 +2855,7 @@ const char *kObjectComposeMain =
     "        vol_integrate(uv, rng, path, lo[i], hi[i], env, light, T);\n"
     "#endif\n"
     "    }\n"
-    "    fragColor = vec4(light, T + back);\n"
+    "    fragColor = vec4(light, T);\n"
     "}\n";
 
 // UN'IMPLICITA APERTA O CHIUSA (segnalato dall'utente, 2026-12-12): il gas sta
@@ -3630,6 +3629,7 @@ bool GLWidget::renderVolumeGrid(QRhiCommandBuffer *cb, const QSize &outputSize,
     u.params2[1] = env.mathParams.y();
     u.params2[2] = env.mathParams.z();
     u.params2[3] = env.mathParams.w();
+    u.fog[0] = m_bgColor.x(); u.fog[1] = m_bgColor.y(); u.fog[2] = m_bgColor.z();
     u.col1[0] = m_vol.col1.x(); u.col1[1] = m_vol.col1.y(); u.col1[2] = m_vol.col1.z();
     u.col2[0] = m_vol.col2.x(); u.col2[1] = m_vol.col2.y(); u.col2[2] = m_vol.col2.z();
     u.extra[0] = m_vol.density;
