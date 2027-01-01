@@ -123,6 +123,9 @@ def generate_qrc():
             for root, dirs, files in os.walk(abs_folder_path):
                 for file in files:
                     if file.startswith('.'): continue
+                    # I segnaposti dei preset tolti nell'app (LibraryFolders::markRemoved):
+                    # arrivano qui copiando la libreria nel repo, e sono dell'utente.
+                    if file.endswith('.deleted'): continue
 
                     abs_file_path = os.path.join(root, file)
                     rel_path = os.path.relpath(abs_file_path, base_dir).replace("\\", "/")
