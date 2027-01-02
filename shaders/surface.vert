@@ -734,7 +734,10 @@ vec3 stereoS3(vec4 p) {
 
     vec4 pNorm = p / r;
     float sxy = length(pNorm.xyz);
-    float rad = min(sqrt((1.0 + pNorm.w) / max(1.0 - pNorm.w, 1.0e-6)), 12.0);
+    // L'arrotondamento puo' portare pNorm.w appena sotto -1 (un vertice con xyz = 0,
+    // dalla parte della camera): senza il max la radice sarebbe NaN e il min lo
+    // manderebbe al tetto, un ago lungo 12 r invece del centro.
+    float rad = min(sqrt(max(1.0 + pNorm.w, 0.0) / max(1.0 - pNorm.w, 1.0e-6)), 12.0);
     vec3 dir = (sxy > 1.0e-6) ? pNorm.xyz / sxy : vec3(0.0, 0.0, 1.0);
 
     return dir * (r * rad);
