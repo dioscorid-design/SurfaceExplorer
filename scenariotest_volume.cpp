@@ -1594,7 +1594,7 @@ void ScenarioTest::runMeshVolumeScenarios()
                            Case{ "Surfaces/Tubes/Trefoil Tube.json", Inside::Closed },
                            Case{ "Solid Curves/Single Curves/Open Helix.json", Inside::Open },
                            Case{ "Solid Curves/Single Curves/Trefoil Knot.json", Inside::Closed },
-                           Case{ "Surfaces/Multi Meshes/Nested Tori.json", Inside::Closed } }) {
+                           Case{ "Surfaces/Multi Meshes/R3/Nested Tori.json", Inside::Closed } }) {
         if (!buildScene(false, { base + QLatin1String(c.file) })) continue;
         m_mw->selectSceneObjectFromUi(0);
         wait(100);
@@ -2356,7 +2356,7 @@ void ScenarioTest::curvedMeshKindsVolumeChecks()
     GLWidget *gl = m_mw->ui->glWidget;
     const QString base = QStringLiteral("surfaces/Parametric/");
     for (const char *file : { "Surfaces/Equations/Non-orientables/Klein Bottle 3D.json", "Surfaces/Tubes/Trefoil Tube.json",
-                              "Solid Curves/Single Curves/Trefoil Knot.json", "Surfaces/Multi Meshes/Nested Tori.json",
+                              "Solid Curves/Single Curves/Trefoil Knot.json", "Surfaces/Multi Meshes/R3/Nested Tori.json",
                               "Solid Curves/Multi Curves/Borromean Rings.json" }) {
         if (!buildScene(false, { base + QLatin1String(file) })) continue;
         m_mw->selectSceneObject(1);

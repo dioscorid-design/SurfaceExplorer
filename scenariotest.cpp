@@ -3320,7 +3320,7 @@ void ScenarioTest::run()
     }
     // Superficie con minimo (Octahedron Bands: A := min(0.3)), poi una
     // superficie a equazioni che usa A: il minimo non deve seguirla.
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Octahedron Bands.json"))) {
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R3/Octahedron Bands.json"))) {
         setConstantBySlider(QStringLiteral("A"), 0.1);
         checkConstants(QStringLiteral("superficie con minimo 0.3: 0.1 torna a 0.3"), KV{ { "A", 0.3 } });
     }
@@ -4920,7 +4920,7 @@ void ScenarioTest::runBorderScenarios()
                            { "Equations/H2xR/Hyperbolic Saddle", true },
                            { "Equations/S3/Wound Sphere", false },
                            { "Equations/R3/Symmetrized Double Enneper", true },
-                           { "Multi Meshes/Torus Necklace", false },
+                           { "Multi Meshes/R3/Torus Necklace", false },
                            { "Equations/R3/Pseudosphere", true },
                            { "Equations/NIL/Heisenberg Sphere", false },
                            { "Equations/R3/Kuen", true },
@@ -5576,7 +5576,7 @@ void ScenarioTest::runBorderScenarios()
     // fragment li scarta) e resta il contorno dell'unione. Confronto col
     // test del vertex, che vede solo i lati interi; immagini da guardare:
     // border-octahedron-bands.png e border-octahedron-bands-every-edge.png.
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Octahedron Bands.json"))) {
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R3/Octahedron Bands.json"))) {
         click(ui->radioBorder);
         ui->borderThicknessSlider->setValue(0);  wait(600);
         const QImage plain = gl->grabFramebuffer();
@@ -5659,10 +5659,10 @@ void ScenarioTest::runBorderScenarios()
     for (const char *rel : { "Surfaces/Equations/H2xR/Hyperbolic Saddle", "Surfaces/Equations/H3/Enneper",
                              "Surfaces/Equations/R3/Richmond Polar", "Surfaces/Equations/H3/Mobius Band",
                              "Surfaces/Equations/R3/Dini's Spiral", "Surfaces/Equations/R3/Hyperbolic Helicoid",
-                             "Surfaces/Multi Meshes/Twisted Bands", "Surfaces/Equations/R3/Torus Noise",
+                             "Surfaces/Multi Meshes/R3/Twisted Bands", "Surfaces/Equations/R3/Torus Noise",
                              "Surfaces/Equations/NIL/Cuspid Koranyi Sphere", "Surfaces/Equations/R3/Spiral Shell",
                              "Surfaces/Geodesic Flows/R3/Twisted Torus Ribbon",
-                             "Surfaces/Multi Meshes/Octahedron Bands", "Surfaces/Multi Meshes/R4/Calabi-Yau",
+                             "Surfaces/Multi Meshes/R3/Octahedron Bands", "Surfaces/Multi Meshes/R4/Calabi-Yau",
                              "Surfaces/Multi Meshes/S3/Hopf Tori", "Surfaces/Equations/R3/Oloid",
                              "Surfaces/Equations/S3/Wound Sphere" }) {
         const QString path = QStringLiteral("surfaces/Parametric/%1.json").arg(QString::fromUtf8(rel));
@@ -6064,7 +6064,7 @@ void ScenarioTest::runStepsScenarios()
               QStringLiteral("Steps 1200, poi controllo delle dipendenze -> resta 1200 (%1)").arg(m_mw->m_scene.steps));
         typeSteps(QStringLiteral("100"));
     }
-    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Torus Necklace.json"))) {
+    if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R3/Torus Necklace.json"))) {
         typeSteps(QStringLiteral("1500"));
         check(m_mw->m_scene.steps == 1000 && ui->stepSlider->maximum() == 1000,
               QStringLiteral("Torus Necklace (%1 mesh), campo Steps 1500 -> mille, il tetto dei punti (%2)")
@@ -8487,7 +8487,7 @@ void ScenarioTest::runImageCaptureScenarios()
                 }
             return n;
         };
-        if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Octahedron Bands.json"))) {
+        if (loadSurface(QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R3/Octahedron Bands.json"))) {
             gl->stopAllTimers();
             gl->setClocksDrivenByRecorder(true);
             gl->setGlobalRenderMode(2);
@@ -10310,7 +10310,7 @@ void ScenarioTest::runSceneDepthScenarios()
     const QString kNil = QStringLiteral("surfaces/Parametric/Surfaces/Equations/NIL/Heisenberg Sphere.json");
     const QString kSolFlow = QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/SOL/Totally Geodesic Fan.json");
     const QString kScript4D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json");
-    const QString kScript3D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Calabi-Yau 3D.json");
+    const QString kScript3D = QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R3/Calabi-Yau 3D.json");
     const QString kKerr = QStringLiteral("surfaces/Parametric/Surfaces/Geodesic Flows/Black Holes/Kerr.json");
     const QString kCross = QStringLiteral("surfaces/Implicit/Cross Sections/Sol Sphere.json");
     // Add to Scene rifiutato: nessun oggetto in piu', e l'avviso dice perche'.
@@ -23089,7 +23089,7 @@ void ScenarioTest::runMeshCountScenarios()
     // mesh singola resta sulle coordinate. L'immagine resta nel report
     // (meshes/global-texture-*.png), da guardare.
     for (const QString &rel : { QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R4/Calabi-Yau.json"),
-                                QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/Torus Necklace.json") }) {
+                                QStringLiteral("surfaces/Parametric/Surfaces/Multi Meshes/R3/Torus Necklace.json") }) {
         if (!loadSurface(rel)) continue;
         click(ui->radioMeshAll);
         if (!ui->chkBoxTexture->isChecked()) { ui->chkBoxTexture->click();  wait(600); }
